@@ -79,7 +79,7 @@ The simulator is the real shell with the screen kept in memory; a script presses
 
 ```
 make package    # build/myapp-0.1.0.t48app
-ssh root@PHONE 'tar -C /data/apps -xzf -' < build/myapp-0.1.0.t48app
+ssh root@PHONE 'cat > /tmp/app.t48app && t48-app install /tmp/app.t48app' < build/myapp-0.1.0.t48app
 ```
 
 It appears in the launcher. Settings go in `/data/config/apps/myapp.conf` as `key=value` lines until the phone has settings screens.
