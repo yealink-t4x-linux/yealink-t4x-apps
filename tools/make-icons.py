@@ -202,6 +202,21 @@ def ubersdr():
     save(im.resize((S, S), Image.LANCZOS), "ubersdr")
 
 
+def radio():
+    # a handheld radio's outline: antenna, body, speaker grille, and a green RX lamp
+    im = Image.new("RGB", (S * 4, S * 4), BG)
+    d = ImageDraw.Draw(im)
+    k = 4
+    d.rounded_rectangle((60 * k, 8 * k, 66 * k, 34 * k), 3 * k, fill=(200, 200, 190))
+    d.rounded_rectangle((26 * k, 28 * k, 70 * k, 88 * k), 9 * k, fill=(244, 243, 238))
+    d.rounded_rectangle((32 * k, 36 * k, 64 * k, 52 * k), 3 * k, fill=(23, 23, 21))
+    d.ellipse((35 * k, 40 * k, 43 * k, 48 * k), fill=(53, 208, 127))
+    for i in range(4):
+        y = (60 + i * 6) * k
+        d.rounded_rectangle((34 * k, y, 62 * k, y + 3 * k), k, fill=(102, 101, 94))
+    save(im.resize((S, S), Image.LANCZOS), "radio")
+
+
 hello()
 waterfall()
 links()
@@ -211,3 +226,4 @@ snake()
 cameras()
 doom()
 ubersdr()
+radio()

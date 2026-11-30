@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# T48S: log in, hear a call, talk, the parrot, the screens, a refused login, a lost link.
+waitframe 5000
+expect app
+waitlog radio: link up
+waitlog radio: vocoder ready
+wait 400
+shot build/t48-idle.png
+# a call from the master: shown as it comes, then in last heard
+run $MASTER call 2345678 2350 2 group $CALLFILE
+waitlog radio: call 1:
+wait 1200
+shot build/t48-rx.png
+wait 3000
+waitlog radio: call 1 ended
+wait 300
+shot build/t48-heard.png
+# talking: the master checks every burst
+keydown mute
+waitlog radio: TX confirmed
+wait 1500
+shot build/t48-tx.png
+keyup mute
+waitlog radio: TX ended
+run sh -c "$MASTER stats | grep -q 'to TG 2350 slot 2: GOOD'"
+# the parrot, memory 1: what was said comes back
+key up
+wait 300
+keydown mute
+waitlog radio: TX confirmed
+wait 2000
+keyup mute
+waitlog radio: TX ended
+run sh -c "$MASTER stats | grep -q 'to TG 9990 slot 2: GOOD'"
+waitlog radio: call 2:
+wait 2000
+waitlog radio: call 2 ended
+# last heard
+touch 552 423
+waitframe 1000
+shot build/t48-lastheard0.png
+wait 500
+shot build/t48-lastheard.png
+key x
+# servers: the wrong password is refused, and not tried again
+touch 400 92
+wait 500
+shot build/t48-servers.png
+key down
+key ok
+waitlog radio: link down: login_refused
+wait 500
+shot build/t48-refused.png
+key right
+wait 300
+key up
+key ok
+waitlog radio: link up
+# the master closes the link: it comes back by itself
+run $MASTER kick
+waitlog radio: link connecting: link_lost
+waitlog radio: link up
+key x
+waitscreen launcher 3000
