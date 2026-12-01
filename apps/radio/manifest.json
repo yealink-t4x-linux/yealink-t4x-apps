@@ -8,5 +8,8 @@
   "icon": "icon.ppm",
   "category": "Radio",
   "screen": "any",
-  "permissions": ["network", "audio-out", "audio-in", "override-phone", "serial", "lamps"]
+  "permissions": ["network", "audio-out", "audio-in", "override-phone", "serial", "lamps"],
+  "files": [
+    { "name": "codeplug.json", "label": "Code plug", "max": 1048576 }
+  ]
 }

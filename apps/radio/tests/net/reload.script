@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The code plug replaced while the app is open, as the web setup page does it (a new file renamed
+# over the old): one that does not read changes nothing, a good one is read again and logs in again.
+waitframe 5000
+expect app
+waitlog radio: link up
+run cp build/sim/radio/codeplug.json build/sim/good.json
+run sh -c "echo '{\"format\": \"something else\"}' > build/sim/radio/new.json && mv build/sim/radio/new.json build/sim/radio/codeplug.json"
+waitlog not a code plug: keeping the one in use
+run sh -c "head -c 1100000 /dev/zero > build/sim/radio/new.json && mv build/sim/radio/new.json build/sim/radio/codeplug.json"
+waitlog code plug is over 1024 KB: keeping the one in use
+run sh -c "cp build/sim/good.json build/sim/radio/new.json && mv build/sim/radio/new.json build/sim/radio/codeplug.json"
+waitlog codeplug.json has changed: read again
+waitlog radio: link up
+wait 500
+shot build/t48-reloaded.png

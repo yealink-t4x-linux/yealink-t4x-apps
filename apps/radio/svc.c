@@ -17,6 +17,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/inotify.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 #include "ambe.h"
@@ -46,6 +48,9 @@ static struct {
     int ui_hello;
     struct codeplug cp;
     char cp_path[512];
+    struct stat cp_st;            /* the file as last read or written: another change is someone else's */
+    int cp_watch;                 /* inotify on the code plug's folder: the kernel says when a file lands there; -1 without */
+    int cp_pending;               /* it has changed, and is to be read once not transmitting */
     int selected;
     /* the current values: from a memory, perhaps changed */
     char server[CP_ID];
@@ -377,9 +382,20 @@ static void set_reason(const char *code, const char *text)
 
 /* ---------- the network ---------- */
 
+static void cp_remember(void)
+{
+    if (stat(S.cp_path, &S.cp_st) < 0) memset(&S.cp_st, 0, sizeof S.cp_st);
+}
+
 static void save_codeplug(void)
 {
-    if (cp_save(&S.cp, S.cp_path) < 0) logf_("cannot save the code plug to %s", S.cp_path);
+    int r = cp_save(&S.cp, S.cp_path);
+    if (r == -2) {
+        logf_("not saved: the code plug would be over %d KB", CP_FILE_MAX / 1024);
+        set_reason("codeplug_full", "Code plug full: change not saved");
+    }
+    else if (r < 0) logf_("cannot save the code plug to %s", S.cp_path);
+    cp_remember();
 }
 
 static void net_connect(void)
@@ -676,6 +692,70 @@ static void select_setup(void)
     S.revision++;
     S.port_next = 0;
     if (!S.paused) net_connect();
+}
+
+/* A new code plug put in place by someone else: the web setup page writes a
+ * new file and renames it over the old one, and the kernel tells us
+ * (inotify, IN_MOVED_TO), as it does for one copied in by hand. Nothing is
+ * polled. Our own saves land the same way: the file is then the one we last
+ * wrote, and is left alone. */
+static void codeplug_watch(void)
+{
+    char dir[512];
+    snprintf(dir, sizeof dir, "%s", S.cp_path);
+    char *slash = strrchr(dir, '/');
+    if (slash) *slash = 0; else snprintf(dir, sizeof dir, ".");
+    S.cp_watch = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    if (S.cp_watch >= 0 && inotify_add_watch(S.cp_watch, dir, IN_MOVED_TO | IN_CLOSE_WRITE) < 0) {
+        close(S.cp_watch);
+        S.cp_watch = -1;
+    }
+    if (S.cp_watch < 0) logf_("cannot watch %s (%s): a new code plug is read when the app starts", dir, strerror(errno));
+}
+
+static void codeplug_events(void)
+{
+    char b[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
+    const char *name = strrchr(S.cp_path, '/');
+    name = name ? name + 1 : S.cp_path;
+    ssize_t n;
+    while ((n = read(S.cp_watch, b, sizeof b)) > 0)
+        for (char *p = b; p < b + n; p += sizeof(struct inotify_event) + ((struct inotify_event *)p)->len) {
+            struct inotify_event *ev = (struct inotify_event *)p;
+            if (ev->len && !strcmp(ev->name, name)) S.cp_pending = 1;
+        }
+}
+
+/* read the changed file, never while transmitting. One that does not read
+ * changes nothing, and is not tried again until it changes once more. */
+static void codeplug_check(void)
+{
+    struct stat st;
+    char err[128], text[48];
+    if (!S.cp_pending || S.ptt == P_KEYING || S.ptt == P_TX) return;
+    S.cp_pending = 0;
+    if (stat(S.cp_path, &st) < 0) return;
+    if (st.st_ino == S.cp_st.st_ino && st.st_size == S.cp_st.st_size && st.st_mtime == S.cp_st.st_mtime &&
+        st.st_mtim.tv_nsec == S.cp_st.st_mtim.tv_nsec) return;
+    S.cp_st = st;
+    struct codeplug *n = malloc(sizeof *n);
+    if (!n) return;
+    if (cp_load(n, S.cp_path, err, sizeof err) < 0) {
+        logf_("%s has changed, but %s: keeping the one in use", S.cp_path, err);
+        snprintf(text, sizeof text, "Code plug refused: %s", err);
+        set_reason("codeplug_invalid", text);
+        free(n);
+        return;
+    }
+    S.cp = *n;
+    free(n);
+    logf_("%s has changed: read again", S.cp_path);
+    set_reason("codeplug_loaded", "Code plug updated");
+    if (S.selected) {
+        rx_end();
+        select_setup();   /* the server, the memory and the contact, from the new file */
+    }
+    S.form_dirty = S.status_dirty = 1;
 }
 
 static int memory_cmp(const void *a, const void *b)
@@ -1011,6 +1091,8 @@ int svc_main(int ui_fd, int host_fd, const char *codeplug_path)
         logf_("%s: %s; starting from the default", S.cp_path, err);
         if (access(S.cp_path, F_OK) != 0) save_codeplug();
     }
+    cp_remember();
+    codeplug_watch();
     srand((unsigned)now_us());
     S.ambe_fd = -1;
     S.ambe.fd = -1;
@@ -1025,12 +1107,13 @@ int svc_main(int ui_fd, int host_fd, const char *codeplug_path)
     play_volume(S.volume);
 
     for (;;) {
-        struct pollfd p[4];
-        int n = 0, ni = -1, ai = -1;
+        struct pollfd p[5];
+        int n = 0, ni = -1, ai = -1, wi = -1;
         p[n++] = (struct pollfd){S.ui.fd, POLLIN, 0};
         p[n++] = (struct pollfd){S.host.fd, POLLIN, 0};
         if (net_fd(&S.net) >= 0) { ni = n; p[n++] = (struct pollfd){net_fd(&S.net), POLLIN, 0}; }
         if (S.ambe_fd >= 0) { ai = n; p[n++] = (struct pollfd){S.ambe_fd, POLLIN, 0}; }
+        if (S.cp_watch >= 0) { wi = n; p[n++] = (struct pollfd){S.cp_watch, POLLIN, 0}; }
         int busy = S.ptt == P_KEYING || S.ptt == P_TX || S.rx.active || play_active();
         poll(p, (nfds_t)n, busy ? 5 : 100);
         long long now = now_us();
@@ -1055,6 +1138,8 @@ int svc_main(int ui_fd, int host_fd, const char *codeplug_path)
         if (S.ambe_fd >= 0) ambe_tick(&S.ambe, now);
         codec_want(now);
         tx_tick(now);
+        if (wi >= 0 && (p[wi].revents & POLLIN)) codeplug_events();
+        codeplug_check();
         if (S.rx.active && now - S.rx.last > CALL_GAP_MS * 1000LL) rx_end();
         play_tick();
         if (S.form_dirty) send_form();
@@ -1063,6 +1148,7 @@ int svc_main(int ui_fd, int host_fd, const char *codeplug_path)
     tx_force_end("session_ended", "Radio closed");
     net_stop(&S.net);
     if (S.ambe_fd >= 0) close(S.ambe_fd);
+    if (S.cp_watch >= 0) close(S.cp_watch);
     logf_("service stopped");
     return 0;
 }

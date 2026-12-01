@@ -12,6 +12,9 @@
 #define CP_DEVICES 8
 #define CP_ID 24
 #define CP_NAME 40
+/* the most the code plug file may be, read or written. The same as "max" for
+ * codeplug.json in manifest.json's "files", which the web setup page enforces */
+#define CP_FILE_MAX (1024 * 1024)
 
 enum { CP_GROUP = 0, CP_PRIVATE = 1 };
 
@@ -62,7 +65,8 @@ struct codeplug {
 void cp_default(struct codeplug *cp);
 /* 0; or -1 with why in err (cp is then the default) */
 int cp_load(struct codeplug *cp, const char *path, char *err, int errn);
-/* atomically, keeping the old file as PATH.old */
+/* atomically, keeping the old file as PATH.old. 0; -1, or -2 when it would be
+ * over CP_FILE_MAX (nothing is written) */
 int cp_save(const struct codeplug *cp, const char *path);
 
 struct cp_server *cp_server(struct codeplug *cp, const char *id);

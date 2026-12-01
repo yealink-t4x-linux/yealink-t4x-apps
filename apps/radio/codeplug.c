@@ -102,7 +102,8 @@ int cp_load(struct codeplug *cp, const char *path, char *err, int errn)
     fseek(f, 0, SEEK_END);
     long len = ftell(f);
     fseek(f, 0, SEEK_SET);
-    if (len <= 0 || len > 1 << 20) { fclose(f); snprintf(err, (size_t)errn, "code plug is empty or too big"); return -1; }
+    if (len <= 0) { fclose(f); snprintf(err, (size_t)errn, "code plug is empty"); return -1; }
+    if (len > CP_FILE_MAX) { fclose(f); snprintf(err, (size_t)errn, "code plug is over %d KB", CP_FILE_MAX / 1024); return -1; }
     char *b = malloc((size_t)len + 1);
     if (!b || fread(b, 1, (size_t)len, f) != (size_t)len) { fclose(f); free(b); snprintf(err, (size_t)errn, "cannot read"); return -1; }
     fclose(f);
@@ -181,8 +182,9 @@ int cp_load(struct codeplug *cp, const char *path, char *err, int errn)
 
 int cp_save(const struct codeplug *cp, const char *path)
 {
-    size_t cap = 256 * 1024;
+    size_t cap = CP_FILE_MAX + 1;   /* the file, and the zero jw puts after it */
     char *b = malloc(cap);
+    if (!b) return -1;
     struct jw w;
     jw_init(&w, b, cap);
     jw_obj(&w);
@@ -255,7 +257,7 @@ int cp_save(const struct codeplug *cp, const char *path)
     }
     jw_arr_end(&w);
     jw_obj_end(&w);
-    if (jw_line(&w) < 0) { free(b); return -1; }
+    if (jw_line(&w) < 0 || w.n > CP_FILE_MAX) { free(b); return -2; }
 
     char tmp[512], old[512];
     snprintf(tmp, sizeof tmp, "%s.new", path);
