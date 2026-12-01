@@ -4,7 +4,8 @@
 # on this PC, a stand-in DVstick (fakeambe.py) plugged in, and a code plug
 # that points at the master. Each tests/net/*.script runs on its own; a script
 # whose first line is "# model: t46s" runs as a T46S. Scripts reach the
-# master with "run $MASTER ...". Run from the app's folder by make check.
+# master with "run $MASTER ...". A script whose second line is "# codeplug: bad" starts
+# from a code plug that does not load. Run from the app's folder by make check.
 #   net-test.sh BUILD_DIR "SIMULATOR COMMAND"
 set -e
 O=$1 SIM=$2
@@ -20,6 +21,11 @@ for t in tests/net/*.script; do
     sim=$O/sim
     rm -rf "$sim" && mkdir -p "$sim/apps" "$sim/radio" "$sim/ambe"
     sed "s/@PORT@/$PORT/" tests/net/codeplug.json > "$sim/radio/codeplug.json"
+    # "# codeplug: bad" on a script's second line: it starts from a code plug that does not load, the good one beside it as .old
+    if sed -n '2p' "$t" | grep -q '^# codeplug: bad'; then
+        mv "$sim/radio/codeplug.json" "$sim/radio/codeplug.json.old"
+        echo '{ "format": "radio-codeplug", "version": 1, "memories": [ cut short' > "$sim/radio/codeplug.json"
+    fi
     echo "tx_enabled=1" > "$sim/radio/ui.conf"
     "$MASTERBIN" -p "$PORT" -c "$CTL" > "$O/master.log" 2>&1 & master=$!
     python3 tests/net/fakeambe.py "$sim/ambe" & fake=$!

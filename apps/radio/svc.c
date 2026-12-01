@@ -51,6 +51,7 @@ static struct {
     struct stat cp_st;            /* the file as last read or written: another change is someone else's */
     int cp_watch;                 /* inotify on the code plug's folder: the kernel says when a file lands there; -1 without */
     int cp_pending;               /* it has changed, and is to be read once not transmitting */
+    int cp_readonly;              /* it did not load and could not be moved aside: never saved over */
     int selected;
     /* the current values: from a memory, perhaps changed */
     char server[CP_ID];
@@ -389,6 +390,7 @@ static void cp_remember(void)
 
 static void save_codeplug(void)
 {
+    if (S.cp_readonly) return;
     int r = cp_save(&S.cp, S.cp_path);
     if (r == -2) {
         logf_("not saved: the code plug would be over %d KB", CP_FILE_MAX / 1024);
@@ -396,6 +398,45 @@ static void save_codeplug(void)
     }
     else if (r < 0) logf_("cannot save the code plug to %s", S.cp_path);
     cp_remember();
+}
+
+/* The code plug at start. One that does not load is never saved over: it is moved to
+ * PATH.bad for the owner to put right, and the app starts from PATH.old if that loads,
+ * else from the default, and says so. With no file at all, the default is written. */
+static void codeplug_start(void)
+{
+    char err[128], bad[600], old[600], text[48];
+    if (cp_load(&S.cp, S.cp_path, err, sizeof err) == 0) {
+        if (S.cp.note[0]) { logf_("code plug: %s", S.cp.note); set_reason("codeplug_note", S.cp.note); }
+        return;
+    }
+    if (access(S.cp_path, F_OK) != 0) {
+        logf_("%s: %s; starting from the default", S.cp_path, err);
+        cp_default(&S.cp);
+        save_codeplug();
+        return;
+    }
+    snprintf(bad, sizeof bad, "%s.bad", S.cp_path);
+    snprintf(old, sizeof old, "%s.old", S.cp_path);
+    if (rename(S.cp_path, bad) < 0) {
+        /* cannot move it aside: run on the default and save nothing over it */
+        logf_("%s: %s, and cannot move it aside (%s): starting from the default, not saved", S.cp_path, err, strerror(errno));
+        cp_default(&S.cp);
+        S.cp_readonly = 1;
+        set_reason("codeplug_invalid", "Code plug not read: changes not saved");
+        return;
+    }
+    char olderr[128];
+    if (cp_load(&S.cp, old, olderr, sizeof olderr) == 0) {
+        logf_("%s: %s; kept as %s, starting from %s", S.cp_path, err, bad, old);
+        snprintf(text, sizeof text, "Code plug not read: the one before is used");
+    } else {
+        logf_("%s: %s; kept as %s, starting from the default", S.cp_path, err, bad);
+        cp_default(&S.cp);
+        snprintf(text, sizeof text, "Code plug not read: kept as .bad");
+    }
+    set_reason("codeplug_invalid", text);
+    save_codeplug();
 }
 
 static void net_connect(void)
@@ -738,19 +779,16 @@ static void codeplug_check(void)
     if (st.st_ino == S.cp_st.st_ino && st.st_size == S.cp_st.st_size && st.st_mtime == S.cp_st.st_mtime &&
         st.st_mtim.tv_nsec == S.cp_st.st_mtim.tv_nsec) return;
     S.cp_st = st;
-    struct codeplug *n = malloc(sizeof *n);
-    if (!n) return;
-    if (cp_load(n, S.cp_path, err, sizeof err) < 0) {
+    /* a file that does not load leaves the one in use as it was */
+    if (cp_load(&S.cp, S.cp_path, err, sizeof err) < 0) {
         logf_("%s has changed, but %s: keeping the one in use", S.cp_path, err);
         snprintf(text, sizeof text, "Code plug refused: %s", err);
         set_reason("codeplug_invalid", text);
-        free(n);
         return;
     }
-    S.cp = *n;
-    free(n);
     logf_("%s has changed: read again", S.cp_path);
-    set_reason("codeplug_loaded", "Code plug updated");
+    if (S.cp.note[0]) { logf_("code plug: %s", S.cp.note); set_reason("codeplug_note", S.cp.note); }
+    else set_reason("codeplug_loaded", "Code plug updated");
     if (S.selected) {
         rx_end();
         select_setup();   /* the server, the memory and the contact, from the new file */
@@ -990,13 +1028,13 @@ static void ui_message(char *line, size_t len)
         if (jr_int_or(line, e, "revision", -1) != S.revision) { nak(seq, "stale_revision", "Settings have changed"); return; }
         long long number = jr_int_or(line, e, "number", 0);
         struct cp_memory *m = number ? cp_memory_number(&S.cp, (int)number) : cp_memory_number(&S.cp, S.memory);
-        if (number && m) { nak(seq, "invalid_value", "That memory number is taken"); return; }
+        if (number && (m || cp_number_taken(&S.cp, (int)number))) { nak(seq, "invalid_value", "That memory number is taken"); return; }
         if (!m) {
             if (S.cp.nmemories >= CP_MEMORIES || number < 1) { nak(seq, "invalid_value", "No room"); return; }
             m = &S.cp.memories[S.cp.nmemories++];
             memset(m, 0, sizeof *m);
             m->number = (int)number;
-            snprintf(m->id, sizeof m->id, "m%lld", number);
+            cp_new_channel_id(&S.cp, (int)number, m->id, sizeof m->id);
             snprintf(m->mode, sizeof m->mode, "dmr");
             if (!jr_str(line, e, "name", m->name, sizeof m->name)) snprintf(m->name, sizeof m->name, "Memory %lld", number);
         }
@@ -1082,15 +1120,11 @@ static void host_message(char *line, size_t len)
 
 int svc_main(int ui_fd, int host_fd, const char *codeplug_path)
 {
-    char err[128];
     memset(&S, 0, sizeof S);
     ipc_init(&S.ui, ui_fd);
     ipc_init(&S.host, host_fd);
     snprintf(S.cp_path, sizeof S.cp_path, "%s", codeplug_path);
-    if (cp_load(&S.cp, S.cp_path, err, sizeof err) < 0) {
-        logf_("%s: %s; starting from the default", S.cp_path, err);
-        if (access(S.cp_path, F_OK) != 0) save_codeplug();
-    }
+    codeplug_start();
     cp_remember();
     codeplug_watch();
     srand((unsigned)now_us());

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /* jw: JSON in and out of buffers. See jw.h. */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "jw.h"
 #include "t48.h"
@@ -57,7 +58,9 @@ static void quoted(struct jw *w, const char *s)
         unsigned char c = (unsigned char)*s;
         char esc[8];
         if (c == '"' || c == '\\') { esc[0] = '\\'; esc[1] = (char)c; put(w, esc, 2); }
-        else if (c < 0x20 || c >= 0x7f) { snprintf(esc, sizeof esc, "\\u%04x", c); put(w, esc, 6); }
+        /* control characters escaped; UTF-8 (bytes from 0x80) goes as it is, as JSON allows: escaping
+         * each byte would make "Zürich" into four characters that are not it */
+        else if (c < 0x20 || c == 0x7f) { snprintf(esc, sizeof esc, "\\u%04x", c); put(w, esc, 6); }
         else putc_(w, (char)c);
     }
     putc_(w, '"');
@@ -84,6 +87,15 @@ void jw_int(struct jw *w, long long v)
 void jw_bool(struct jw *w, int v) { sep(w); put(w, v ? "true" : "false", v ? 4 : 5); }
 void jw_null(struct jw *w) { sep(w); put(w, "null", 4); }
 void jw_raw(struct jw *w, const char *json) { sep(w); put(w, json, strlen(json)); }
+
+void jw_members(struct jw *w, const char *members)
+{
+    if (!members || !*members) return;
+    if (w->after_key) { w->err = 1; return; }
+    if (!w->first[w->depth]) putc_(w, ',');
+    w->first[w->depth] = 0;
+    put(w, members, strlen(members));
+}
 void jw_kstr(struct jw *w, const char *k, const char *s) { jw_key(w, k); jw_str(w, s); }
 void jw_kint(struct jw *w, const char *k, long long v) { jw_key(w, k); jw_int(w, v); }
 void jw_kbool(struct jw *w, const char *k, int v) { jw_key(w, k); jw_bool(w, v); }
@@ -125,3 +137,104 @@ int jr_bool_or(const char *o, const char *e, const char *key, int def)
 }
 
 int jr_is_null(const char *v, const char *e) { return v && e - v >= 4 && !memcmp(v, "null", 4); }
+
+/* ---------- the members of an object, as text ---------- */
+
+static const char *ws(const char *p, const char *e)
+{
+    while (p < e && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
+    return p;
+}
+
+static const char *skip_str(const char *p, const char *e)   /* p at the opening quote; past the closing one */
+{
+    for (p++; p < e; p++) {
+        if (*p == '\\') { p++; continue; }
+        if (*p == '"') return p + 1;
+    }
+    return NULL;
+}
+
+/* past one value, or NULL if it is cut short */
+static const char *skip_value(const char *p, const char *e)
+{
+    p = ws(p, e);
+    if (p >= e) return NULL;
+    if (*p == '"') return skip_str(p, e);
+    if (*p == '{' || *p == '[') {
+        int depth = 0;
+        for (; p < e; p++) {
+            if (*p == '"') { p = skip_str(p, e); if (!p) return NULL; p--; continue; }
+            if (*p == '{' || *p == '[') depth++;
+            else if ((*p == '}' || *p == ']') && --depth == 0) return p + 1;
+        }
+        return NULL;
+    }
+    while (p < e && *p != ',' && *p != '}' && *p != ']' && *p != ' ' && *p != '\n' && *p != '\r' && *p != '\t') p++;
+    return p;
+}
+
+int jr_each(const char *o, const char *e, int (*fn)(const char *key, size_t kn, const char *v, const char *ve, void *arg), void *arg)
+{
+    o = o ? ws(o, e) : NULL;
+    if (!o || o >= e || *o != '{') return -1;
+    const char *p = ws(o + 1, e);
+    if (p < e && *p == '}') return 0;
+    while (p < e) {
+        if (*p != '"') return -1;
+        const char *ke = skip_str(p, e);
+        if (!ke) return -1;
+        const char *c = ws(ke, e);
+        if (c >= e || *c != ':') return -1;
+        const char *v = ws(c + 1, e), *ve = skip_value(v, e);
+        if (!ve) return -1;
+        if (fn(p + 1, (size_t)(ke - p - 2), v, ve, arg)) return 1;
+        p = ws(ve, e);
+        if (p < e && *p == ',') { p = ws(p + 1, e); continue; }
+        return p < e && *p == '}' ? 0 : -1;
+    }
+    return -1;
+}
+
+struct extra { const char *const *known; char *out; size_t n, cap; int bad; };
+
+static int add_extra(const char *key, size_t kn, const char *v, const char *ve, void *arg)
+{
+    struct extra *x = arg;
+    for (const char *const *k = x->known; k && *k; k++)
+        if (strlen(*k) == kn && !memcmp(*k, key, kn)) return 0;
+    size_t add = kn + 3 + (size_t)(ve - v) + 1;   /* "key": value, and a comma */
+    if (x->n + add + 1 > x->cap) {
+        size_t cap = (x->n + add + 1) * 2;
+        char *o = realloc(x->out, cap);
+        if (!o) { x->bad = 1; return 1; }
+        x->out = o;
+        x->cap = cap;
+    }
+    x->n += (size_t)snprintf(x->out + x->n, x->cap - x->n, "%s\"%.*s\":%.*s", x->n ? "," : "", (int)kn, key, (int)(ve - v), v);
+    return 0;
+}
+
+char *jr_extra(const char *o, const char *e, const char *const known[])
+{
+    struct extra x = {known, NULL, 0, 0, 0};
+    if (jr_each(o, e, add_extra, &x) < 0 || x.bad) { free(x.out); return NULL; }
+    return x.out;
+}
+
+char *jr_raw(const char *v, const char *e)
+{
+    const char *ve = v ? skip_value(v, e) : NULL;
+    if (!ve) return NULL;
+    char *o = malloc((size_t)(ve - v) + 1);
+    if (o) { memcpy(o, v, (size_t)(ve - v)); o[ve - v] = 0; }
+    return o;
+}
+
+int jr_whole(const char *b, const char *e)
+{
+    const char *p = ws(b, e);
+    if (p >= e || (*p != '{' && *p != '[')) return 0;
+    p = skip_value(p, e);
+    return p && ws(p, e) == e;
+}

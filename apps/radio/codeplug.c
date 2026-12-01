@@ -9,7 +9,20 @@
 #include "t48.h"
 
 #define FORMAT "radio-codeplug"
-#define VERSION 1
+#define VERSION 2                 /* the file's own: the top level */
+#define DMR_VERSION 1             /* modes.dmr's */
+
+/* the members this app reads and writes; any others are kept as they came */
+static const char *const K_TOP[] = {"format", "version", "station", "settings", "devices", "servers", "modes", NULL};
+static const char *const K_STATION[] = {"callsign", NULL};
+static const char *const K_SETTINGS[] = {"tx_timeout", "tx_audio", "channel", NULL};
+static const char *const K_DEVICE[] = {"id", "name", "module", "server", "connection", NULL};
+static const char *const K_CONN[] = {"type", "vid", "pid", "product", NULL};
+static const char *const K_SERVER[] = {"id", "name", "module", "host", "port", "password", "options", NULL};
+static const char *const K_MODES[] = {"dmr", NULL};
+static const char *const K_DMR[] = {"version", "radio_id", "contacts", "channels", NULL};
+static const char *const K_CONTACT[] = {"id", "name", "call", "number", NULL};
+static const char *const K_CHANNEL[] = {"id", "number", "name", "server", "slot", "contact", NULL};
 
 static void copy(char *dst, size_t n, const char *src)
 {
@@ -20,24 +33,37 @@ static void add_contact(struct codeplug *cp, const char *id, const char *name, i
 {
     if (cp->ncontacts >= CP_CONTACTS) return;
     struct cp_contact *c = &cp->contacts[cp->ncontacts++];
+    memset(c, 0, sizeof *c);
     copy(c->id, sizeof c->id, id);
     copy(c->name, sizeof c->name, name);
     c->kind = kind;
     c->dmr_id = dmr_id;
 }
 
-static void add_memory(struct codeplug *cp, int number, const char *name, uint32_t tg, int slot)
+static void add_memory(struct codeplug *cp, int number, const char *name, const char *contact, uint32_t tg, int slot)
 {
     if (cp->nmemories >= CP_MEMORIES) return;
     struct cp_memory *m = &cp->memories[cp->nmemories++];
     memset(m, 0, sizeof *m);
-    snprintf(m->id, sizeof m->id, "m%d", number);
+    snprintf(m->id, sizeof m->id, "ch-%d", number);
     m->number = number;
     copy(m->name, sizeof m->name, name);
     copy(m->mode, sizeof m->mode, "dmr");
+    copy(m->contact, sizeof m->contact, contact);
     m->kind = CP_GROUP;
     m->dmr_id = tg;
     m->slot = slot;
+}
+
+void cp_free(struct codeplug *cp)
+{
+    for (int i = 0; i < cp->nservers; i++) free(cp->servers[i].extra);
+    for (int i = 0; i < cp->ncontacts; i++) free(cp->contacts[i].extra);
+    for (int i = 0; i < cp->nmemories; i++) free(cp->memories[i].extra);
+    for (int i = 0; i < cp->ndevices; i++) { free(cp->devices[i].extra); free(cp->devices[i].conn_extra); }
+    free(cp->extra); free(cp->station_extra); free(cp->settings_extra);
+    free(cp->dmr_extra); free(cp->dmr_contacts); free(cp->dmr_channels); free(cp->dmr_section); free(cp->modes);
+    memset(cp, 0, sizeof *cp);
 }
 
 void cp_default(struct codeplug *cp)
@@ -74,59 +100,190 @@ void cp_default(struct codeplug *cp)
     add_contact(cp, "tg-local", "Local", CP_GROUP, 9);
     add_contact(cp, "tg-ww", "Worldwide", CP_GROUP, 91);
     add_contact(cp, "tg-uk", "UK Wide", CP_GROUP, 2350);
-    add_memory(cp, 1, "Parrot", 9990, 2);
-    add_memory(cp, 2, "Local", 9, 2);
-    add_memory(cp, 3, "UK Wide", 2350, 2);
-    add_memory(cp, 4, "Worldwide", 91, 1);
+    add_memory(cp, 1, "Parrot", "tg-parrot", 9990, 2);
+    add_memory(cp, 2, "Local", "tg-local", 9, 2);
+    add_memory(cp, 3, "UK Wide", "tg-uk", 2350, 2);
+    add_memory(cp, 4, "Worldwide", "tg-ww", 91, 1);
 }
 
 /* ---------- reading ---------- */
 
-static void read_contact_value(const char *v, const char *e, const struct codeplug *cp, int *kind, uint32_t *dmr_id)
+static const struct cp_contact *contact_by_id(const struct codeplug *cp, const char *id)
 {
-    char s[CP_ID], k[16];
-    if (t48_json_str(v, e, s, sizeof s)) {   /* a contact's id */
-        for (int i = 0; i < cp->ncontacts; i++)
-            if (!strcmp(cp->contacts[i].id, s)) { *kind = cp->contacts[i].kind; *dmr_id = cp->contacts[i].dmr_id; return; }
-        return;
-    }
-    if (jr_str(v, e, "kind", k, sizeof k)) *kind = !strcmp(k, "private") ? CP_PRIVATE : CP_GROUP;
-    *dmr_id = (uint32_t)jr_int_or(v, e, "dmr_id", *dmr_id);
+    for (int i = 0; id[0] && i < cp->ncontacts; i++) if (!strcmp(cp->contacts[i].id, id)) return &cp->contacts[i];
+    return NULL;
 }
 
-int cp_load(struct codeplug *cp, const char *path, char *err, int errn)
+static const struct cp_memory *memory_by_id(const struct codeplug *cp, const char *id)
 {
-    FILE *f = fopen(path, "rb");
-    cp_default(cp);
-    if (!f) { snprintf(err, (size_t)errn, "no code plug"); return -1; }
-    fseek(f, 0, SEEK_END);
-    long len = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    if (len <= 0) { fclose(f); snprintf(err, (size_t)errn, "code plug is empty"); return -1; }
-    if (len > CP_FILE_MAX) { fclose(f); snprintf(err, (size_t)errn, "code plug is over %d KB", CP_FILE_MAX / 1024); return -1; }
-    char *b = malloc((size_t)len + 1);
-    if (!b || fread(b, 1, (size_t)len, f) != (size_t)len) { fclose(f); free(b); snprintf(err, (size_t)errn, "cannot read"); return -1; }
-    fclose(f);
-    b[len] = 0;
-    const char *e = b + len;
-    char s[64];
-    if (!jr_str(b, e, "format", s, sizeof s) || strcmp(s, FORMAT)) {
-        free(b); snprintf(err, (size_t)errn, "not a code plug"); return -1;
+    for (int i = 0; id[0] && i < cp->nmemories; i++) if (!strcmp(cp->memories[i].id, id)) return &cp->memories[i];
+    return NULL;
+}
+
+/* a channel this app does not use: its number and id stay taken */
+static void take(struct codeplug *cp, const char *ch, const char *e)
+{
+    if (cp->ntaken >= CP_TAKEN) return;
+    struct cp_taken *t = &cp->taken[cp->ntaken++];
+    t->number = (int)jr_int_or(ch, e, "number", 0);
+    t->id[0] = 0;
+    jr_str(ch, e, "id", t->id, sizeof t->id);
+}
+
+static void take_all(struct codeplug *cp, const char *section, const char *e)
+{
+    for (const char *v = t48_json_first(t48_json_get(section, e, "channels"), e); v; v = t48_json_next(v, e)) take(cp, v, e);
+}
+
+/* text to the end of a list kept as it came: "a" then "a,b" */
+static void append_raw(char **list, const char *item)
+{
+    size_t had = *list ? strlen(*list) : 0, add = strlen(item);
+    char *n = realloc(*list, had + add + 2);
+    if (!n) return;
+    if (had) n[had++] = ',';
+    memcpy(n + had, item, add + 1);
+    *list = n;
+}
+
+struct modes_ctx { struct codeplug *cp; const char *e; };
+
+/* the sections of modes this app does not have: their channels' numbers and ids are taken */
+static int other_mode(const char *key, size_t kn, const char *v, const char *ve, void *arg)
+{
+    struct modes_ctx *m = arg;
+    (void)ve;
+    if (kn == 3 && !memcmp(key, "dmr", 3)) return 0;
+    take_all(m->cp, v, m->e);
+    return 0;
+}
+
+static int number_used(const struct codeplug *cp, int number)
+{
+    if (cp_memory_number((struct codeplug *)cp, number)) return 1;
+    for (int i = 0; i < cp->ntaken; i++) if (cp->taken[i].number == number) return 1;
+    return 0;
+}
+
+static void read_device(struct cp_device *x, const char *v, const char *e)
+{
+    jr_str(v, e, "id", x->id, sizeof x->id);
+    jr_str(v, e, "name", x->name, sizeof x->name);
+    jr_str(v, e, "module", x->module, sizeof x->module);
+    jr_str(v, e, "server", x->server, sizeof x->server);
+    const char *c = t48_json_get(v, e, "connection");
+    jr_str(c, e, "type", x->conn, sizeof x->conn);
+    x->vid = (unsigned)jr_int_or(c, e, "vid", 0);
+    x->pid = (unsigned)jr_int_or(c, e, "pid", 0);
+    jr_str(c, e, "product", x->product, sizeof x->product);
+}
+
+/* format version 2: what RADIO-DESIGN's code plug and codeplug.md describe */
+static int read_v2(struct codeplug *n, const char *b, const char *e, char *err, int errn)
+{
+    const char *st = t48_json_get(b, e, "station"), *set = t48_json_get(b, e, "settings");
+    char channel[CP_ID] = "";
+    jr_str(st, e, "callsign", n->callsign, sizeof n->callsign);
+    n->tx_timeout = (int)jr_int_or(set, e, "tx_timeout", 180);
+    jr_str(set, e, "tx_audio", n->tx_audio, sizeof n->tx_audio);
+    jr_str(set, e, "channel", channel, sizeof channel);
+    n->extra = jr_extra(b, e, K_TOP);
+    n->station_extra = st ? jr_extra(st, e, K_STATION) : NULL;
+    n->settings_extra = set ? jr_extra(set, e, K_SETTINGS) : NULL;
+
+    for (const char *v = t48_json_first(t48_json_get(b, e, "devices"), e); v && n->ndevices < CP_DEVICES; v = t48_json_next(v, e)) {
+        struct cp_device *x = &n->devices[n->ndevices++];
+        read_device(x, v, e);
+        x->extra = jr_extra(v, e, K_DEVICE);
+        const char *c = t48_json_get(v, e, "connection");
+        x->conn_extra = c ? jr_extra(c, e, K_CONN) : NULL;
     }
-    if (jr_int_or(b, e, "version", 0) > VERSION) {
-        free(b); snprintf(err, (size_t)errn, "code plug is from a newer version"); return -1;
+    for (const char *v = t48_json_first(t48_json_get(b, e, "servers"), e); v && n->nservers < CP_SERVERS; v = t48_json_next(v, e)) {
+        struct cp_server *x = &n->servers[n->nservers++];
+        jr_str(v, e, "id", x->id, sizeof x->id);
+        jr_str(v, e, "name", x->name, sizeof x->name);
+        jr_str(v, e, "module", x->module, sizeof x->module);
+        jr_str(v, e, "host", x->host, sizeof x->host);
+        x->port = (int)jr_int_or(v, e, "port", 62031);
+        jr_str(v, e, "password", x->password, sizeof x->password);
+        jr_str(v, e, "options", x->options, sizeof x->options);
+        x->extra = jr_extra(v, e, K_SERVER);
     }
-    struct codeplug *n = calloc(1, sizeof *n);
-    copy(n->tx_audio, sizeof n->tx_audio, "mic");
-    const char *st = t48_json_get(b, e, "station");
+
+    const char *modes = t48_json_get(b, e, "modes"), *dmr = t48_json_get(modes, e, "dmr");
+    struct modes_ctx mc = {n, e};
+    if (modes && jr_each(modes, e, other_mode, &mc) < 0) { snprintf(err, (size_t)errn, "modes is not an object"); return -1; }
+    n->modes = modes ? jr_extra(modes, e, K_MODES) : NULL;
+    if (dmr && jr_int_or(dmr, e, "version", 1) > DMR_VERSION) {
+        /* a newer app's DMR: kept whole, its channels' numbers taken, none of it used */
+        n->dmr_section = jr_raw(dmr, e);
+        take_all(n, dmr, e);
+        snprintf(n->note, sizeof n->note, "DMR is from a newer Radio: not shown");
+        dmr = NULL;
+    }
+    if (!dmr) return 0;
+    n->dmr_id = (uint32_t)jr_int_or(dmr, e, "radio_id", 0);
+    n->dmr_extra = jr_extra(dmr, e, K_DMR);
+    for (const char *v = t48_json_first(t48_json_get(dmr, e, "contacts"), e); v; v = t48_json_next(v, e)) {
+        char call[16] = "group", id[CP_ID] = "";
+        jr_str(v, e, "id", id, sizeof id);
+        if (n->ncontacts >= CP_CONTACTS || !id[0] || contact_by_id(n, id)) {
+            /* no room, no id or the same id twice: kept, not used */
+            char *raw = jr_raw(v, e);
+            if (raw) { append_raw(&n->dmr_contacts, raw); free(raw); }
+            continue;
+        }
+        struct cp_contact *x = &n->contacts[n->ncontacts++];
+        copy(x->id, sizeof x->id, id);
+        jr_str(v, e, "name", x->name, sizeof x->name);
+        jr_str(v, e, "call", call, sizeof call);
+        x->kind = !strcmp(call, "private") ? CP_PRIVATE : CP_GROUP;
+        x->dmr_id = (uint32_t)jr_int_or(v, e, "number", 0);
+        x->extra = jr_extra(v, e, K_CONTACT);
+    }
+    /* the channels this app can use: through a server, with a contact it has, a number of their own */
+    for (const char *v = t48_json_first(t48_json_get(dmr, e, "channels"), e); v; v = t48_json_next(v, e)) {
+        char contact[CP_ID] = "", id[CP_ID] = "";
+        int number = (int)jr_int_or(v, e, "number", 0);
+        jr_str(v, e, "contact", contact, sizeof contact);
+        jr_str(v, e, "id", id, sizeof id);
+        const struct cp_contact *c = contact_by_id(n, contact);
+        int usable = n->nmemories < CP_MEMORIES && number > 0 && id[0] && c && !t48_json_get(v, e, "rf") &&
+                     !number_used(n, number) && !memory_by_id(n, id);
+        if (!usable) {
+            if (number > 0 && number_used(n, number) && !n->note[0]) snprintf(n->note, sizeof n->note, "Channel %d is in the code plug twice", number);
+            char *raw = jr_raw(v, e);
+            if (raw) { append_raw(&n->dmr_channels, raw); free(raw); }
+            take(n, v, e);
+            continue;
+        }
+        struct cp_memory *x = &n->memories[n->nmemories++];
+        copy(x->id, sizeof x->id, id);
+        x->number = number;
+        jr_str(v, e, "name", x->name, sizeof x->name);
+        copy(x->mode, sizeof x->mode, "dmr");
+        jr_str(v, e, "server", x->server, sizeof x->server);
+        copy(x->contact, sizeof x->contact, c->id);
+        x->kind = c->kind;
+        x->dmr_id = c->dmr_id;
+        x->slot = (int)jr_int_or(v, e, "slot", 1) == 2 ? 2 : 1;
+        x->extra = jr_extra(v, e, K_CHANNEL);
+    }
+    const struct cp_memory *last = memory_by_id(n, channel);
+    n->memory = last ? last->number : n->nmemories ? n->memories[0].number : 0;
+    return 0;
+}
+
+/* format version 1, which Radio 0.1.0 wrote: contacts and memories at the top level,
+ * a memory's values in "values". Read once, and written back as version 2. */
+static int read_v1(struct codeplug *n, const char *b, const char *e)
+{
+    const char *st = t48_json_get(b, e, "station"), *set = t48_json_get(b, e, "settings");
     jr_str(st, e, "callsign", n->callsign, sizeof n->callsign);
     n->dmr_id = (uint32_t)jr_int_or(st, e, "dmr_id", 0);
-    const char *set = t48_json_get(b, e, "settings");
     n->tx_timeout = (int)jr_int_or(set, e, "tx_timeout", 180);
-    if (n->tx_timeout < 1 || n->tx_timeout > 600) n->tx_timeout = 180;
     jr_str(set, e, "tx_audio", n->tx_audio, sizeof n->tx_audio);
     n->memory = (int)jr_int_or(set, e, "memory", 1);
-
     for (const char *v = t48_json_first(t48_json_get(b, e, "servers"), e); v && n->nservers < CP_SERVERS; v = t48_json_next(v, e)) {
         struct cp_server *x = &n->servers[n->nservers++];
         jr_str(v, e, "id", x->id, sizeof x->id);
@@ -137,18 +294,8 @@ int cp_load(struct codeplug *cp, const char *path, char *err, int errn)
         jr_str(v, e, "password", x->password, sizeof x->password);
         jr_str(t48_json_get(v, e, "values"), e, "options", x->options, sizeof x->options);
     }
-    for (const char *v = t48_json_first(t48_json_get(b, e, "devices"), e); v && n->ndevices < CP_DEVICES; v = t48_json_next(v, e)) {
-        struct cp_device *x = &n->devices[n->ndevices++];
-        jr_str(v, e, "id", x->id, sizeof x->id);
-        jr_str(v, e, "name", x->name, sizeof x->name);
-        jr_str(v, e, "module", x->module, sizeof x->module);
-        jr_str(v, e, "server", x->server, sizeof x->server);
-        const char *c = t48_json_get(v, e, "connection");
-        jr_str(c, e, "type", x->conn, sizeof x->conn);
-        x->vid = (unsigned)jr_int_or(c, e, "vid", 0);
-        x->pid = (unsigned)jr_int_or(c, e, "pid", 0);
-        jr_str(c, e, "product", x->product, sizeof x->product);
-    }
+    for (const char *v = t48_json_first(t48_json_get(b, e, "devices"), e); v && n->ndevices < CP_DEVICES; v = t48_json_next(v, e))
+        read_device(&n->devices[n->ndevices++], v, e);
     for (const char *v = t48_json_first(t48_json_get(b, e, "contacts"), e); v && n->ncontacts < CP_CONTACTS; v = t48_json_next(v, e)) {
         struct cp_contact *x = &n->contacts[n->ncontacts++];
         jr_str(v, e, "id", x->id, sizeof x->id);
@@ -161,18 +308,61 @@ int cp_load(struct codeplug *cp, const char *path, char *err, int errn)
     }
     for (const char *v = t48_json_first(t48_json_get(b, e, "memories"), e); v && n->nmemories < CP_MEMORIES; v = t48_json_next(v, e)) {
         struct cp_memory *x = &n->memories[n->nmemories];
+        memset(x, 0, sizeof *x);
         jr_str(v, e, "id", x->id, sizeof x->id);
         x->number = (int)jr_int_or(v, e, "number", 0);
         jr_str(v, e, "name", x->name, sizeof x->name);
-        jr_str(v, e, "mode", x->mode, sizeof x->mode);
-        const char *vals = t48_json_get(v, e, "values");
+        copy(x->mode, sizeof x->mode, "dmr");
+        const char *vals = t48_json_get(v, e, "values"), *c = t48_json_get(vals, e, "contact");
         jr_str(vals, e, "server", x->server, sizeof x->server);
         x->kind = CP_GROUP;
-        read_contact_value(t48_json_get(vals, e, "contact"), e, n, &x->kind, &x->dmr_id);
-        x->slot = (int)jr_int_or(vals, e, "slot", 1);
-        if (x->number > 0) n->nmemories++;   /* a memory has a number, or it is not one */
+        char cid[CP_ID], k[16];
+        if (t48_json_str(c, e, cid, sizeof cid)) {   /* a contact's id */
+            const struct cp_contact *ct = contact_by_id(n, cid);
+            if (ct) { copy(x->contact, sizeof x->contact, ct->id); x->kind = ct->kind; x->dmr_id = ct->dmr_id; }
+        } else if (c) {                               /* the contact written out in the memory */
+            if (jr_str(c, e, "kind", k, sizeof k)) x->kind = !strcmp(k, "private") ? CP_PRIVATE : CP_GROUP;
+            x->dmr_id = (uint32_t)jr_int_or(c, e, "dmr_id", 0);
+        }
+        x->slot = (int)jr_int_or(vals, e, "slot", 1) == 2 ? 2 : 1;
+        if (!x->id[0]) snprintf(x->id, sizeof x->id, "ch-%d", x->number);
+        if (x->number > 0 && !cp_memory_number(n, x->number)) n->nmemories++;   /* a memory has a number of its own, or it is not one */
     }
+    return 0;
+}
+
+int cp_load(struct codeplug *cp, const char *path, char *err, int errn)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) { snprintf(err, (size_t)errn, "no code plug"); return -1; }
+    fseek(f, 0, SEEK_END);
+    long len = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (len <= 0) { fclose(f); snprintf(err, (size_t)errn, "code plug is empty"); return -1; }
+    if (len > CP_FILE_MAX) { fclose(f); snprintf(err, (size_t)errn, "code plug is over %d KB", CP_FILE_MAX / 1024); return -1; }
+    char *b = malloc((size_t)len + 1);
+    if (!b || fread(b, 1, (size_t)len, f) != (size_t)len) { fclose(f); free(b); snprintf(err, (size_t)errn, "cannot read"); return -1; }
+    fclose(f);
+    b[len] = 0;
+    const char *e = b + len;
+    char s[64];
+    /* the whole file first: one cut short or broken is refused before anything is read from it */
+    if (!jr_whole(b, e)) { free(b); snprintf(err, (size_t)errn, "code plug is not whole JSON"); return -1; }
+    long long version = jr_int_or(b, e, "version", 0);
+    if (!jr_str(b, e, "format", s, sizeof s) || strcmp(s, FORMAT)) {
+        free(b); snprintf(err, (size_t)errn, "not a code plug"); return -1;
+    }
+    if (version > VERSION) { free(b); snprintf(err, (size_t)errn, "code plug is from a newer version"); return -1; }
+    if (version < 1) { free(b); snprintf(err, (size_t)errn, "code plug has no version"); return -1; }
+    struct codeplug *n = calloc(1, sizeof *n);
+    if (!n) { free(b); snprintf(err, (size_t)errn, "out of memory"); return -1; }
+    copy(n->tx_audio, sizeof n->tx_audio, "mic");
+    int r = version == 1 ? read_v1(n, b, e) : read_v2(n, b, e, err, errn);
     free(b);
+    if (r < 0) { cp_free(n); free(n); return -1; }
+    if (n->tx_timeout < 1 || n->tx_timeout > 600) n->tx_timeout = 180;
+    if (strcmp(n->tx_audio, "tone")) copy(n->tx_audio, sizeof n->tx_audio, "mic");
+    cp_free(cp);
     *cp = *n;
     free(n);
     return 0;
@@ -180,11 +370,34 @@ int cp_load(struct codeplug *cp, const char *path, char *err, int errn)
 
 /* ---------- writing ---------- */
 
-int cp_save(const struct codeplug *cp, const char *path)
+/* Each channel refers to a contact by id. One whose contact is not in the file (a
+ * talkgroup typed on the phone, then saved) is given one. */
+static void give_contacts(struct codeplug *cp)
+{
+    for (int i = 0; i < cp->nmemories; i++) {
+        struct cp_memory *m = &cp->memories[i];
+        const struct cp_contact *c = contact_by_id(cp, m->contact);
+        if (c && c->kind == m->kind && c->dmr_id == m->dmr_id) continue;
+        c = cp_contact_find(cp, m->kind, m->dmr_id);
+        if (!c && cp->ncontacts < CP_CONTACTS) {
+            char id[CP_ID], name[CP_NAME];
+            snprintf(id, sizeof id, "%s-%u", m->kind == CP_PRIVATE ? "pc" : "tg", (unsigned)m->dmr_id);
+            for (int k = 2; contact_by_id(cp, id); k++) snprintf(id, sizeof id, "%s-%u-%d", m->kind == CP_PRIVATE ? "pc" : "tg", (unsigned)m->dmr_id, k);
+            if (m->kind == CP_PRIVATE) snprintf(name, sizeof name, "%u", (unsigned)m->dmr_id);
+            else snprintf(name, sizeof name, "TG %u", (unsigned)m->dmr_id);
+            add_contact(cp, id, name, m->kind, m->dmr_id);
+            c = &cp->contacts[cp->ncontacts - 1];
+        }
+        copy(m->contact, sizeof m->contact, c ? c->id : "");
+    }
+}
+
+int cp_save(struct codeplug *cp, const char *path)
 {
     size_t cap = CP_FILE_MAX + 1;   /* the file, and the zero jw puts after it */
     char *b = malloc(cap);
     if (!b) return -1;
+    give_contacts(cp);
     struct jw w;
     jw_init(&w, b, cap);
     jw_obj(&w);
@@ -192,12 +405,14 @@ int cp_save(const struct codeplug *cp, const char *path)
     jw_kint(&w, "version", VERSION);
     jw_key(&w, "station"); jw_obj(&w);
     jw_kstr(&w, "callsign", cp->callsign);
-    jw_kint(&w, "dmr_id", cp->dmr_id);
+    jw_members(&w, cp->station_extra);
     jw_obj_end(&w);
     jw_key(&w, "settings"); jw_obj(&w);
     jw_kint(&w, "tx_timeout", cp->tx_timeout);
     jw_kstr(&w, "tx_audio", cp->tx_audio);
-    jw_kint(&w, "memory", cp->memory);
+    const struct cp_memory *last = cp_memory_number(cp, cp->memory);
+    if (last) jw_kstr(&w, "channel", last->id);
+    jw_members(&w, cp->settings_extra);
     jw_obj_end(&w);
     jw_key(&w, "devices"); jw_arr(&w);
     for (int i = 0; i < cp->ndevices; i++) {
@@ -205,14 +420,16 @@ int cp_save(const struct codeplug *cp, const char *path)
         jw_obj(&w);
         jw_kstr(&w, "id", d->id); jw_kstr(&w, "name", d->name); jw_kstr(&w, "module", d->module);
         if (d->server[0]) jw_kstr(&w, "server", d->server);
-        if (d->conn[0]) {
+        if (d->conn[0] || d->conn_extra) {
             jw_key(&w, "connection"); jw_obj(&w);
-            jw_kstr(&w, "type", d->conn);
+            if (d->conn[0]) jw_kstr(&w, "type", d->conn);
             if (d->vid) jw_kint(&w, "vid", d->vid);
             if (d->pid) jw_kint(&w, "pid", d->pid);
             if (d->product[0]) jw_kstr(&w, "product", d->product);
+            jw_members(&w, d->conn_extra);
             jw_obj_end(&w);
         }
+        jw_members(&w, d->extra);
         jw_obj_end(&w);
     }
     jw_arr_end(&w);
@@ -222,40 +439,49 @@ int cp_save(const struct codeplug *cp, const char *path)
         jw_obj(&w);
         jw_kstr(&w, "id", s->id); jw_kstr(&w, "name", s->name); jw_kstr(&w, "module", s->module);
         jw_kstr(&w, "host", s->host); jw_kint(&w, "port", s->port); jw_kstr(&w, "password", s->password);
-        jw_key(&w, "values"); jw_obj(&w);
         if (s->options[0]) jw_kstr(&w, "options", s->options);
-        jw_obj_end(&w);
+        jw_members(&w, s->extra);
         jw_obj_end(&w);
     }
     jw_arr_end(&w);
-    jw_key(&w, "contacts"); jw_arr(&w);
-    for (int i = 0; i < cp->ncontacts; i++) {
-        const struct cp_contact *c = &cp->contacts[i];
+    jw_key(&w, "modes"); jw_obj(&w);
+    jw_key(&w, "dmr");
+    if (cp->dmr_section) jw_raw(&w, cp->dmr_section);
+    else {
         jw_obj(&w);
-        jw_kstr(&w, "id", c->id); jw_kstr(&w, "name", c->name);
-        jw_key(&w, "dmr"); jw_obj(&w);
-        jw_kstr(&w, "kind", c->kind == CP_PRIVATE ? "private" : "group");
-        jw_kint(&w, "dmr_id", c->dmr_id);
-        jw_obj_end(&w);
+        jw_kint(&w, "version", DMR_VERSION);
+        jw_kint(&w, "radio_id", cp->dmr_id);
+        jw_key(&w, "contacts"); jw_arr(&w);
+        for (int i = 0; i < cp->ncontacts; i++) {
+            const struct cp_contact *c = &cp->contacts[i];
+            jw_obj(&w);
+            jw_kstr(&w, "id", c->id); jw_kstr(&w, "name", c->name);
+            jw_kstr(&w, "call", c->kind == CP_PRIVATE ? "private" : "group");
+            jw_kint(&w, "number", c->dmr_id);
+            jw_members(&w, c->extra);
+            jw_obj_end(&w);
+        }
+        if (cp->dmr_contacts) jw_raw(&w, cp->dmr_contacts);
+        jw_arr_end(&w);
+        jw_key(&w, "channels"); jw_arr(&w);
+        for (int i = 0; i < cp->nmemories; i++) {
+            const struct cp_memory *m = &cp->memories[i];
+            jw_obj(&w);
+            jw_kstr(&w, "id", m->id); jw_kint(&w, "number", m->number); jw_kstr(&w, "name", m->name);
+            if (m->server[0]) jw_kstr(&w, "server", m->server);
+            jw_kint(&w, "slot", m->slot);
+            jw_kstr(&w, "contact", m->contact);
+            jw_members(&w, m->extra);
+            jw_obj_end(&w);
+        }
+        if (cp->dmr_channels) jw_raw(&w, cp->dmr_channels);
+        jw_arr_end(&w);
+        jw_members(&w, cp->dmr_extra);
         jw_obj_end(&w);
     }
-    jw_arr_end(&w);
-    jw_key(&w, "memories"); jw_arr(&w);
-    for (int i = 0; i < cp->nmemories; i++) {
-        const struct cp_memory *m = &cp->memories[i];
-        jw_obj(&w);
-        jw_kstr(&w, "id", m->id); jw_kint(&w, "number", m->number); jw_kstr(&w, "name", m->name); jw_kstr(&w, "mode", m->mode);
-        jw_key(&w, "values"); jw_obj(&w);
-        if (m->server[0]) jw_kstr(&w, "server", m->server);
-        jw_key(&w, "contact"); jw_obj(&w);
-        jw_kstr(&w, "kind", m->kind == CP_PRIVATE ? "private" : "group");
-        jw_kint(&w, "dmr_id", m->dmr_id);
-        jw_obj_end(&w);
-        jw_kint(&w, "slot", m->slot);
-        jw_obj_end(&w);
-        jw_obj_end(&w);
-    }
-    jw_arr_end(&w);
+    jw_members(&w, cp->modes);
+    jw_obj_end(&w);
+    jw_members(&w, cp->extra);
     jw_obj_end(&w);
     if (jw_line(&w) < 0 || w.n > CP_FILE_MAX) { free(b); return -2; }
 
@@ -270,8 +496,11 @@ int cp_save(const struct codeplug *cp, const char *path)
     ok = fclose(f) == 0 && ok;
     free(b);
     if (!ok) { unlink(tmp); return -1; }
-    unlink(old);
-    if (link(path, old) < 0) { /* no old file: nothing to keep */ }
+    /* the one there becomes .old; with none there, the .old there is all that is kept, so it stays */
+    if (access(path, F_OK) == 0) {
+        unlink(old);
+        if (link(path, old) < 0) { /* nothing kept: the save goes ahead */ }
+    }
     return rename(tmp, path);
 }
 
@@ -298,4 +527,21 @@ const struct cp_contact *cp_contact_find(const struct codeplug *cp, int kind, ui
     for (int i = 0; i < cp->ncontacts; i++)
         if (cp->contacts[i].kind == kind && cp->contacts[i].dmr_id == dmr_id) return &cp->contacts[i];
     return NULL;
+}
+
+int cp_number_taken(const struct codeplug *cp, int number)
+{
+    return number_used(cp, number);
+}
+
+void cp_new_channel_id(const struct codeplug *cp, int number, char *out, int n)
+{
+    for (int k = 1;; k++) {
+        int used = 0;
+        if (k == 1) snprintf(out, (size_t)n, "ch-%d", number);
+        else snprintf(out, (size_t)n, "ch-%d-%d", number, k);
+        used = memory_by_id(cp, out) != NULL;
+        for (int i = 0; i < cp->ntaken && !used; i++) used = !strcmp(cp->taken[i].id, out);
+        if (!used) return;
+    }
 }

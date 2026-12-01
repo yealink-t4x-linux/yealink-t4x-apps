@@ -26,11 +26,18 @@ $(O)/host/tests/test_dmr: tests/test_dmr.c dmr.c dmr.h
 test-dmr: $(O)/host/tests/test_dmr
 	$(O)/host/tests/test_dmr tests/dmr-vectors.txt
 
-check: test-dmr check-net
+# the code plug on its own: version 2 kept whole, version 1 read, the refusals
+$(O)/host/tests/test_codeplug: tests/test_codeplug.c codeplug.c codeplug.h jw.c jw.h $(HOST_LIB)
+	@mkdir -p $(@D)
+	$(HOST_CC) -O1 -g $(T48_FLAGS) -fsanitize=address,undefined -I$(T48_SHARE)/libt48/include -o $@ tests/test_codeplug.c codeplug.c jw.c $(HOST_LIB)
+test-codeplug: $(O)/host/tests/test_codeplug
+	$(O)/host/tests/test_codeplug
+
+check: test-dmr test-codeplug check-net
 check-net: $(O)/host/$(APP)/$(APP) $(O)/host/tools/dmrmaster
 	sh tests/net/net-test.sh $(O) "$(SIM)"
 all: tools
-.PHONY: tools test-dmr check-net
+.PHONY: tools test-dmr test-codeplug check-net
 
 # the smoke test looks in an empty sysfs, not this PC's
 export T48_SYS = $(abspath $(O))/nosys
