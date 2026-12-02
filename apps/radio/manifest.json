@@ -1,7 +1,7 @@
 {
   "id": "radio",
   "name": "Radio",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "A radio control head: DMR over IP to a DMR master, with a DVstick AMBE vocoder on the USB socket. Mute is PTT",
   "api": 8,
   "exec": "radio",

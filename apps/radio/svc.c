@@ -872,9 +872,24 @@ static void list_items(long long seq, const char *src, int offset, int count)
             jw_obj_end(&w);
         }
     } else if (!strcmp(src, "contacts")) {
-        total = S.cp.ncontacts;
+        /* the talkgroups of the server in use: the contacts its channels use, and those no
+         * channel uses, which belong to no one network. The same number on two networks is
+         * two contacts (schema/README.md) */
+        static int shown[CP_CONTACTS];
+        total = 0;
+        for (int i = 0; i < S.cp.ncontacts; i++) {
+            const char *id = S.cp.contacts[i].id;
+            int used = 0, here = 0;
+            for (int k = 0; k < S.cp.nmemories; k++) {
+                const struct cp_memory *m = &S.cp.memories[k];
+                if (strcmp(m->contact, id)) continue;
+                used = 1;
+                if (!m->server[0] || !strcmp(m->server, S.server)) here = 1;
+            }
+            if (here || !used) shown[total++] = i;
+        }
         for (int i = offset; i < total && i < offset + count; i++) {
-            struct cp_contact *c = &S.cp.contacts[i];
+            struct cp_contact *c = &S.cp.contacts[shown[i]];
             jw_obj(&w);
             jw_kstr(&w, "id", c->id); jw_kstr(&w, "name", c->name);
             jw_key(&w, "dmr"); jw_obj(&w);

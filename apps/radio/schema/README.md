@@ -34,7 +34,7 @@ On the phone's web setup page: Apps, Radio, Code plug, then Download or Upload. 
 
 ## What the App Uses Today
 
-Radio 0.2.0 uses DMR over a network only. Everything else is kept.
+Radio 0.2.1 uses DMR over a network only. Everything else is kept.
 
 | Where | Used | Limits |
 |---|---|---|
@@ -53,6 +53,8 @@ Ids are up to 23 bytes, names 39; the app cuts longer ones short when it reads t
 **Calls heard** are named from the DMR contacts. A caller with no contact is shown by the id the network sent, unchanged. There is no DMR ID database yet.
 
 **Choosing a channel with a `server`** logs in to that server if it is not the active one.
+
+**The talkgroup list on the phone** shows the contacts of the server in use: those its channels use, and those no channel uses. A talkgroup only one network has belongs on a channel for that network's server; one with no channel is offered on every server.
 
 **XLX reflectors** usually listen on port 62030. A group call to 4001 to 4026 links modules A to Z, 4000 unlinks, and talkgroup 9 is the linked module.
 
