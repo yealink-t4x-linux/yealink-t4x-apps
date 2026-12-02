@@ -3,6 +3,8 @@ APP = radio
 SRC = radio.c ui.c svc.c net.c ambe.c dmr.c codeplug.c audio.c ipc.c jw.c sha256.c
 CFLAGS = -pthread
 LDLIBS = -lpthread
+# the code plug's schemas go in the app's folder, beside the program (schema/README.md)
+EXTRA = schema/codeplug-2.json schema/dmr-1.json
 include $(T48_SDK)/share/t48/app.mk
 
 # the tools: a test DMR master and a vocoder check, for the phone and this PC
@@ -33,11 +35,15 @@ $(O)/host/tests/test_codeplug: tests/test_codeplug.c codeplug.c codeplug.h jw.c 
 test-codeplug: $(O)/host/tests/test_codeplug
 	$(O)/host/tests/test_codeplug
 
-check: test-dmr test-codeplug check-net
+# the example code plug against the schemas; skipped without python3's jsonschema
+check-schema:
+	@python3 tools/check-codeplug.py schema/example.json; r=$$?; if [ $$r = 2 ]; then echo "check-schema: no jsonschema, skipped"; elif [ $$r != 0 ]; then exit 1; fi
+
+check: test-dmr test-codeplug check-schema check-net
 check-net: $(O)/host/$(APP)/$(APP) $(O)/host/tools/dmrmaster
 	sh tests/net/net-test.sh $(O) "$(SIM)"
 all: tools
-.PHONY: tools test-dmr test-codeplug check-net
+.PHONY: tools test-dmr test-codeplug check-schema check-net
 
 # the smoke test looks in an empty sysfs, not this PC's
 export T48_SYS = $(abspath $(O))/nosys

@@ -1,0 +1,131 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:yealink-t48s:radio:codeplug:2",
+  "title": "Radio code plug, format version 2",
+  "description": "The Radio app's code plug (codeplug.json): the station, settings, devices and servers every mode shares, and a section for each mode under modes. Keys not described here are allowed and must be kept: the app writes them back as they came. See README.md beside this file.",
+  "type": "object",
+  "required": ["format", "version"],
+  "properties": {
+    "format": { "const": "radio-codeplug" },
+    "version": { "const": 2, "description": "The file's own version: what the top level means. The app refuses a file newer than it knows." },
+    "station": {
+      "type": "object",
+      "description": "What every mode uses.",
+      "properties": {
+        "callsign": { "type": "string", "maxLength": 15, "description": "Sent to servers when logging in." }
+      }
+    },
+    "settings": {
+      "type": "object",
+      "description": "What is not about a mode.",
+      "properties": {
+        "tx_timeout": { "type": "integer", "minimum": 1, "maximum": 600, "default": 180, "description": "Seconds a transmission may last. Out of range: 180." },
+        "tx_audio": { "enum": ["mic", "tone"], "default": "mic", "description": "tone sends a test tone instead of the microphone." },
+        "channel": { "$ref": "#/$defs/id", "description": "The channel last used, by id. The app writes it when the channel changes." }
+      }
+    },
+    "devices": {
+      "type": "array",
+      "description": "How to recognise each device. The app uses the first 8.",
+      "maxItems": 8,
+      "items": { "$ref": "#/$defs/device" }
+    },
+    "servers": {
+      "type": "array",
+      "description": "Network servers, found by the device module that speaks their protocol. The app uses the first 16.",
+      "maxItems": 16,
+      "items": { "$ref": "#/$defs/server" }
+    },
+    "modes": {
+      "type": "object",
+      "description": "One section per mode, keyed by the mode's id. A section for a mode the app does not have is kept and written back unchanged.",
+      "properties": {
+        "dmr": { "$ref": "urn:yealink-t48s:radio:dmr:1" }
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "version": { "type": "integer", "minimum": 1 },
+          "channels": { "type": "array", "items": { "$ref": "#/$defs/channel_base" } }
+        }
+      }
+    },
+    "zones": {
+      "type": "array",
+      "description": "Not used by the app yet; kept.",
+      "items": {
+        "type": "object",
+        "required": ["id"],
+        "properties": {
+          "id": { "$ref": "#/$defs/id" },
+          "name": { "$ref": "#/$defs/name" },
+          "channels": { "type": "array", "items": { "$ref": "#/$defs/id" } }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 23,
+      "description": "A record's id: what other records refer to. Channel ids are unique across the whole file, of every mode."
+    },
+    "name": { "type": "string", "maxLength": 39, "description": "Shown to the owner. Longer is cut short." },
+    "device": {
+      "type": "object",
+      "required": ["id", "module"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "$ref": "#/$defs/name" },
+        "module": { "type": "string", "maxLength": 23, "description": "The module that drives it, e.g. mmdvm-net (DMR network) or ambe (vocoder)." },
+        "server": { "$ref": "#/$defs/id", "description": "A network device's active server, by id." },
+        "connection": {
+          "type": "object",
+          "description": "How the device is found. Never a path such as ttyUSB0.",
+          "properties": {
+            "type": { "enum": ["usb", "udp", "tcp"] },
+            "vid": { "type": "integer", "minimum": 0, "maximum": 65535, "description": "USB vendor id; missing or 0 matches any." },
+            "pid": { "type": "integer", "minimum": 0, "maximum": 65535, "description": "USB product id; missing or 0 matches any." },
+            "product": { "type": "string", "maxLength": 31, "description": "Part of the USB product name." }
+          }
+        }
+      }
+    },
+    "server": {
+      "type": "object",
+      "required": ["id", "module", "host"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "$ref": "#/$defs/name" },
+        "module": { "type": "string", "maxLength": 23, "description": "The protocol: mmdvm-net for a DMR master or XLX reflector (MMDVM homebrew)." },
+        "host": { "type": "string", "minLength": 1, "maxLength": 63 },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535, "default": 62031 },
+        "password": { "type": "string", "maxLength": 63, "description": "Kept in the file in plain text." },
+        "options": { "type": "string", "maxLength": 127, "description": "mmdvm-net: login options sent as RPTO, e.g. TS2=2350;" }
+      }
+    },
+    "channel_base": {
+      "type": "object",
+      "description": "What every mode's channels share. A channel reaches the other end over rf (a device that tunes) or a server.",
+      "required": ["id", "number"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "number": { "type": "integer", "minimum": 1, "description": "Typed on the keypad. Unique across the whole file, not per mode." },
+        "name": { "$ref": "#/$defs/name" },
+        "server": { "$ref": "#/$defs/id", "description": "Over the network, through this server. Missing: the active one." },
+        "device": { "$ref": "#/$defs/id", "description": "A preference; missing, the app picks one." },
+        "rf": {
+          "type": "object",
+          "description": "Over the air. Not used by the app yet: such channels are kept and not shown.",
+          "properties": {
+            "frequency": { "type": "integer", "minimum": 1, "description": "Receive, in Hz." },
+            "tx_offset": { "type": "integer", "description": "Hz; transmit is frequency + tx_offset." },
+            "bandwidth": { "type": "integer", "minimum": 1 },
+            "power": { "type": "string" }
+          }
+        }
+      }
+    }
+  }
+}
