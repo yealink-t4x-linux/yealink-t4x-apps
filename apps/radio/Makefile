@@ -37,7 +37,7 @@ test-codeplug: $(O)/host/tests/test_codeplug
 
 # the example code plug against the schemas; skipped without python3's jsonschema
 check-schema:
-	@python3 tools/check-codeplug.py schema/example.json; r=$$?; if [ $$r = 2 ]; then echo "check-schema: no jsonschema, skipped"; elif [ $$r != 0 ]; then exit 1; fi
+	@python3 tools/check-codeplug.py schema/example.json; r=$$?; if [ $$r = 2 ]; then echo "check-schema: no jsonschema 4.18 or later, skipped"; elif [ $$r != 0 ]; then exit 1; fi
 
 check: test-dmr test-codeplug check-schema check-net
 check-net: $(O)/host/$(APP)/$(APP) $(O)/host/tools/dmrmaster

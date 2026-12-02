@@ -5,7 +5,7 @@
 Needs the jsonschema package (4.18 or later). Checks what a schema can: types,
 ranges, required keys. Then what it cannot: channel ids and numbers unique across
 the file, and the servers and contacts channels refer to. Exit status 1 if any
-file fails; 2 if jsonschema is missing.
+file fails; 2 if jsonschema is missing or too old.
 
 The app's word is final: it reads the file again, and a file this passes but the
 app refuses changes nothing on the phone (schema/README.md)."""
@@ -19,11 +19,13 @@ def validator():
     try:
         from jsonschema import Draft202012Validator
         from referencing import Registry, Resource
-    except ImportError:
+        docs = [json.load(open(os.path.join(SCHEMA, n))) for n in ("codeplug-2.json", "dmr-1.json")]
+        reg = Registry().with_resources([(d["$id"], Resource.from_contents(d)) for d in docs])
+        return Draft202012Validator(docs[0], registry=reg)
+    except (ImportError, TypeError):
+        # no jsonschema, or one before 4.18, whose resolver cannot follow the urn: ids
+        print("check-codeplug.py: needs python3's jsonschema 4.18 or later", file=sys.stderr)
         sys.exit(2)
-    docs = [json.load(open(os.path.join(SCHEMA, n))) for n in ("codeplug-2.json", "dmr-1.json")]
-    reg = Registry().with_resources([(d["$id"], Resource.from_contents(d)) for d in docs])
-    return Draft202012Validator(docs[0], registry=reg)
 
 
 def references(cp):

@@ -34,7 +34,7 @@ On the phone's web setup page: Apps, Radio, Code plug, then Download or Upload. 
 
 ## What the App Uses Today
 
-Radio 0.2.1 uses DMR over a network only. Everything else is kept.
+Radio 0.2.2 uses DMR over a network only. Everything else is kept.
 
 | Where | Used | Limits |
 |---|---|---|
@@ -42,6 +42,7 @@ Radio 0.2.1 uses DMR over a network only. Everything else is kept.
 | `settings.tx_timeout` | seconds per transmission | 1 to 600, else 180 |
 | `settings.tx_audio` | `mic`, or `tone` for testing | |
 | `settings.channel` | the channel last used, by id | written by the app |
+| `settings.volume` | the app's own volume: the volume keys and the menu change it | 0 to 15, default 12; written by the app |
 | `devices` | the network device (`mmdvm-net`, with its active `server`) and the vocoder (`ambe`, found by USB `vid` and `pid`) | first 8 |
 | `servers` | `mmdvm-net`: a DMR master or XLX reflector speaking the MMDVM homebrew protocol. `options` is sent at login (RPTO) | first 16; host and password 63 bytes, options 127 |
 | `modes.dmr.radio_id` | the station's DMR id, sent at login | 7 digits, or 9 with a hotspot suffix |

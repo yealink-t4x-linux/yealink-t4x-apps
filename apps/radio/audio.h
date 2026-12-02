@@ -24,7 +24,7 @@ void play_push(const int16_t *pcm8k, int n);
 void play_tick(void);               /* every 10 ms or so */
 void play_flush(void);              /* throw away what has not been played */
 int play_active(void);              /* something is queued or playing */
-void play_volume(int v);            /* 0 to 10 */
+void play_volume(int v);            /* 0 to 15, the app's own volume; main thread only */
 
 /* the microphone (or a test tone), at 8 kHz, 160 samples at a time */
 void cap_start(int tone);

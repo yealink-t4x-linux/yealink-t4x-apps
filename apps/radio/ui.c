@@ -26,6 +26,7 @@
 #define HEARTBEAT_MS 200
 #define CALLS 50
 #define LISTMAX 100
+#define VOLUME_MAX 15        /* the phone's own volume steps (T48_VOLUME_MAX) */
 
 enum screen { SC_MAIN, SC_SERVERS, SC_MEMORIES, SC_LASTHEARD, SC_TALKGROUP, SC_MENU, SC_SETUPS };
 enum action { A_NONE, A_MEMORY, A_MODE, A_TALKGROUP, A_LASTHEARD, A_MENU, A_REPLY, A_BACK, A_USE, A_SET, A_KIND,
@@ -804,7 +805,7 @@ static void draw_menu(void)
         if (U.rows[i].value == 2) {
             uint32_t ink = i == U.sel ? th()->on_sel : th()->text, off = i == U.sel ? th()->on_sel_dim : th()->faint;
             const t48_font *f = &t48_font_head;
-            int bars = 10, bw = big ? 12 : 7, gap = big ? 6 : 3, bh = big ? 22 : 14;
+            int bars = VOLUME_MAX, bw = big ? 9 : 5, gap = big ? 4 : 2, bh = big ? 22 : 14;
             int x = s->w - m - (big ? 18 : 8) - t48_text_width(f, "+");
             t48_text(s, x, ry + (rh - f->height) / 2, f, ink, "+");
             x -= (big ? 18 : 10) + bars * (bw + gap);
@@ -980,6 +981,18 @@ static int key(int code, int down)
     if (code == T48_KEY_HOOK) { req_route(down ? "handset" : "speaker"); return 0; }
     if (code == T48_KEY_SPEAKER && down) { req_route("speaker"); return 0; }
     if (code == T48_KEY_HEADSET && down) { req_route(strcmp(U.route, "headset") ? "headset" : "speaker"); return 0; }
+    /* the volume keys: the app's own volume (level 10), on every screen */
+    if ((code == T48_KEY_VOLUP || code == T48_KEY_VOLDOWN) && down) {
+        int v = U.volume + (code == T48_KEY_VOLUP ? 1 : -1);
+        char b[24];
+        if (v < 0) v = 0;
+        if (v > VOLUME_MAX) v = VOLUME_MAX;
+        U.volume = v;
+        req_volume(v);
+        snprintf(b, sizeof b, "Volume %d", v);
+        toast(b);
+        return 0;
+    }
     if (!down) return 0;
     if (transmitting()) return 0;   /* nothing else while talking */
 
@@ -1020,7 +1033,7 @@ static int key(int code, int down)
     else if (code == T48_KEY_DOWN && U.sel + 1 < count) U.sel++;
     else if (U.sc == SC_MENU && (code == T48_KEY_LEFT || code == T48_KEY_RIGHT) && U.sel < U.nrows && U.rows[U.sel].value == 2) {
         int v = U.volume + (code == T48_KEY_RIGHT ? 1 : -1);
-        if (v >= 0 && v <= 10) { U.volume = v; req_volume(v); }
+        if (v >= 0 && v <= VOLUME_MAX) { U.volume = v; req_volume(v); }
     } else if (code == T48_KEY_BACK || soft == 3) go(SC_MAIN);
     else if (U.sc == SC_LASTHEARD && (code == T48_KEY_OK || soft == 0)) act(A_REPLY);
     else if (U.sc == SC_LASTHEARD && soft == 2) act(A_CLEAR);

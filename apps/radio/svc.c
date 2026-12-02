@@ -75,6 +75,7 @@ static struct {
     long long port_next;
     /* audio */
     int route, volume;
+    long long volume_save;        /* us: when the volume changed is saved; 0: nothing to save */
     /* a call being received */
     struct {
         int active, id;
@@ -259,7 +260,7 @@ static void write_status(struct jw *w)
     jw_key(w, "audio"); jw_obj(w);
     jw_kstr(w, "route", route_names[S.route]);
     jw_key(w, "routes"); jw_arr(w); for (int i = 0; i < 3; i++) jw_str(w, route_names[i]); jw_arr_end(w);
-    jw_kint(w, "volume", S.volume); jw_kint(w, "volume_max", 10);
+    jw_kint(w, "volume", S.volume); jw_kint(w, "volume_max", 15);
     jw_obj_end(w);
     jw_kstr(w, "vocoder", S.ambe.state == AMBE_READY ? "ready" : S.ambe_fd >= 0 ? "starting" : "missing");
     jw_kint(w, "tx_timeout", S.cp.tx_timeout);
@@ -386,6 +387,19 @@ static void set_reason(const char *code, const char *text)
 static void cp_remember(void)
 {
     if (stat(S.cp_path, &S.cp_st) < 0) memset(&S.cp_st, 0, sizeof S.cp_st);
+}
+
+/* The app's own volume, 0 to 15 (level 10): the main thread tells the shell
+ * (t48_sound_volume), and it is kept in the code plug's settings, saved a
+ * moment after the last change and never while transmitting. */
+#define VOLUME_DEFAULT 12   /* with the 4x gain in audio.c, as loud as Radio 0.2's default on the loudspeaker */
+#define VOLUME_SAVE_US 2000000LL
+
+static void volume_tell(void)
+{
+    char b[48];
+    snprintf(b, sizeof b, "{\"type\":\"volume\",\"level\":%d}\n", S.volume);
+    host_send(b);
 }
 
 static void save_codeplug(void)
@@ -787,6 +801,8 @@ static void codeplug_check(void)
         return;
     }
     logf_("%s has changed: read again", S.cp_path);
+    if (S.cp.volume >= 0 && S.cp.volume != S.volume) { S.volume = S.cp.volume; volume_tell(); }
+    else S.cp.volume = S.volume;   /* a file without one keeps the level in use */
     if (S.cp.note[0]) { logf_("code plug: %s", S.cp.note); set_reason("codeplug_note", S.cp.note); }
     else set_reason("codeplug_loaded", "Code plug updated");
     if (S.selected) {
@@ -1081,7 +1097,12 @@ static void ui_message(char *line, size_t len)
                     snprintf(b, sizeof b, "{\"type\":\"route\",\"route\":\"%s\"}\n", r);
                     host_send(b);
                 }
-        if (jr_int(line, e, "volume", &v)) { S.volume = v < 0 ? 0 : v > 10 ? 10 : (int)v; play_volume(S.volume); }
+        if (jr_int(line, e, "volume", &v)) {
+            S.volume = v < 0 ? 0 : v > 15 ? 15 : (int)v;
+            S.cp.volume = S.volume;
+            S.volume_save = now_us() + VOLUME_SAVE_US;
+            volume_tell();
+        }
         S.status_dirty = 1;
     } else if (!strcmp(type, "function")) {
         char id[24] = "", st[8] = "";
@@ -1151,9 +1172,9 @@ int svc_main(int ui_fd, int host_fd, const char *codeplug_path)
     net_init(&S.net);
     S.net.on_link = on_link;
     S.net.on_dmrd = on_dmrd;
-    S.volume = 8;
+    S.volume = S.cp.volume >= 0 ? S.cp.volume : VOLUME_DEFAULT;
     play_open();
-    play_volume(S.volume);
+    volume_tell();
 
     for (;;) {
         struct pollfd p[5];
@@ -1189,6 +1210,10 @@ int svc_main(int ui_fd, int host_fd, const char *codeplug_path)
         tx_tick(now);
         if (wi >= 0 && (p[wi].revents & POLLIN)) codeplug_events();
         codeplug_check();
+        if (S.volume_save && now >= S.volume_save && S.ptt != P_KEYING && S.ptt != P_TX) {
+            S.volume_save = 0;
+            save_codeplug();
+        }
         if (S.rx.active && now - S.rx.last > CALL_GAP_MS * 1000LL) rx_end();
         play_tick();
         if (S.form_dirty) send_form();

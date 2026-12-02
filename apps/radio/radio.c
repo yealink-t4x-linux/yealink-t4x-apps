@@ -17,6 +17,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include "audio.h"
 #include "ipc.h"
 #include "jw.h"
 #include "svc.h"
@@ -89,6 +90,8 @@ static void host_message(char *m, size_t len)
         ui_route_changed(r);
         if (t48_phone_keys())
             t48_audio_route(!strcmp(r, "handset") ? T48_ROUTE_HANDSET : !strcmp(r, "headset") ? T48_ROUTE_HEADSET : T48_ROUTE_SPEAKER);
+    } else if (!strcmp(type, "volume")) {
+        play_volume((int)jr_int_or(m, e, "level", 12));
     } else if (!strcmp(type, "paused")) {
         host_paused = 1;
     }

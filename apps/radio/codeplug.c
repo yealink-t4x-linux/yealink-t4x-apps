@@ -15,7 +15,7 @@
 /* the members this app reads and writes; any others are kept as they came */
 static const char *const K_TOP[] = {"format", "version", "station", "settings", "devices", "servers", "modes", NULL};
 static const char *const K_STATION[] = {"callsign", NULL};
-static const char *const K_SETTINGS[] = {"tx_timeout", "tx_audio", "channel", NULL};
+static const char *const K_SETTINGS[] = {"tx_timeout", "tx_audio", "channel", "volume", NULL};
 static const char *const K_DEVICE[] = {"id", "name", "module", "server", "connection", NULL};
 static const char *const K_CONN[] = {"type", "vid", "pid", "product", NULL};
 static const char *const K_SERVER[] = {"id", "name", "module", "host", "port", "password", "options", NULL};
@@ -73,6 +73,7 @@ void cp_default(struct codeplug *cp)
     cp->dmr_id = 1234567;
     cp->tx_timeout = 180;
     copy(cp->tx_audio, sizeof cp->tx_audio, "mic");
+    cp->volume = -1;
     cp->memory = 1;
 
     struct cp_server *s = &cp->servers[cp->nservers++];
@@ -187,6 +188,7 @@ static int read_v2(struct codeplug *n, const char *b, const char *e, char *err, 
     n->tx_timeout = (int)jr_int_or(set, e, "tx_timeout", 180);
     jr_str(set, e, "tx_audio", n->tx_audio, sizeof n->tx_audio);
     jr_str(set, e, "channel", channel, sizeof channel);
+    n->volume = (int)jr_int_or(set, e, "volume", -1);
     n->extra = jr_extra(b, e, K_TOP);
     n->station_extra = st ? jr_extra(st, e, K_STATION) : NULL;
     n->settings_extra = set ? jr_extra(set, e, K_SETTINGS) : NULL;
@@ -357,11 +359,13 @@ int cp_load(struct codeplug *cp, const char *path, char *err, int errn)
     struct codeplug *n = calloc(1, sizeof *n);
     if (!n) { free(b); snprintf(err, (size_t)errn, "out of memory"); return -1; }
     copy(n->tx_audio, sizeof n->tx_audio, "mic");
+    n->volume = -1;
     int r = version == 1 ? read_v1(n, b, e) : read_v2(n, b, e, err, errn);
     free(b);
     if (r < 0) { cp_free(n); free(n); return -1; }
     if (n->tx_timeout < 1 || n->tx_timeout > 600) n->tx_timeout = 180;
     if (strcmp(n->tx_audio, "tone")) copy(n->tx_audio, sizeof n->tx_audio, "mic");
+    if (n->volume < 0 || n->volume > 15) n->volume = -1;
     cp_free(cp);
     *cp = *n;
     free(n);
@@ -412,6 +416,7 @@ int cp_save(struct codeplug *cp, const char *path)
     jw_kstr(&w, "tx_audio", cp->tx_audio);
     const struct cp_memory *last = cp_memory_number(cp, cp->memory);
     if (last) jw_kstr(&w, "channel", last->id);
+    if (cp->volume >= 0) jw_kint(&w, "volume", cp->volume);
     jw_members(&w, cp->settings_extra);
     jw_obj_end(&w);
     jw_key(&w, "devices"); jw_arr(&w);

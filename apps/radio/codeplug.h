@@ -76,6 +76,7 @@ struct codeplug {
     uint32_t dmr_id;              /* modes.dmr.radio_id */
     int tx_timeout;               /* seconds, 1 to 600 */
     char tx_audio[8];             /* "mic", or "tone" for testing without speaking */
+    int volume;                   /* settings.volume: the app's own, 0 to 15; -1: none in the file */
     int memory;                   /* the channel last used, by number (settings.channel names it by id) */
     int nservers, ncontacts, nmemories, ndevices, ntaken;
     struct cp_server servers[CP_SERVERS];

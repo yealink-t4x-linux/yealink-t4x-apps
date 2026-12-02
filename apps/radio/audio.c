@@ -88,10 +88,19 @@ void play_open(void)
 
 void play_volume(int v)
 {
-    /* 256 is as decoded; the default, 8, is twice that: app sound is quiet on
-     * the phone's loudspeaker even at its own top volume */
-    static const int g[11] = {0, 32, 45, 64, 90, 128, 180, 256, 512, 724, 1024};
-    gain = g[v < 0 ? 0 : v > 10 ? 10 : v];
+    /* 256 is as decoded. App sound is quiet on the phone's loudspeaker even at
+     * its top volume, so it is always lifted 4x (12 dB), and the level is the
+     * phone's own (level 10): the shell plays it at v, 0 to 15, 2 dB a step on
+     * the loudspeaker. An older shell keeps the owner's Apps volume, so the
+     * level is applied here instead, in the same 2 dB steps. Main thread only. */
+    static const int g[16] = {0, 41, 51, 64, 81, 102, 129, 162, 204, 257, 324, 408, 513, 646, 813, 1024};
+    v = v < 0 ? 0 : v > 15 ? 15 : v;
+    if (t48_volume_own()) {
+        gain = 1024;
+        t48_sound_volume(v);
+    } else {
+        gain = g[v];
+    }
 }
 
 void play_push(const int16_t *pcm, int n)
