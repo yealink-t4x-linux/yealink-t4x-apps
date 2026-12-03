@@ -1408,6 +1408,7 @@ static void ui_message(char *line, size_t len)
         m->kind = S.kind; m->dmr_id = S.dmr_id; m->slot = S.slot;
         snprintf(m->callsign, sizeof m->callsign, "%s", S.m17_call);
         m->module = S.m17_module; m->can = S.m17_can;
+        logf_("memory %d saved", m->number);
         S.memory = m->number; S.modified = 0; S.cp.memory = m->number;
         save_codeplug();
         S.revision++;

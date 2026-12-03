@@ -58,7 +58,7 @@ Ids are up to 23 bytes, names 39; the app cuts longer ones short when it reads t
 
 **Choosing a channel with a `server`** logs in to that server if it is not the active one. **Choosing a channel of the other mode** changes the setup: DMR to M17 or back.
 
-**M17 calls heard** are named from the M17 contacts by callsign; any other caller is shown by the callsign received. **A call to `ALL`** goes to the BROADCAST address, or, when the server has a `designator` such as `M17-XYZ`, to `M17-XYZ C` for module C: older reflectors pass on only a stream addressed to their module, and newer ones make it BROADCAST. The reflector module is part of the connection, so a channel on another module connects again.
+**M17 calls heard** are named from the M17 contacts by callsign; any other caller is shown by the callsign received. **A call to `ALL`** goes to the BROADCAST address, or, when the server has a `designator` such as `M17-XYZ`, to `M17-XYZ C` for module C: older reflectors pass on only a stream addressed to their module, and newer ones make it BROADCAST. The reflector module is part of the connection, so a channel on another module connects again. On the phone the module can also be changed while on a channel, as a talkgroup can in DMR: that changes the channel until it is saved to it (Menu, Save to memory), which writes its `reflector_module`.
 
 **The talkgroup list on the phone** shows the contacts of the server in use: those its channels use, and those no channel uses. A talkgroup only one network has belongs on a channel for that network's server; one with no channel is offered on every server.
 

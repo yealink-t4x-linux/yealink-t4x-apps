@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # codeplug: m17
 # T48S, M17: connect to the test reflector, hear a call, talk (every packet checked), the parrot,
-# the screens, DMR and back through the mode list and a memory number, a lost link, a refused connect.
+# the screens, DMR and back through the mode list and a memory number, a lost link, a refused connect,
+# the module changed on the fly (typed on the keypad), talked on, and saved to the memory.
 waitframe 5000
 expect app
 waitlog radio: setup M17 over IP
@@ -44,8 +45,11 @@ waitframe 1000
 wait 300
 shot build/t48-m17-lastheard.png
 key x
-# the destinations
+# the modules, and from there the destinations
 touch 399 423
+wait 500
+shot build/t48-m17-module.png
+touch 209 423
 wait 500
 shot build/t48-m17-contacts.png
 key x
@@ -90,5 +94,39 @@ key down
 key ok
 waitlog radio: link up
 key x
+# another module on the same reflector: typed as on a phone (2, 2: B), OK; DISC, then CONN on B
+touch 399 423
+wait 300
+key 2
+key 2
+wait 200
+shot build/t48-m17-module-b.png
+key ok
+waitlog module B as N0CALL
+waitlog radio: link up
+run sh -c "grep -q 'N0CALL left' $M17LOG && grep -q 'linked N0CALL on module B' $M17LOG"
+wait 300
+shot build/t48-m17-idle-b.png
+# talking goes to module B, addressed to it
+keydown mute
+waitlog radio: TX confirmed
+wait 1500
+keyup mute
+waitlog radio: TX ended
+wait 300
+run sh -c "$M17 stats | grep -q 'stream N0CALL to M17-TST B module B CAN 0: GOOD'"
+# kept: Menu, Save to memory 11 (the last row)
+touch 703 423
+wait 300
+shot build/t48-m17-menu-save.png
+key down
+key down
+key down
+key down
+key down
+key down
+key ok
+waitlog radio: memory 11 saved
+run grep -q '"id":"m17-a","number":11,"name":"Reflector A","server":"refl","reflector_module":"B"' build/sim/radio/codeplug.json
 key x
 waitscreen launcher 3000

@@ -1,6 +1,6 @@
 # model: t46s
 # codeplug: m17
-# T46S, M17: the same screens on 480x272 with soft keys.
+# T46S, M17: the same screens on 480x272 with soft keys; the module stepped with the right key.
 waitframe 5000
 expect app
 waitlog radio: setup M17 over IP
@@ -33,8 +33,28 @@ shot build/t46-m17-lastheard.png
 key ok
 wait 300
 shot build/t46-m17-reply.png
-# the contacts: choose the test station
+# the module: soft key 3, right steps A to B, OK connects on it
 key soft3
+wait 500
+shot build/t46-m17-module.png
+key right
+key ok
+waitlog module B as N0CALL
+waitlog radio: link up
+run sh -c "grep -q 'linked N0CALL on module B' $M17LOG"
+wait 300
+shot build/t46-m17-idle-b.png
+keydown mute
+waitlog radio: TX confirmed
+wait 1200
+keyup mute
+waitlog radio: TX ended
+wait 300
+run sh -c "$M17 stats | grep -q 'to M17-TST B module B CAN 0: GOOD'"
+# the contacts, from the module screen's soft key 1: choose the test station
+key soft3
+wait 300
+key soft1
 wait 500
 shot build/t46-m17-contacts.png
 key down

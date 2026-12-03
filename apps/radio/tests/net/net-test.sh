@@ -6,7 +6,7 @@
 # tests/net/*.script runs on its own; a script whose first line is
 # "# model: t46s" runs as a T46S. Scripts reach the master with
 # "run $MASTER ..." and the reflector with "run $M17 ...", which plays
-# $SPEECH (Codec2's own test speech). A script whose second line is
+# $SPEECH (Codec2's own test speech) and logs to $M17LOG. A script whose second line is
 # "# codeplug: bad" starts from a code plug that does not load; one with
 # "# codeplug: m17" from codeplug-m17.json, format version 2 with an M17
 # section, in M17. Run from the app's folder by make check.
@@ -20,6 +20,7 @@ M17PORT=$((30000 + $$ % 10000)) M17CTL=$((20000 + $$ % 10000))
 export MASTER="$MASTERBIN ctl -c $CTL"
 export M17="$M17BIN ctl -c $M17CTL"
 export SPEECH=$(pwd)/$O/codec2-1.2.0/raw/hts1a.raw
+export M17LOG=$(pwd)/$O/m17refl.log
 export CALLFILE=$(pwd)/$O/call.ambe
 # four seconds of AMBE silence for the master to play
 python3 -c "import sys; sys.stdout.buffer.write(bytes.fromhex('b9e881526173002a6b') * 200)" > "$CALLFILE"

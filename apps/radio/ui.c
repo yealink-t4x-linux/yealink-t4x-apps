@@ -13,7 +13,12 @@
  * OK) choose one by number, OK while a call is heard replies to it.
  *
  * DMR and M17 share the screens. What differs is read from the form: DMR's
- * talkgroup and slot, M17's destination callsign, reflector module and CAN. */
+ * talkgroup and slot, M17's destination callsign, reflector module and CAN.
+ * In M17 the talkgroup key opens the reflector modules instead: a module is
+ * chosen from the list, by stepping with left and right, or typed as on a
+ * phone (2 is A, again B, again C), and the service connects again on it.
+ * Like a talkgroup typed in DMR, it is a change to the memory until saved
+ * (Menu, Save to memory). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,8 +36,8 @@
 #define LISTMAX 100
 #define VOLUME_MAX 15        /* the phone's own volume steps (T48_VOLUME_MAX) */
 
-enum screen { SC_MAIN, SC_SERVERS, SC_MEMORIES, SC_LASTHEARD, SC_TALKGROUP, SC_MENU, SC_SETUPS };
-enum action { A_NONE, A_MEMORY, A_MODE, A_TALKGROUP, A_LASTHEARD, A_MENU, A_REPLY, A_BACK, A_USE, A_SET, A_KIND,
+enum screen { SC_MAIN, SC_SERVERS, SC_MEMORIES, SC_LASTHEARD, SC_TALKGROUP, SC_MENU, SC_SETUPS, SC_MODULE };
+enum action { A_NONE, A_MEMORY, A_MODE, A_TALKGROUP, A_LASTHEARD, A_MENU, A_REPLY, A_BACK, A_USE, A_SET, A_KIND, A_MODULE, A_CONTACT,
               A_CLEAR, A_SERVERS, A_ROW };
 
 struct call {
@@ -65,6 +70,8 @@ static struct {
     int slot;
     char callsign[16];             /* M17: the destination, the module, the CAN */
     char module[4];
+    char modules[32];              /* the modules the form offers, "AB...Z" */
+    int last_digit;                /* the module screen: the key typed last, to step through its letters */
     int can;
     int tx_allowed;
     char tx_code[24], tx_text[48];
@@ -122,6 +129,8 @@ static void req_set_callsign(const char *call)
     SEND();
 }
 static int m17(void) { return !strcmp(U.mode, "m17"); }
+static void req_set_module(const char *mod) { REQ("set"); jw_kint(&w_, "revision", U.revision); jw_kstr(&w_, "field", "module"); jw_kstr(&w_, "value", mod); SEND(); }
+static void req_save(void) { REQ("save"); jw_kint(&w_, "revision", U.revision); SEND(); }
 static void req_set_contact(const char *kind, unsigned id, int slot)
 {
     {
@@ -192,6 +201,12 @@ static void read_form(const char *f, const char *e)
             U.slot = (int)jr_int_or(v, e, "value", 1);
         } else if (!strcmp(id, "module")) {
             jr_str(v, e, "value", U.module, sizeof U.module);
+            int n = 0;
+            for (const char *o = t48_json_first(t48_json_get(v, e, "options"), e); o && n < (int)sizeof U.modules - 1; o = t48_json_next(o, e)) {
+                char c[4] = "";
+                if (t48_json_str(o, e, c, sizeof c) && c[0]) U.modules[n++] = c[0];
+            }
+            U.modules[n] = 0;
         } else if (!strcmp(id, "can")) {
             U.can = (int)jr_int_or(v, e, "value", 0);
         }
@@ -289,7 +304,8 @@ static void read_items(const char *m, const char *e)
     char src[24] = "";
     jr_str(m, e, "source", src, sizeof src);
     if ((U.sc == SC_SERVERS && strcmp(src, "servers")) || (U.sc == SC_MEMORIES && strcmp(src, "memories")) ||
-        (U.sc == SC_TALKGROUP && strcmp(src, "contacts")) || (U.sc == SC_SETUPS && strcmp(src, "setups")))
+        (U.sc == SC_TALKGROUP && strcmp(src, "contacts")) || (U.sc == SC_SETUPS && strcmp(src, "setups")) ||
+        (U.sc == SC_MODULE || U.sc == SC_MENU))
         return;
     if (!strcmp(src, "setups") && !U.selected) {
         /* nothing chosen yet: the one the service prefers (the last used), else the first it has */
@@ -403,7 +419,7 @@ static const t48_font *F(int big_face, int small_face)
 }
 
 static const char *mode_label(void) { return m17() ? "M17 over IP" : "DMR over IP"; }
-static const char *contact_word(void) { return m17() ? "Contact" : "Talkgroup"; }
+static const char *contact_word(void) { return m17() ? "Module" : "Talkgroup"; }
 
 static int transmitting(void) { return !strcmp(U.ptt, "tx") || !strcmp(U.ptt, "keying"); }
 
@@ -527,7 +543,10 @@ static void draw_main_idle(void)
     int lamp, big = U.big, m = big ? 24 : 8;
     const char *lw = link_word(&lamp);
     const char *word = !U.selected ? "No radio" : !strcmp(U.link, "up") ? "Listening" : !strcmp(U.link, "connecting") ? "Connecting" : "No link";
-    header(word, U.selected ? mode_label() : "", t->head, t->on_head, t->on_head_dim, !strcmp(U.link, "up") ? T48_UI_GO : T48_UI_LIT, 0);
+    char what[48];
+    if (m17()) snprintf(what, sizeof what, "M17 over IP  -  Module %s", U.module);
+    else snprintf(what, sizeof what, "%s", U.selected ? mode_label() : "");
+    header(word, what, t->head, t->on_head, t->on_head_dim, !strcmp(U.link, "up") ? T48_UI_GO : T48_UI_LIT, 0);
     int hh = t48_ui_head_h();
 
     /* the server */
@@ -804,10 +823,10 @@ static void draw_talkgroup(void)
     if (m17()) {
         /* M17: a destination from the contacts; callsigns are not typed on a keypad */
         list_screen("Contact", "Who to call: choose one", 0);
-        static const char *L1[] = {"Set"};
-        static const int A1[] = {A_SET};
-        buttons(L1, A1, 1);
-        softkeys("", "", "Set", "<x");
+        static const char *L1[] = {"Module", "Set"};
+        static const int A1[] = {A_MODULE, A_SET};
+        buttons(L1, A1, 2);
+        softkeys("Module", "", "Set", "<x");
         return;
     }
     header(U.entry_private ? "Private call" : "Talkgroup", "Type a number, or choose one", t->head, t->on_head, t->on_head_dim, 0, 1);
@@ -850,6 +869,37 @@ static void menu_rows(void)
     r = &U.rows[U.nrows++]; memset(r, 0, sizeof *r); snprintf(r->title, sizeof r->title, "Vocoder"); r->value = 6;
     if (m17()) snprintf(r->sub, sizeof r->sub, "Codec2, in software");
     else snprintf(r->sub, sizeof r->sub, "%s", !strcmp(U.vocoder, "ready") ? "Ready" : !strcmp(U.vocoder, "starting") ? "Starting" : "None found: plug in a DVstick");
+    /* a memory changed on the fly (a talkgroup, a module): written over it only when asked */
+    if (U.has_memory && U.modified) {
+        r = &U.rows[U.nrows++]; memset(r, 0, sizeof *r); snprintf(r->title, sizeof r->title, "Save to memory %d", U.mem_number); r->value = 7;
+        snprintf(r->sub, sizeof r->sub, "Keep this %s in %s", m17() ? "module and destination" : "talkgroup and slot", U.mem_name);
+    }
+}
+
+/* M17: the reflector's modules, the one in use marked */
+static void module_rows(void)
+{
+    const char *opts = U.modules[0] ? U.modules : "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    U.nrows = 0;
+    for (int i = 0; opts[i] && U.nrows < LISTMAX; i++) {
+        struct row *r = &U.rows[U.nrows++];
+        memset(r, 0, sizeof *r);
+        snprintf(r->id, sizeof r->id, "%c", opts[i]);
+        snprintf(r->title, sizeof r->title, "Module %c", opts[i]);
+        if (U.module[0] == opts[i]) { snprintf(r->right, sizeof r->right, "%s", !strcmp(U.link, "up") ? "Linked" : "In use"); r->lamp = T48_UI_GO; }
+    }
+}
+
+static void draw_module(void)
+{
+    char what[64];
+    module_rows();
+    snprintf(what, sizeof what, "%s: OK connects on it", U.server_name);
+    list_screen("Module", what, 0);
+    static const char *L[] = {"Contact", "Connect"};
+    static const int A[] = {A_CONTACT, A_USE};
+    buttons(L, A, 2);
+    softkeys("Contact", "", "Connect", "<x");
 }
 
 static void draw_menu(void)
@@ -937,6 +987,8 @@ static void draw(void)
         draw_lastheard();
     } else if (U.sc == SC_TALKGROUP) {
         draw_talkgroup();
+    } else if (U.sc == SC_MODULE) {
+        draw_module();
     } else if (U.sc == SC_MENU) {
         draw_menu();
     }
@@ -964,6 +1016,11 @@ static void go(enum screen sc)
     if (sc == SC_SERVERS) req_list("servers");
     if (sc == SC_MEMORIES) req_list("memories");
     if (sc == SC_TALKGROUP) { req_list("contacts"); U.entry_private = !strcmp(U.kind, "private"); }
+    U.last_digit = 0;
+    if (sc == SC_MODULE) {   /* starting on the module in use */
+        module_rows();
+        for (int i = 0; i < U.nrows; i++) if (U.module[0] == U.rows[i].id[0]) U.sel = i;
+    }
     if (sc == SC_SETUPS) req_list("setups");
 }
 
@@ -998,12 +1055,22 @@ static void use_row(int i)
         req_select(r->id, r->mode);
         go(SC_MAIN);
         break;
+    case SC_MODULE:
+        if (U.module[0] != r->id[0]) {
+            char b[40];
+            req_set_module(r->id);
+            snprintf(b, sizeof b, "Module %s: connecting", r->id);
+            toast(b);
+        }
+        go(SC_MAIN);
+        break;
     case SC_LASTHEARD: break;
     case SC_MENU:
         if (r->value == 1) { U.tx_enabled = !U.tx_enabled; save_conf(); req_tx_enable(U.tx_enabled); }
         else if (r->value == 3) go(SC_SERVERS);
         else if (r->value == 4) { go(SC_LASTHEARD); }
         else if (r->value == 5) { req_function("reconnect"); toast("Reconnecting"); }
+        else if (r->value == 7) { req_save(); toast("Saved to the memory"); go(SC_MAIN); }
         break;
     default: break;
     }
@@ -1014,7 +1081,9 @@ static void act(int a)
     switch (a) {
     case A_MEMORY: go(SC_MEMORIES); break;
     case A_MODE: go(SC_SETUPS); break;
-    case A_TALKGROUP: go(SC_TALKGROUP); break;
+    case A_TALKGROUP: go(m17() ? SC_MODULE : SC_TALKGROUP); break;
+    case A_MODULE: go(SC_MODULE); break;
+    case A_CONTACT: go(SC_TALKGROUP); break;
     case A_LASTHEARD: go(SC_LASTHEARD); break;
     case A_MENU: go(SC_MENU); break;
     case A_SERVERS: go(SC_SERVERS); break;
@@ -1095,6 +1164,26 @@ static int key(int code, int down)
         return 0;
     }
     if (U.sc == SC_TALKGROUP && m17() && (code == T48_KEY_OK || soft == 2)) { use_row(U.sel); return 0; }
+    if (U.sc == SC_TALKGROUP && m17() && soft == 0) { go(SC_MODULE); return 0; }
+    if (U.sc == SC_MODULE) {
+        /* a letter typed as on a phone: each press of a key steps through its letters */
+        static const char *const keys[10] = {"", "", "ABC", "DEF", "GHI", "JKL", "MNO", "PQRS", "TUV", "WXYZ"};
+        if (code >= '2' && code <= '9') {
+            /* the first press is the key's first letter; the same key again, the next */
+            const char *g = keys[code - '0'], *at = U.last_digit == code && U.sel < U.nrows ? strchr(g, U.rows[U.sel].id[0]) : NULL;
+            U.last_digit = code;
+            for (int tries = 0; tries < 4; tries++) {
+                char want = at && at[1] ? at[1] : g[0];
+                for (int i = 0; i < U.nrows; i++) if (U.rows[i].id[0] == want) { U.sel = i; return 0; }
+                at = strchr(g, want);   /* a letter the reflector has not got: the next */
+            }
+            return 0;
+        }
+        U.last_digit = 0;
+        if (code == T48_KEY_LEFT && U.sel > 0) { U.sel--; return 0; }
+        if (code == T48_KEY_RIGHT && U.sel + 1 < U.nrows) { U.sel++; return 0; }
+        if (soft == 0) { go(SC_TALKGROUP); return 0; }
+    }
     if (U.sc == SC_TALKGROUP && !m17()) {
         if (code >= '0' && code <= '9') {
             size_t n = strlen(U.entry);
