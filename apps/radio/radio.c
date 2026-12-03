@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /* radio: the Radio app. A radio control head for the phone: DMR over IP to
- * a DMR master, with an AMBE vocoder on the USB socket.
+ * a DMR master, with an AMBE vocoder on the USB socket, and M17 over IP to an
+ * M17 reflector, with Codec2 in software.
  *
  * Two halves in one program, which talk only RADIO-DESIGN.md's protocol:
  *   - the radio service (svc.c) on its own thread: devices, modes, PTT, the

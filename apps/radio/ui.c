@@ -10,7 +10,10 @@
  * 200 ms from this loop, so a stuck UI stops TX. Lifting the handset moves the
  * sound to it, putting it down moves it back to the loudspeaker; Speaker and
  * Headset choose those. Up and down step through memories, digits and # (or
- * OK) choose one by number, OK while a call is heard replies to it. */
+ * OK) choose one by number, OK while a call is heard replies to it.
+ *
+ * DMR and M17 share the screens. What differs is read from the form: DMR's
+ * talkgroup and slot, M17's destination callsign, reflector module and CAN. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -36,12 +39,13 @@ struct call {
     char source[40], source_detail[40], destination[40], summary[64], detail[2][24];
     char reply_kind[10];
     unsigned reply_id;
+    char reply_call[16];           /* M17 */
     int reply_slot;
     long long start_ms, end_ms;
     char hhmm[8];
 };
 
-struct row { char title[48], sub[64], right[48]; int lamp; int value; char id[24]; };
+struct row { char title[48], sub[64], right[48]; int lamp; int value; char id[24], mode[8]; };
 
 static struct {
     struct ipc svc;
@@ -54,9 +58,13 @@ static struct {
     int revision, mem_number, modified, has_memory;
     char mem_name[40];
     char server_id[24], server_name[40];
+    char mode[8];                  /* "dmr" or "m17" */
     char kind[10], contact_label[24], contact_name[40];
     unsigned dmr_id;
     int slot;
+    char callsign[16];             /* M17: the destination, the module, the CAN */
+    char module[4];
+    int can;
     int tx_allowed;
     char tx_code[24], tx_text[48];
     char ptt[8], link[12], link_code[24], link_text[48], reason[24], reason_text[48];
@@ -104,7 +112,15 @@ static void req_route(const char *r) { REQ("audio"); jw_kstr(&w_, "route", r); S
 static void req_volume(int v) { REQ("audio"); jw_kint(&w_, "volume", v); SEND(); }
 static void req_function(const char *id) { REQ("function"); jw_kstr(&w_, "id", id); jw_kstr(&w_, "state", "down"); SEND(); }
 static void req_set_server(const char *id) { REQ("set"); jw_kint(&w_, "revision", U.revision); jw_kstr(&w_, "field", "server"); jw_kstr(&w_, "value", id); SEND(); }
-static void req_select(void) { REQ("select"); jw_kstr(&w_, "device", "dmr-net"); jw_kstr(&w_, "mode", "dmr"); SEND(); }
+static void req_select(const char *dev, const char *mode) { REQ("select"); jw_kstr(&w_, "device", dev); jw_kstr(&w_, "mode", mode); SEND(); }
+static void req_set_callsign(const char *call)
+{
+    REQ("set");
+    jw_kint(&w_, "revision", U.revision); jw_kstr(&w_, "field", "contact");
+    jw_key(&w_, "value"); jw_obj(&w_); jw_kstr(&w_, "callsign", call); jw_obj_end(&w_);
+    SEND();
+}
+static int m17(void) { return !strcmp(U.mode, "m17"); }
 static void req_set_contact(const char *kind, unsigned id, int slot)
 {
     {
@@ -170,8 +186,13 @@ static void read_form(const char *f, const char *e)
             jr_str(val, e, "kind", U.kind, sizeof U.kind);
             jr_str(val, e, "name", U.contact_name, sizeof U.contact_name);
             U.dmr_id = (unsigned)jr_int_or(val, e, "dmr_id", 0);
+            jr_str(val, e, "callsign", U.callsign, sizeof U.callsign);
         } else if (!strcmp(id, "slot")) {
             U.slot = (int)jr_int_or(v, e, "value", 1);
+        } else if (!strcmp(id, "module")) {
+            jr_str(v, e, "value", U.module, sizeof U.module);
+        } else if (!strcmp(id, "can")) {
+            U.can = (int)jr_int_or(v, e, "value", 0);
         }
     }
     const char *tx = t48_json_get(f, e, "tx");
@@ -250,6 +271,7 @@ static void read_call(const char *c, const char *e)
     const char *r = t48_json_get(c, e, "reply");
     jr_str(t48_json_get(r, e, "contact"), e, "kind", k->reply_kind, sizeof k->reply_kind);
     k->reply_id = (unsigned)jr_int_or(t48_json_get(r, e, "contact"), e, "dmr_id", 0);
+    jr_str(t48_json_get(r, e, "contact"), e, "callsign", k->reply_call, sizeof k->reply_call);
     k->reply_slot = (int)jr_int_or(r, e, "slot", 0);
     k->active = strcmp(state, "end") != 0;
     if (!k->active) k->end_ms = k->start_ms + ms;
@@ -269,8 +291,17 @@ static void read_items(const char *m, const char *e)
         (U.sc == SC_TALKGROUP && strcmp(src, "contacts")) || (U.sc == SC_SETUPS && strcmp(src, "setups")))
         return;
     if (!strcmp(src, "setups") && !U.selected) {
-        req_select();
-        return;
+        /* nothing chosen yet: the one the service prefers (the last used), else the first it has */
+        char dev[24] = "", mode[8] = "";
+        for (const char *v = t48_json_first(t48_json_get(m, e, "items"), e); v; v = t48_json_next(v, e)) {
+            if (!jr_bool_or(v, e, "available", 1)) continue;
+            if (!dev[0] || jr_bool_or(v, e, "preferred", 0)) {
+                jr_str(v, e, "device", dev, sizeof dev);
+                jr_str(v, e, "mode", mode, sizeof mode);
+            }
+        }
+        if (dev[0]) req_select(dev, mode);
+        if (U.sc != SC_SETUPS) return;
     }
     int keep_sel = U.nrows > 0;
     U.nrows = 0;
@@ -297,6 +328,11 @@ static void read_items(const char *m, const char *e)
             snprintf(r->title, sizeof r->title, "%d  %s", r->value, name);
             jr_str(v, e, "detail", r->sub, sizeof r->sub);
             if (jr_bool_or(v, e, "active", 0)) { snprintf(r->right, sizeof r->right, "Now"); r->lamp = T48_UI_GO; if (!keep_sel) U.sel = U.nrows - 1; }
+        } else if (!strcmp(src, "contacts") && t48_json_get(v, e, "m17")) {
+            jr_str(t48_json_get(v, e, "m17"), e, "callsign", r->id, sizeof r->id);
+            jr_str(t48_json_get(v, e, "m17"), e, "callsign", r->sub, sizeof r->sub);
+            jr_str(v, e, "name", r->title, sizeof r->title);
+            snprintf(r->mode, sizeof r->mode, "m17");
         } else if (!strcmp(src, "contacts")) {
             char kind[10] = "group";
             const char *d = t48_json_get(v, e, "dmr");
@@ -307,7 +343,11 @@ static void read_items(const char *m, const char *e)
             snprintf(r->id, sizeof r->id, "%s", kind);
         } else if (!strcmp(src, "setups")) {
             jr_str(v, e, "label", r->title, sizeof r->title);
-            snprintf(r->right, sizeof r->right, "%s", U.selected ? "In use" : "");
+            jr_str(v, e, "device", r->id, sizeof r->id);
+            jr_str(v, e, "mode", r->mode, sizeof r->mode);
+            r->value = jr_bool_or(v, e, "available", 1);
+            if (!r->value) jr_str(v, e, "text", r->sub, sizeof r->sub);
+            if (jr_bool_or(v, e, "active", 0)) { snprintf(r->right, sizeof r->right, "In use"); r->lamp = T48_UI_GO; if (!keep_sel) U.sel = U.nrows - 1; }
         }
     }
     if (U.sel >= U.nrows) U.sel = U.nrows ? U.nrows - 1 : 0;
@@ -326,6 +366,8 @@ static void svc_message(char *m, size_t len)
     } else if (!strcmp(type, "state")) {
         const char *dev = t48_json_get(m, e, "device");
         U.selected = dev && !jr_is_null(dev, e);
+        U.mode[0] = 0;
+        jr_str(m, e, "mode", U.mode, sizeof U.mode);
         if (U.selected) read_form(t48_json_get(m, e, "form"), e);
         read_status(t48_json_get(m, e, "status"), e);
         for (int i = 0; i < U.ncalls; i++) U.calls[i].active = 0;
@@ -358,6 +400,9 @@ static const t48_font *F(int big_face, int small_face)
     if (U.big && (f == T48_FACE_SMALL || f == T48_FACE_NORMAL)) f = T48_FACE_BOLD;   /* thin grey text is hard to read */
     return faces[f];
 }
+
+static const char *mode_label(void) { return m17() ? "M17 over IP" : "DMR over IP"; }
+static const char *contact_word(void) { return m17() ? "Contact" : "Talkgroup"; }
 
 static int transmitting(void) { return !strcmp(U.ptt, "tx") || !strcmp(U.ptt, "keying"); }
 
@@ -481,7 +526,7 @@ static void draw_main_idle(void)
     int lamp, big = U.big, m = big ? 24 : 8;
     const char *lw = link_word(&lamp);
     const char *word = !U.selected ? "No radio" : !strcmp(U.link, "up") ? "Listening" : !strcmp(U.link, "connecting") ? "Connecting" : "No link";
-    header(word, U.selected ? "DMR over IP" : "", t->head, t->on_head, t->on_head_dim, !strcmp(U.link, "up") ? T48_UI_GO : T48_UI_LIT, 0);
+    header(word, U.selected ? mode_label() : "", t->head, t->on_head, t->on_head_dim, !strcmp(U.link, "up") ? T48_UI_GO : T48_UI_LIT, 0);
     int hh = t48_ui_head_h();
 
     /* the server */
@@ -505,10 +550,12 @@ static void draw_main_idle(void)
         t48_text(s, m, y, fs, t->dim, b);
         y += fs->height + 4;
         t48_text_fit(s, m, y, s->w / 2, &t48_font_big, t->text, U.contact_name[0] && U.modified ? U.contact_name : U.has_memory ? U.mem_name : U.contact_name);
-        snprintf(b, sizeof b, "%s %u  -  Slot %d", !strcmp(U.kind, "private") ? "Private call" : "Talkgroup", U.dmr_id, U.slot);
+        if (m17()) snprintf(b, sizeof b, "To %s  -  Module %s  -  CAN %d", U.callsign, U.module, U.can);
+        else snprintf(b, sizeof b, "%s %u  -  Slot %d", !strcmp(U.kind, "private") ? "Private call" : "Talkgroup", U.dmr_id, U.slot);
         t48_text(s, m, y + t48_font_big.height + 6, F(T48_FACE_NORMAL, T48_FACE_SMALL), t->dim, b);
     } else {
-        snprintf(b, sizeof b, "Memory %d%s  -  %s %u  -  Slot %d", U.mem_number, U.modified ? "*" : "", !strcmp(U.kind, "private") ? "Private" : "TG",
+        if (m17()) snprintf(b, sizeof b, "Memory %d%s  -  To %s  -  Module %s", U.mem_number, U.modified ? "*" : "", U.callsign, U.module);
+        else snprintf(b, sizeof b, "Memory %d%s  -  %s %u  -  Slot %d", U.mem_number, U.modified ? "*" : "", !strcmp(U.kind, "private") ? "Private" : "TG",
                  U.dmr_id, U.slot);
         t48_text_fit(s, m, y, s->w - 2 * m, fs, t->dim, b);
         y += fs->height + 2;
@@ -548,10 +595,10 @@ static void draw_main_idle(void)
     }
     if (!shown) t48_text(s, m, y, F(T48_FACE_NORMAL, T48_FACE_SMALL), t->faint, "Nothing heard yet");
 
-    static const char *L[] = {"Memory", "Mode", "Talkgroup", "Last heard", "Menu"};
+    const char *L[] = {"Memory", "Mode", contact_word(), "Last heard", "Menu"};
     static const int A[] = {A_MEMORY, A_MODE, A_TALKGROUP, A_LASTHEARD, A_MENU};
     buttons(L, A, 5);
-    softkeys("Memory", "Mode", "Talkgroup", "Menu");
+    softkeys("Memory", "Mode", contact_word(), "Menu");
 }
 
 static void draw_main_rx(struct call *k)
@@ -560,7 +607,8 @@ static void draw_main_rx(struct call *k)
     const t48_theme *t = th();
     int big = U.big;
     char what[96], b[64];
-    snprintf(what, sizeof what, big ? "Receiving  -  DMR over IP  -  %s" : "DMR  -  %s", U.server_name);
+    if (big) snprintf(what, sizeof what, "Receiving  -  %s  -  %s", mode_label(), U.server_name);
+    else snprintf(what, sizeof what, "%s  -  %s", m17() ? "M17" : "DMR", U.server_name);
     header("RX", what, t->good, t->on_good, t->on_good, 0, 0);
     int cx = s->w / 2, y = big ? 116 : 46;
     const t48_font *fs = F(T48_FACE_NORMAL, T48_FACE_SMALL);
@@ -585,10 +633,10 @@ static void draw_main_rx(struct call *k)
     if (audio) x = t48_ui_tag(s, x, y - (t48_ui_tag_h() - fn->height) / 2, audio, T48_UI_LIT) + gap;
     if (!big) t48_text(s, x, y, fn, t->dim, "OK to reply");
 
-    static const char *L[] = {"Reply", "Memory", "Mode", "Talkgroup", "Last heard", "Menu"};
+    const char *L[] = {"Reply", "Memory", "Mode", contact_word(), "Last heard", "Menu"};
     static const int A[] = {A_REPLY, A_MEMORY, A_MODE, A_TALKGROUP, A_LASTHEARD, A_MENU};
     buttons(L, A, 6);
-    softkeys("Memory", "Mode", "Talkgroup", "Menu");
+    softkeys("Memory", "Mode", contact_word(), "Menu");
 }
 
 static void draw_main_tx(void)
@@ -608,7 +656,8 @@ static void draw_main_tx(void)
     y += fs->height + 6;
     t48_text_fit(s, m, y, s->w - 2 * m, big ? &t48_font_big : &t48_font_head, t->text, U.contact_name);
     y += (big ? t48_font_big.height : t48_font_head.height) + 8;
-    snprintf(b, sizeof b, "%s %u  -  Slot %d", !strcmp(U.kind, "private") ? "Private call" : "Talkgroup", U.dmr_id, U.slot);
+    if (m17()) snprintf(b, sizeof b, "To %s  -  Module %s%s", U.callsign, U.module, U.can ? "  -  CAN set" : "");
+    else snprintf(b, sizeof b, "%s %u  -  Slot %d", !strcmp(U.kind, "private") ? "Private call" : "Talkgroup", U.dmr_id, U.slot);
     t48_text(s, m, y, fs, t->text, b);
     y += fs->height + (big ? 24 : 10);
     t48_fill(s, m, y, s->w - 2 * m, 1, t->line);
@@ -707,8 +756,8 @@ static void draw_lastheard(void)
         t48_text(s, cx[0], y, fs, t->dim, "Time");
         t48_text(s, cx[1], y, fs, t->dim, "Caller");
         t48_text(s, cx[2], y, fs, t->dim, "Name");
-        t48_text(s, cx[3], y, fs, t->dim, "Talkgroup");
-        t48_text(s, cx[4], y, fs, t->dim, "Slot");
+        t48_text(s, cx[3], y, fs, t->dim, m17() ? "To" : "Talkgroup");
+        t48_text(s, cx[4], y, fs, t->dim, m17() ? "CAN" : "Slot");
         t48_text_right(s, s->w - m, y, fs, t->dim, "Length");
         y += fs->height + 6;
     }
@@ -727,7 +776,10 @@ static void draw_lastheard(void)
             t48_text_fit(s, cx[2], ty, cx[3] - cx[2] - 8, fn, ink.dim, k->source_detail);
             snprintf(b, sizeof b, "%s", k->destination);
             t48_text_fit(s, cx[3], ty, cx[4] - cx[3] - 8, fn, ink.text, b);
-            t48_text(s, cx[4], ty, fn, ink.text, k->detail[1] + (strncmp(k->detail[1], "Slot ", 5) ? 0 : 5));
+            const char *d1 = k->detail[1];
+            if (!strncmp(d1, "Slot ", 5)) d1 += 5;
+            else if (!strncmp(d1, "CAN ", 4)) d1 += 4;
+            t48_text(s, cx[4], ty, fn, ink.text, d1);
         } else {
             t48_text_fit(s, cx[2], ty, s->w - cx[2] - 60, fn, ink.text, k->destination);
         }
@@ -737,7 +789,7 @@ static void draw_lastheard(void)
         y += rh;
     }
     if (!U.ncalls) t48_text_centre(s, s->w / 2, y + 30, fn, t->dim, "Nothing heard yet");
-    static const char *L[] = {"Reply", "Talkgroup", "Clear"};
+    const char *L[] = {"Reply", contact_word(), "Clear"};
     static const int A[] = {A_REPLY, A_TALKGROUP, A_CLEAR};
     buttons(L, A, 3);
     softkeys("Reply", "", "Clear", "<x");
@@ -748,6 +800,15 @@ static void draw_talkgroup(void)
     t48_surface *s = U.s;
     const t48_theme *t = th();
     int big = U.big, m = big ? 24 : 8;
+    if (m17()) {
+        /* M17: a destination from the contacts; callsigns are not typed on a keypad */
+        list_screen("Contact", "Who to call: choose one", 0);
+        static const char *L1[] = {"Set"};
+        static const int A1[] = {A_SET};
+        buttons(L1, A1, 1);
+        softkeys("", "", "Set", "<x");
+        return;
+    }
     header(U.entry_private ? "Private call" : "Talkgroup", "Type a number, or choose one", t->head, t->on_head, t->on_head_dim, 0, 1);
     int y = t48_ui_head_h() + (big ? 16 : 6);
     char b[48];
@@ -786,7 +847,8 @@ static void menu_rows(void)
     r = &U.rows[U.nrows++]; memset(r, 0, sizeof *r); snprintf(r->title, sizeof r->title, "Reconnect"); r->value = 5;
     snprintf(r->sub, sizeof r->sub, "Log in to the server again");
     r = &U.rows[U.nrows++]; memset(r, 0, sizeof *r); snprintf(r->title, sizeof r->title, "Vocoder"); r->value = 6;
-    snprintf(r->sub, sizeof r->sub, "%s", !strcmp(U.vocoder, "ready") ? "Ready" : !strcmp(U.vocoder, "starting") ? "Starting" : "None found: plug in a DVstick");
+    if (m17()) snprintf(r->sub, sizeof r->sub, "Codec2, in software");
+    else snprintf(r->sub, sizeof r->sub, "%s", !strcmp(U.vocoder, "ready") ? "Ready" : !strcmp(U.vocoder, "starting") ? "Starting" : "None found: plug in a DVstick");
 }
 
 static void draw_menu(void)
@@ -856,13 +918,13 @@ static void draw(void)
             t48_ui_notice(s, (s->w - w) / 2, s->h / 2, b, T48_UI_PLAIN);
         }
     } else if (U.sc == SC_SERVERS) {
-        list_screen("Servers", "DMR over IP", 0);
+        list_screen("Servers", mode_label(), 0);
         static const char *L[] = {"Use"};
         static const int A[] = {A_USE};
         buttons(L, A, 1);
         softkeys("Use", "", "", "<x");
     } else if (U.sc == SC_MEMORIES) {
-        list_screen("Memories", "DMR", 0);
+        list_screen("Memories", m17() ? "M17" : "DMR", 0);
         static const char *L[] = {"Use"};
         static const int A[] = {A_USE};
         buttons(L, A, 1);
@@ -906,6 +968,12 @@ static void go(enum screen sc)
 
 static void reply_to(struct call *k)
 {
+    if (k && k->reply_call[0]) {
+        req_set_callsign(k->reply_call);
+        toast("Destination set: hold Mute to talk");
+        U.sc = SC_MAIN;
+        return;
+    }
     if (!k || !k->reply_id) return;
     req_set_contact(k->reply_kind[0] ? k->reply_kind : "group", k->reply_id, k->reply_slot);
     toast(!strcmp(k->reply_kind, "private") ? "Private call set: hold Mute to talk" : "Talkgroup set: hold Mute to talk");
@@ -919,8 +987,16 @@ static void use_row(int i)
     switch (U.sc) {
     case SC_SERVERS: req_set_server(r->id); go(SC_MAIN); break;
     case SC_MEMORIES: req_recall(r->value); go(SC_MAIN); break;
-    case SC_TALKGROUP: req_set_contact(r->id, (unsigned)r->value, 0); go(SC_MAIN); break;
-    case SC_SETUPS: go(SC_MAIN); break;
+    case SC_TALKGROUP:
+        if (!strcmp(r->mode, "m17")) req_set_callsign(r->id);
+        else req_set_contact(r->id, (unsigned)r->value, 0);
+        go(SC_MAIN);
+        break;
+    case SC_SETUPS:
+        if (!r->value) { toast(r->sub[0] ? r->sub : "Not available"); break; }
+        req_select(r->id, r->mode);
+        go(SC_MAIN);
+        break;
     case SC_LASTHEARD: break;
     case SC_MENU:
         if (r->value == 1) { U.tx_enabled = !U.tx_enabled; save_conf(); req_tx_enable(U.tx_enabled); }
@@ -1005,7 +1081,8 @@ static int key(int code, int down)
         else if (code == T48_KEY_BACK) return 1;
         return 0;
     }
-    if (U.sc == SC_TALKGROUP) {
+    if (U.sc == SC_TALKGROUP && m17() && (code == T48_KEY_OK || soft == 2)) { use_row(U.sel); return 0; }
+    if (U.sc == SC_TALKGROUP && !m17()) {
         if (code >= '0' && code <= '9') {
             size_t n = strlen(U.entry);
             if (n < 8) { U.entry[n] = (char)code; U.entry[n + 1] = 0; }

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 APP = radio
-SRC = radio.c ui.c svc.c net.c ambe.c dmr.c codeplug.c audio.c ipc.c jw.c sha256.c
+SRC = radio.c ui.c svc.c net.c m17.c ambe.c dmr.c codeplug.c audio.c ipc.c jw.c sha256.c
 CFLAGS = -pthread
 LDLIBS = -lpthread
 # the code plug's schemas go in the app's folder, beside the program (schema/README.md)
@@ -86,9 +86,9 @@ $(O)/host/$(APP)/$(APP): $(O)/c2-host/libcodec2.a $(O)/LICENSE.codec2
 $(O)/host/$(APP)/$(APP): CFLAGS += $(C2_INC)
 $(O)/host/$(APP)/$(APP): LDLIBS += $(O)/c2-host/libcodec2.a
 
-# the tools: a test DMR master and vocoder checks, for the phone and this PC
-TOOLS_ARM = $(O)/arm/tools/dmrmaster $(O)/arm/tools/ambetest $(O)/arm/tools/c2bench
-TOOLS_HOST = $(O)/host/tools/dmrmaster $(O)/host/tools/c2bench
+# the tools: a test DMR master, a test M17 reflector and vocoder checks, for the phone and this PC
+TOOLS_ARM = $(O)/arm/tools/dmrmaster $(O)/arm/tools/m17refl $(O)/arm/tools/ambetest $(O)/arm/tools/c2bench
+TOOLS_HOST = $(O)/host/tools/dmrmaster $(O)/host/tools/m17refl $(O)/host/tools/c2bench
 tools: $(TOOLS_ARM) $(TOOLS_HOST)
 $(O)/arm/tools/dmrmaster: tools/dmrmaster.c dmr.c sha256.c dmr.h homebrew.h sha256.h
 	@mkdir -p $(@D)
@@ -106,6 +106,13 @@ $(O)/host/tools/c2bench: tools/c2bench.c $(O)/c2-host/libcodec2.a
 $(O)/host/tools/dmrmaster: tools/dmrmaster.c dmr.c sha256.c dmr.h homebrew.h sha256.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -O2 -g $(T48_FLAGS) -o $@ tools/dmrmaster.c dmr.c sha256.c
+$(O)/arm/tools/m17refl: tools/m17refl.c m17.c m17.h net.h $(O)/c2-arm/libcodec2.a
+	@mkdir -p $(@D)
+	$(ARM_CC) -O2 $(T48_FLAGS) $(C2_INC) -static -s -o $@ tools/m17refl.c m17.c $(O)/c2-arm/libcodec2.a -lm
+$(O)/host/tools/m17refl: tools/m17refl.c m17.c m17.h net.h $(O)/c2-host/libcodec2.a
+	@mkdir -p $(@D)
+	$(HOST_CC) -O2 -g $(T48_FLAGS) $(C2_INC) -o $@ tools/m17refl.c m17.c $(O)/c2-host/libcodec2.a -lm
+
 # M17 addresses and packets against the specification's examples
 $(O)/host/tests/test_m17: tests/test_m17.c m17.c m17.h
 	@mkdir -p $(@D)
@@ -127,12 +134,13 @@ $(O)/host/tests/test_codeplug: tests/test_codeplug.c codeplug.c codeplug.h jw.c 
 test-codeplug: $(O)/host/tests/test_codeplug
 	$(O)/host/tests/test_codeplug
 
-# the example code plug against the schemas; skipped without python3's jsonschema
+# the example code plug, and the M17 tests' one, against the schemas; skipped without python3's jsonschema
 check-schema:
-	@python3 tools/check-codeplug.py schema/example.json; r=$$?; if [ $$r = 2 ]; then echo "check-schema: no jsonschema, skipped"; elif [ $$r != 0 ]; then exit 1; fi
+	@mkdir -p $(O) && sed 's/@PORT@/62031/; s/@M17PORT@/17000/' tests/net/codeplug-m17.json > $(O)/codeplug-m17.json
+	@python3 tools/check-codeplug.py schema/example.json $(O)/codeplug-m17.json; r=$$?; if [ $$r = 2 ]; then echo "check-schema: no jsonschema, skipped"; elif [ $$r != 0 ]; then exit 1; fi
 
 check: test-dmr test-m17 test-codeplug check-schema check-net
-check-net: $(O)/host/$(APP)/$(APP) $(O)/host/tools/dmrmaster
+check-net: $(O)/host/$(APP)/$(APP) $(O)/host/tools/dmrmaster $(O)/host/tools/m17refl
 	sh tests/net/net-test.sh $(O) "$(SIM)"
 all: tools
 .PHONY: tools test-dmr test-m17 test-codeplug check-schema check-net
