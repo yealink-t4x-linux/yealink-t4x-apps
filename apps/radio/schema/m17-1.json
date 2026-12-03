@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:yealink-t48s:radio:m17:1",
+  "title": "Radio code plug, M17 section version 1",
+  "description": "modes.m17 in a code plug of format version 2. Keys not described here are allowed and must be kept. The station's callsign is station.callsign, which must be one M17 can carry (up to 9 of A-Z, 0-9, -, / and .). See README.md beside this file.",
+  "type": "object",
+  "required": ["version"],
+  "properties": {
+    "version": { "const": 1, "description": "This section's own version. A newer one is kept whole and not used." },
+    "contacts": {
+      "type": "array",
+      "description": "Who to talk to, by callsign. The app uses the first 256 with an id of their own and a callsign; the rest are kept. Calls heard are named from these; any other caller is shown by the callsign received.",
+      "items": { "$ref": "#/$defs/contact" }
+    },
+    "channels": {
+      "type": "array",
+      "description": "The app uses channels that go through a server (module m17-net), name a reflector module and a contact it has, up to 100 channels of every mode together; the rest are kept, and their numbers and ids stay taken.",
+      "items": { "$ref": "#/$defs/channel" }
+    }
+  },
+  "$defs": {
+    "callsign": {
+      "type": "string",
+      "pattern": "^(@?ALL|[A-Za-z0-9/.-][A-Za-z0-9 /.-]{0,8})$",
+      "description": "An M17 address as text: up to 9 of A-Z, 0-9, -, / and . (spaces inside, as in M17-XYZ C). ALL, or @ALL, is everyone (the BROADCAST address)."
+    },
+    "contact": {
+      "type": "object",
+      "required": ["id", "callsign"],
+      "properties": {
+        "id": { "$ref": "urn:yealink-t48s:radio:codeplug:2#/$defs/id" },
+        "name": { "$ref": "urn:yealink-t48s:radio:codeplug:2#/$defs/name" },
+        "callsign": { "$ref": "#/$defs/callsign", "description": "The destination: a station, ALL, or a service such as ECHO." }
+      }
+    },
+    "channel": {
+      "allOf": [{ "$ref": "urn:yealink-t48s:radio:codeplug:2#/$defs/channel_base" }],
+      "type": "object",
+      "required": ["reflector_module", "contact"],
+      "properties": {
+        "reflector_module": { "type": "string", "pattern": "^[A-Z]$", "description": "The reflector's module to connect to, A to Z: part of where to connect, so changing it connects again." },
+        "can": { "type": "integer", "minimum": 0, "maximum": 15, "default": 0, "description": "Channel access number, sent with each transmission." },
+        "contact": { "$ref": "urn:yealink-t48s:radio:codeplug:2#/$defs/id", "description": "Who to talk to, by contact id: the transmission's destination." }
+      }
+    }
+  }
+}

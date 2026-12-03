@@ -5,7 +5,7 @@ CFLAGS = -pthread
 LDLIBS = -lpthread
 # the code plug's schemas go in the app's folder, beside the program (schema/README.md)
 # and Codec2's licence (LGPL-2.1), from its release (below)
-EXTRA = schema/codeplug-2.json schema/dmr-1.json $(O)/LICENSE.codec2
+EXTRA = schema/codeplug-2.json schema/dmr-1.json schema/m17-1.json $(O)/LICENSE.codec2
 include $(T48_SDK)/share/t48/app.mk
 
 # Codec2 3200 for M17 voice, from its release, built here as a static library
@@ -106,6 +106,13 @@ $(O)/host/tools/c2bench: tools/c2bench.c $(O)/c2-host/libcodec2.a
 $(O)/host/tools/dmrmaster: tools/dmrmaster.c dmr.c sha256.c dmr.h homebrew.h sha256.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -O2 -g $(T48_FLAGS) -o $@ tools/dmrmaster.c dmr.c sha256.c
+# M17 addresses and packets against the specification's examples
+$(O)/host/tests/test_m17: tests/test_m17.c m17.c m17.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -O1 -g $(T48_FLAGS) -fsanitize=address,undefined -o $@ tests/test_m17.c m17.c
+test-m17: $(O)/host/tests/test_m17
+	$(O)/host/tests/test_m17
+
 # DMR coding against MMDVMHost's vectors
 $(O)/host/tests/test_dmr: tests/test_dmr.c dmr.c dmr.h
 	@mkdir -p $(@D)
@@ -124,11 +131,11 @@ test-codeplug: $(O)/host/tests/test_codeplug
 check-schema:
 	@python3 tools/check-codeplug.py schema/example.json; r=$$?; if [ $$r = 2 ]; then echo "check-schema: no jsonschema, skipped"; elif [ $$r != 0 ]; then exit 1; fi
 
-check: test-dmr test-codeplug check-schema check-net
+check: test-dmr test-m17 test-codeplug check-schema check-net
 check-net: $(O)/host/$(APP)/$(APP) $(O)/host/tools/dmrmaster
 	sh tests/net/net-test.sh $(O) "$(SIM)"
 all: tools
-.PHONY: tools test-dmr test-codeplug check-schema check-net
+.PHONY: tools test-dmr test-m17 test-codeplug check-schema check-net
 
 # the smoke test looks in an empty sysfs, not this PC's
 export T48_SYS = $(abspath $(O))/nosys

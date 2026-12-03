@@ -6,10 +6,11 @@ The Radio app keeps its configuration in one JSON file, the code plug: `codeplug
 |---|---|
 | [`codeplug-2.json`](codeplug-2.json) | The file, format version 2: the station, settings, devices, servers, zones, and `modes` (JSON Schema 2020-12, `$id` `urn:yealink-t48s:radio:codeplug:2`) |
 | [`dmr-1.json`](dmr-1.json) | `modes.dmr`, DMR section version 1: the radio id, contacts and channels (`$id` `urn:yealink-t48s:radio:dmr:1`) |
-| [`example.json`](example.json) | A code plug that passes both |
+| [`m17-1.json`](m17-1.json) | `modes.m17`, M17 section version 1: contacts by callsign, and channels to a reflector module (`$id` `urn:yealink-t48s:radio:m17:1`) |
+| [`example.json`](example.json) | A code plug that passes all three |
 | [`../tools/check-codeplug.py`](../tools/check-codeplug.py) | Checks files against the schemas, and what a schema cannot say |
 
-**Bundled with the app:** both schema files are installed beside the program, as `/data/apps/radio/codeplug-2.json` and `dmr-1.json`, so a phone always carries the schemas for the format its app writes.
+**Bundled with the app:** the schema files are installed beside the program, as `/data/apps/radio/codeplug-2.json`, `dmr-1.json` and `m17-1.json`, so a phone always carries the schemas for the format its app writes.
 
 ## Getting the File On and Off the Phone
 
@@ -34,25 +35,29 @@ On the phone's web setup page: Apps, Radio, Code plug, then Download or Upload. 
 
 ## What the App Uses Today
 
-Radio 0.2.1 uses DMR over a network only. Everything else is kept.
+Radio 0.3.0 uses DMR and M17, each over a network. Everything else is kept.
 
 | Where | Used | Limits |
 |---|---|---|
-| `station.callsign` | sent when logging in | 15 bytes |
+| `station.callsign` | sent when logging in; M17's source address | 15 bytes; for M17, up to 9 of A-Z 0-9 - / . |
 | `settings.tx_timeout` | seconds per transmission | 1 to 600, else 180 |
 | `settings.tx_audio` | `mic`, or `tone` for testing | |
 | `settings.channel` | the channel last used, by id | written by the app |
-| `devices` | the network device (`mmdvm-net`, with its active `server`) and the vocoder (`ambe`, found by USB `vid` and `pid`) | first 8 |
-| `servers` | `mmdvm-net`: a DMR master or XLX reflector speaking the MMDVM homebrew protocol. `options` is sent at login (RPTO) | first 16; host and password 63 bytes, options 127 |
+| `devices` | the network devices (`dmr-net` with module `mmdvm-net`, `m17-net` with module `m17-net`, each with its active `server`) and the vocoder (`ambe`, found by USB `vid` and `pid`) | first 8 |
+| `servers` | `mmdvm-net`: a DMR master or XLX reflector speaking the MMDVM homebrew protocol. `options` is sent at login (RPTO). `m17-net`: an M17 reflector (port 17000 if missing), with an optional `designator` | first 16; host and password 63 bytes, options 127 |
 | `modes.dmr.radio_id` | the station's DMR id, sent at login | 7 digits, or 9 with a hotspot suffix |
 | `modes.dmr.contacts` | talkgroups (`call: group`) and people (`call: private`) | first 256 with an id of their own |
-| `modes.dmr.channels` | channels with a `server` (or none: the active one), a `slot` and a `contact` | up to 100 |
+| `modes.dmr.channels` | channels with a `server` (or none: the active one), a `slot` and a `contact` | up to 100 of every mode |
+| `modes.m17.contacts` | callsigns to talk to; `ALL` (or `@ALL`) is everyone | first 256 with an id and a callsign |
+| `modes.m17.channels` | channels with a `server` (or none: the active one), a `reflector_module` (A to Z), a `can` (0 to 15, 0 if missing) and a `contact` | up to 100 of every mode |
 
 Ids are up to 23 bytes, names 39; the app cuts longer ones short when it reads the file.
 
 **Calls heard** are named from the DMR contacts. A caller with no contact is shown by the id the network sent, unchanged. There is no DMR ID database yet.
 
-**Choosing a channel with a `server`** logs in to that server if it is not the active one.
+**Choosing a channel with a `server`** logs in to that server if it is not the active one. **Choosing a channel of the other mode** changes the setup: DMR to M17 or back.
+
+**M17 calls heard** are named from the M17 contacts by callsign; any other caller is shown by the callsign received. **A call to `ALL`** goes to the BROADCAST address, or, when the server has a `designator` such as `M17-XYZ`, to `M17-XYZ C` for module C: older reflectors pass on only a stream addressed to their module, and newer ones make it BROADCAST. The reflector module is part of the connection, so a channel on another module connects again.
 
 **The talkgroup list on the phone** shows the contacts of the server in use: those its channels use, and those no channel uses. A talkgroup only one network has belongs on a channel for that network's server; one with no channel is offered on every server.
 
@@ -65,4 +70,4 @@ pip install jsonschema
 python3 apps/radio/tools/check-codeplug.py codeplug.json
 ```
 
-It prints `good`, or each problem with where it is. A website can use the schema files directly with any JSON Schema 2020-12 validator: load both, as `codeplug-2.json` refers to `dmr-1.json` by its `$id`.
+It prints `good`, or each problem with where it is. A website can use the schema files directly with any JSON Schema 2020-12 validator: load all three, as `codeplug-2.json` refers to `dmr-1.json` and `m17-1.json` by their `$id`.
