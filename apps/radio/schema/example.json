@@ -5,11 +5,13 @@
   "settings": { "tx_timeout": 180, "tx_audio": "mic", "channel": "xlx-9" },
   "devices": [
     { "id": "dmr-net", "name": "DMR network", "module": "mmdvm-net", "server": "xlx" },
+    { "id": "m17-net", "name": "M17 network", "module": "m17-net", "server": "m17-ref" },
     { "id": "codec", "name": "Vocoder", "module": "ambe", "connection": { "type": "usb", "vid": 1027, "pid": 24597 } }
   ],
   "servers": [
     { "id": "xlx", "name": "XLX reflector", "module": "mmdvm-net", "host": "xlx.example.org", "port": 62030, "password": "passw0rd" },
-    { "id": "master", "name": "DMR master", "module": "mmdvm-net", "host": "master.example.net", "port": 62031, "password": "passw0rd", "options": "TS2=2350;" }
+    { "id": "master", "name": "DMR master", "module": "mmdvm-net", "host": "master.example.net", "port": 62031, "password": "passw0rd", "options": "TS2=2350;" },
+    { "id": "m17-ref", "name": "M17 reflector", "module": "m17-net", "host": "m17.example.org", "port": 17000, "designator": "M17-XYZ" }
   ],
   "modes": {
     "dmr": {
@@ -28,6 +30,19 @@
         { "id": "xlx-mod-a", "number": 3, "name": "XLX A", "server": "xlx", "slot": 2, "contact": "xlx-a" },
         { "id": "uk-wide", "number": 4, "name": "UK Wide", "server": "master", "slot": 2, "contact": "tg-2350" },
         { "id": "alice-pc", "number": 5, "name": "Alice", "server": "master", "slot": 1, "contact": "alice" }
+      ]
+    },
+    "m17": {
+      "version": 1,
+      "contacts": [
+        { "id": "m17-all", "name": "All", "callsign": "ALL" },
+        { "id": "m17-echo", "name": "Echo", "callsign": "ECHO" },
+        { "id": "m17-bob", "name": "Bob", "callsign": "N0BOB" }
+      ],
+      "channels": [
+        { "id": "m17-c", "number": 6, "name": "M17 C", "server": "m17-ref", "reflector_module": "C", "can": 0, "contact": "m17-all" },
+        { "id": "m17-e", "number": 7, "name": "M17 echo", "server": "m17-ref", "reflector_module": "E", "contact": "m17-echo" },
+        { "id": "bob-c", "number": 8, "name": "Bob on C", "server": "m17-ref", "reflector_module": "C", "contact": "m17-bob" }
       ]
     }
   }

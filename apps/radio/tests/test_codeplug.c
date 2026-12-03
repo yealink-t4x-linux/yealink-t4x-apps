@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /* The code plug on its own (codeplug.c): format version 2 read and written back
  * with everything this app does not use kept, version 1 read and written as
- * version 2, a DMR section from a newer app kept whole, and the numbers and ids
- * of channels it does not use still taken. Run by make check (test-codeplug). */
+ * version 2, a DMR or M17 section from a newer app kept whole, M17's contacts
+ * and channels, and the numbers and ids of channels it does not use still
+ * taken. Run by make check (test-codeplug). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -156,7 +157,7 @@ static void test_refusals(void)
     cp_default(cp);
     put("newer.json", "{ \"format\": \"radio-codeplug\", \"version\": 3 }");
     CHECK(cp_load(cp, path("newer.json"), err, sizeof err) < 0 && !strcmp(err, "code plug is from a newer version"), "a newer file: %s", err);
-    CHECK(cp->nmemories == 4, "and the one in use is as it was");
+    CHECK(cp->nmemories == 6, "and the one in use is as it was");
     put("cut.json", "{ \"format\": \"radio-codeplug\", \"version\": 1, \"memories\": [ cut short");
     CHECK(cp_load(cp, path("cut.json"), err, sizeof err) < 0 && !strcmp(err, "code plug is not whole JSON"), "cut short: %s", err);
     put("trail.json", "{ \"format\": \"radio-codeplug\", \"version\": 2 } and more");
@@ -176,6 +177,86 @@ static void test_refusals(void)
     free(cp);
 }
 
+static const char M17[] =
+    "{ \"format\": \"radio-codeplug\", \"version\": 2,\n"
+    "  \"station\": { \"callsign\": \"N0CALL\" },\n"
+    "  \"settings\": { \"channel\": \"ref-c\" },\n"
+    "  \"servers\": [ { \"id\": \"ref\", \"name\": \"Reflector\", \"module\": \"m17-net\", \"host\": \"m17.example.org\",\n"
+    "                 \"designator\": \"M17-XYZ\", \"dashboard\": \"https://example.org\" } ],\n"
+    "  \"modes\": {\n"
+    "    \"dmr\": { \"version\": 1, \"radio_id\": 1234567, \"contacts\": [ { \"id\": \"tg-9\", \"call\": \"group\", \"number\": 9 } ],\n"
+    "             \"channels\": [ { \"id\": \"tg9\", \"number\": 1, \"slot\": 2, \"contact\": \"tg-9\" } ] },\n"
+    "    \"m17\": { \"version\": 1, \"note\": \"kept\",\n"
+    "      \"contacts\": [ { \"id\": \"all\", \"name\": \"All\", \"callsign\": \"ALL\" },\n"
+    "                    { \"id\": \"bob\", \"name\": \"Bob\", \"callsign\": \"N0BOB\", \"colour\": \"blue\" },\n"
+    "                    { \"id\": \"nocall\", \"name\": \"No callsign\" } ],\n"
+    "      \"channels\": [\n"
+    "        { \"id\": \"ref-c\", \"number\": 7, \"name\": \"XYZ C\", \"server\": \"ref\", \"reflector_module\": \"C\", \"can\": 3,\n"
+    "          \"contact\": \"all\", \"favourite\": true },\n"
+    "        { \"id\": \"bob-d\", \"number\": 8, \"name\": \"Bob\", \"server\": \"ref\", \"reflector_module\": \"D\", \"contact\": \"bob\" },\n"
+    "        { \"id\": \"two\", \"number\": 9, \"name\": \"Two letters\", \"reflector_module\": \"AB\", \"contact\": \"all\" },\n"
+    "        { \"id\": \"none\", \"number\": 10, \"name\": \"No module\", \"contact\": \"all\" },\n"
+    "        { \"id\": \"can99\", \"number\": 11, \"name\": \"CAN 99\", \"reflector_module\": \"A\", \"can\": 99, \"contact\": \"all\" },\n"
+    "        { \"id\": \"ghost\", \"number\": 12, \"name\": \"No contact\", \"reflector_module\": \"A\", \"contact\": \"ghost\" },\n"
+    "        { \"id\": \"dup\", \"number\": 1, \"name\": \"DMR's number\", \"reflector_module\": \"A\", \"contact\": \"all\" } ] }\n"
+    "  }\n"
+    "}\n";
+
+static void test_m17(void)
+{
+    struct codeplug *cp = calloc(1, sizeof *cp);
+    char err[128] = "";
+    put("m17.json", M17);
+    CHECK(cp_load(cp, path("m17.json"), err, sizeof err) == 0, "an M17 section loads: %s", err);
+    CHECK(cp->nmemories == 3, "one DMR channel and two M17 channels used, not %d", cp->nmemories);
+    CHECK(cp->nm17_contacts == 2, "two M17 contacts, the one with no callsign kept aside: %d", cp->nm17_contacts);
+    const struct cp_memory *c = cp_memory_number(cp, 7), *b = cp_memory_number(cp, 8);
+    CHECK(c && !strcmp(c->mode, "m17") && c->module == 'C' && c->can == 3 && !strcmp(c->callsign, "ALL") && !strcmp(c->server, "ref"),
+          "channel 7: module C, CAN 3, to ALL");
+    CHECK(b && b->module == 'D' && b->can == 0 && !strcmp(b->callsign, "N0BOB"), "channel 8: to N0BOB, CAN missing is 0");
+    CHECK(cp->memory == 7, "settings.channel names an M17 channel: %d", cp->memory);
+    CHECK(!strcmp(cp->servers[0].designator, "M17-XYZ") && cp->servers[0].port == 17000, "an M17 server: designator, port 17000 by default");
+    CHECK(cp_m17_contact_find(cp, "n0bob") && !strcmp(cp_m17_contact_find(cp, "n0bob")->id, "bob"), "a contact by callsign, any case");
+    CHECK(!strcmp(cp->note, "Channel 1 is in the code plug twice"), "the note: %s", cp->note);
+    for (int n = 9; n <= 12; n++) CHECK(cp_number_taken(cp, n), "the channel not used still takes number %d", n);
+    /* a destination with no contact, then saved: it is given one */
+    struct cp_memory *m = cp_memory_number(cp, 8);
+    snprintf(m->callsign, sizeof m->callsign, "N0XYZ");
+    CHECK(cp_save(cp, path("m17.json")) == 0, "saved");
+    const char *out = get("m17.json");
+    const char *kept[] = {"\"note\":\"kept\"", "\"colour\":\"blue\"", "\"favourite\":true", "\"dashboard\":\"https://example.org\"",
+                          "\"designator\":\"M17-XYZ\"", "\"id\": \"nocall\"", "\"reflector_module\": \"AB\"", "\"can\": 99",
+                          "\"contact\": \"ghost\"", "\"id\": \"dup\"", "\"reflector_module\":\"C\",\"can\":3,\"contact\":\"all\"",
+                          "\"id\":\"m17-n0xyz\",\"name\":\"N0XYZ\",\"callsign\":\"N0XYZ\"", "\"contact\":\"m17-n0xyz\"",
+                          "\"channel\":\"ref-c\"", NULL};
+    for (const char **k = kept; *k; k++) CHECK(strstr(out, *k) != NULL, "kept on save: %s", *k);
+    CHECK(strstr(out, "\"password\"") == NULL, "no empty password written for an M17 server");
+    struct codeplug *again = calloc(1, sizeof *again);
+    CHECK(cp_load(again, path("m17.json"), err, sizeof err) == 0, "the saved file loads: %s", err);
+    CHECK(again->nmemories == 3 && again->nm17_contacts == 3 && again->ntaken == cp->ntaken, "the same again: %d %d %d",
+          again->nmemories, again->nm17_contacts, again->ntaken);
+    CHECK(cp_memory_number(again, 8) && !strcmp(cp_memory_number(again, 8)->callsign, "N0XYZ"), "and channel 8 goes to N0XYZ");
+    cp_free(again);
+    free(again);
+
+    /* an M17 section from a newer app: kept whole, none of it used, its numbers taken */
+    put("m17v9.json", "{ \"format\": \"radio-codeplug\", \"version\": 2, \"modes\": { \"m17\": { \"version\": 9,"
+                      " \"channels\": [ { \"id\": \"x\", \"number\": 8, \"new\": true } ] } } }");
+    CHECK(cp_load(cp, path("m17v9.json"), err, sizeof err) == 0, "a newer M17 section loads: %s", err);
+    CHECK(cp->nmemories == 0 && cp_number_taken(cp, 8) && !strcmp(cp->note, "M17 is from a newer Radio: not shown"), "and is not used");
+    CHECK(cp_save(cp, path("m17v9.json")) == 0 && strstr(get("m17v9.json"), "\"version\": 9") && strstr(get("m17v9.json"), "\"new\": true"),
+          "and is written back whole");
+
+    /* the default: the test reflector, two M17 channels */
+    cp_free(cp);
+    cp_default(cp);
+    CHECK(cp->nmemories == 6 && cp_memory_number(cp, 6) && cp_memory_number(cp, 6)->module == 'Z', "the default has the M17 parrot");
+    CHECK(cp_save(cp, path("default.json")) == 0 && strstr(get("default.json"), "\"m17\":{\"version\":1") &&
+          strstr(get("default.json"), "\"module\":\"m17-net\",\"host\":\"127.0.0.1\",\"port\":17000"), "and writes them");
+    cp_free(cp);
+    free(cp);
+}
+
 int main(void)
 {
     snprintf(dir, sizeof dir, "/tmp/test_codeplug.XXXXXX");
@@ -183,6 +264,7 @@ int main(void)
     test_v2();
     test_v1();
     test_refusals();
+    test_m17();
     char cmd[300];
     snprintf(cmd, sizeof cmd, "rm -rf %s", dir);
     if (system(cmd)) { /* a temporary folder left behind */ }

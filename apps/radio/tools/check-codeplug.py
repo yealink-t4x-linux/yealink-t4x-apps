@@ -4,12 +4,13 @@
 
 Needs the jsonschema package (4.18 or later). Checks what a schema can: types,
 ranges, required keys. Then what it cannot: channel ids and numbers unique across
-the file, and the servers and contacts channels refer to. Exit status 1 if any
+the file, the servers and contacts channels refer to, M17 channels' servers
+being M17 reflectors, and a callsign M17 can carry when there is an M17 section. Exit status 1 if any
 file fails; 2 if jsonschema is missing or too old.
 
 The app's word is final: it reads the file again, and a file this passes but the
 app refuses changes nothing on the phone (schema/README.md)."""
-import json, os, sys
+import json, os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCHEMA = os.path.join(HERE, "..", "schema")
@@ -19,7 +20,7 @@ def validator():
     try:
         from jsonschema import Draft202012Validator
         from referencing import Registry, Resource
-        docs = [json.load(open(os.path.join(SCHEMA, n))) for n in ("codeplug-2.json", "dmr-1.json")]
+        docs = [json.load(open(os.path.join(SCHEMA, n))) for n in ("codeplug-2.json", "dmr-1.json", "m17-1.json")]
         reg = Registry().with_resources([(d["$id"], Resource.from_contents(d)) for d in docs])
         return Draft202012Validator(docs[0], registry=reg)
     except (ImportError, TypeError):
@@ -55,6 +56,22 @@ def references(cp):
         for ch in dmr.get("channels") or []:
             if isinstance(ch, dict) and ch.get("contact") not in contacts:
                 out.append("modes.dmr channel %r: no contact %r" % (ch.get("id"), ch.get("contact")))
+    m17 = modes.get("m17") or {}
+    if m17.get("version") == 1:
+        contacts = [c.get("id") for c in m17.get("contacts") or [] if isinstance(c, dict)]
+        dup = {c for c in contacts if contacts.count(c) > 1}
+        out += ["modes.m17: contact id %r used twice" % c for c in sorted(dup, key=str)]
+        kinds = {s.get("id"): s.get("module") for s in cp.get("servers") or [] if isinstance(s, dict)}
+        for ch in m17.get("channels") or []:
+            if not isinstance(ch, dict):
+                continue
+            if ch.get("contact") not in contacts:
+                out.append("modes.m17 channel %r: no contact %r" % (ch.get("id"), ch.get("contact")))
+            if ch.get("server") in kinds and kinds[ch["server"]] != "m17-net":
+                out.append("modes.m17 channel %r: server %r is not an M17 reflector (m17-net)" % (ch.get("id"), ch["server"]))
+        call = (cp.get("station") or {}).get("callsign", "")
+        if not re.match(r"^[A-Za-z0-9/.-][A-Za-z0-9 /.-]{0,8}$", call or "") or call.upper() in ("ALL", "@ALL"):
+            out.append("station.callsign: %r cannot be an M17 source address (up to 9 of A-Z 0-9 - / .)" % call)
     for d in cp.get("devices") or []:
         if isinstance(d, dict) and "server" in d and d["server"] not in servers:
             out.append("device %r: no server %r" % (d.get("id"), d["server"]))

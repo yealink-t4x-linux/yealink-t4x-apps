@@ -12,7 +12,7 @@
       "type": "object",
       "description": "What every mode uses.",
       "properties": {
-        "callsign": { "type": "string", "maxLength": 15, "description": "Sent to servers when logging in." }
+        "callsign": { "type": "string", "maxLength": 15, "description": "Sent to servers when logging in, and M17's source address: for M17 it must be up to 9 of A-Z, 0-9, -, / and ." }
       }
     },
     "settings": {
@@ -41,7 +41,8 @@
       "type": "object",
       "description": "One section per mode, keyed by the mode's id. A section for a mode the app does not have is kept and written back unchanged.",
       "properties": {
-        "dmr": { "$ref": "urn:yealink-t48s:radio:dmr:1" }
+        "dmr": { "$ref": "urn:yealink-t48s:radio:dmr:1" },
+        "m17": { "$ref": "urn:yealink-t48s:radio:m17:1" }
       },
       "additionalProperties": {
         "type": "object",
@@ -79,7 +80,7 @@
       "properties": {
         "id": { "$ref": "#/$defs/id" },
         "name": { "$ref": "#/$defs/name" },
-        "module": { "type": "string", "maxLength": 23, "description": "The module that drives it, e.g. mmdvm-net (DMR network) or ambe (vocoder)." },
+        "module": { "type": "string", "maxLength": 23, "description": "The module that drives it, e.g. mmdvm-net (DMR network), m17-net (M17 network) or ambe (vocoder)." },
         "server": { "$ref": "#/$defs/id", "description": "A network device's active server, by id." },
         "connection": {
           "type": "object",
@@ -99,11 +100,12 @@
       "properties": {
         "id": { "$ref": "#/$defs/id" },
         "name": { "$ref": "#/$defs/name" },
-        "module": { "type": "string", "maxLength": 23, "description": "The protocol: mmdvm-net for a DMR master or XLX reflector (MMDVM homebrew)." },
+        "module": { "type": "string", "maxLength": 23, "description": "The protocol: mmdvm-net for a DMR master or XLX reflector (MMDVM homebrew), m17-net for an M17 reflector." },
         "host": { "type": "string", "minLength": 1, "maxLength": 63 },
-        "port": { "type": "integer", "minimum": 1, "maximum": 65535, "default": 62031 },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535, "description": "Missing: 62031 for mmdvm-net, 17000 for m17-net." },
         "password": { "type": "string", "maxLength": 63, "description": "Kept in the file in plain text." },
-        "options": { "type": "string", "maxLength": 127, "description": "mmdvm-net: login options sent as RPTO, e.g. TS2=2350;" }
+        "options": { "type": "string", "maxLength": 127, "description": "mmdvm-net: login options sent as RPTO, e.g. TS2=2350;" },
+        "designator": { "type": "string", "pattern": "^[A-Z0-9/.-]{1,8}$", "description": "m17-net: the reflector's name, e.g. M17-XYZ. A call to ALL is then addressed to the module as M17-XYZ C, which older reflectors need to pass it on." }
       }
     },
     "channel_base": {
