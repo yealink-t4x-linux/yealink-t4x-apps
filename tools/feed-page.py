@@ -58,6 +58,6 @@ print(f"""<!doctype html><meta charset="utf-8"><title>T48 apps{": Testing" if ch
 <style>body{{font-family:sans-serif;max-width:860px;margin:2em auto;padding:0 1em}}img{{margin:4px;border:1px solid #ccc}}code{{font-size:80%}}h2{{margin-top:1.6em;border-bottom:1px solid #ccc}}</style>
 <h1>{html.escape(title)}</h1>
 <p>The phone's app feed is <a href="index.json">index.json</a> at this address. Source:
-<a href="https://github.com/M0LTE/yealink-t48s-apps">M0LTE/yealink-t48s-apps</a>. Updated {html.escape(feed["generated"])}.</p>
+<a href="https://github.com/yealink-t4x-linux/yealink-t4x-apps">yealink-t4x-linux/yealink-t4x-apps</a>. Updated {html.escape(feed["generated"])}.</p>
 {about}
 {"".join(rows)}""")

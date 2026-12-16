@@ -16,4 +16,4 @@ The header and the list of frames wear the owner's theme. The waterfall and spec
 ![a frame's details](screenshots/frame-details.png)
 ![no station](screenshots/no-station.png)
 
-Moved from the firmware repo's `native/waterfall.c` (M0LTE/yealink-t48s#13). Protocol and design follow M0LTE/esp32-knob-pages; `wf_fold.c` is adapted from it.
+Moved from the firmware repo's `native/waterfall.c` (yealink-t4x-linux/yealink-t4x-linux#13). Protocol and design follow M0LTE/esp32-knob-pages; `wf_fold.c` is adapted from it.

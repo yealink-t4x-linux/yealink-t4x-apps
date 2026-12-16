@@ -1,6 +1,6 @@
 # UberSDR
 
-Listen to and tune UberSDR receivers on the phone: the public list from [instances.ubersdr.org](https://instances.ubersdr.org/), or your own receiver, with a wide HF waterfall, USB, LSB, CW-U, CW-L and broadcast AM, filters, bands, mute and volume. Issue [#5](https://github.com/M0LTE/yealink-t48s-apps/issues/5), epic [#38](https://github.com/M0LTE/yealink-t48s-apps/issues/38).
+Listen to and tune UberSDR receivers on the phone: the public list from [instances.ubersdr.org](https://instances.ubersdr.org/), or your own receiver, with a wide HF waterfall, USB, LSB, CW-U, CW-L and broadcast AM, filters, bands, mute and volume. Issue [#5](https://github.com/yealink-t4x-linux/yealink-t4x-apps/issues/5), epic [#38](https://github.com/yealink-t4x-linux/yealink-t4x-apps/issues/38).
 
 ![the receiver list](screenshots/list.png)
 ![the waterfall](screenshots/waterfall.png)
