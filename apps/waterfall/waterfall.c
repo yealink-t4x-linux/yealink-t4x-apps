@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /*
  * waterfall: live receive waterfall of a pdn-soundmodem station, as an app.
- * Moved from the firmware repo's native/waterfall.c (M0LTE/yealink-t48s#13).
+ * Moved from the firmware repo's native/waterfall.c (yealink-t4x-linux/yealink-t4x-linux#13).
  *
  * Settings: "url", the station page's WebSocket (ws://host:port/, GB7RDG's
  * unless changed), and "name", shown in the header (empty: the page's title,

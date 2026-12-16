@@ -28,7 +28,7 @@ env:
   # firmware's main has added before sdk-latest catches up.
   SDK_STABLE: sdk-latest
   SDK_TESTING: system-latest
-  SDK_URL: https://github.com/M0LTE/yealink-t48s/releases/download
+  SDK_URL: https://github.com/yealink-t4x-linux/yealink-t4x-linux/releases/download
 
 jobs:
   build:
