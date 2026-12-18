@@ -528,6 +528,7 @@ static const char *link_word(int *lamp)
 {
     if (!strcmp(U.link, "up")) { *lamp = T48_UI_GO; return "Linked"; }
     if (!strcmp(U.link, "connecting")) { *lamp = T48_UI_LIT; return U.link_text[0] ? U.link_text : "Connecting"; }   /* trying again: why */
+    if (!strcmp(U.link_code, "echolink.listening")) { *lamp = T48_UI_LIT; return U.link_text; }   /* logged in, no QSO */
     *lamp = T48_UI_STOP;
     return U.link_text[0] ? U.link_text : "Not linked";
 }
@@ -554,7 +555,8 @@ static void draw_main_idle(void)
     const t48_theme *t = th();
     int lamp, big = U.big, m = big ? 24 : 8;
     const char *lw = link_word(&lamp);
-    const char *word = !U.selected ? "No radio" : !strcmp(U.link, "up") ? "Listening" : !strcmp(U.link, "connecting") ? "Connecting" : "No link";
+    const char *word = !U.selected ? "No radio" : !strcmp(U.link, "up") ? "Listening" : !strcmp(U.link, "connecting") ? "Connecting"
+                     : !strcmp(U.link_code, "echolink.listening") ? "Waiting" : "No link";
     char what[48];
     if (m17()) snprintf(what, sizeof what, "M17 over IP  -  Module %s", U.module);
     else if (el()) snprintf(what, sizeof what, "EchoLink  -  %s", U.callsign[0] ? U.callsign : "no node");
@@ -891,6 +893,10 @@ static void menu_rows(void)
     snprintf(r->sub, sizeof r->sub, "%s", b);
     r = &U.rows[U.nrows++]; memset(r, 0, sizeof *r); snprintf(r->title, sizeof r->title, "Reconnect"); r->value = 5;
     snprintf(r->sub, sizeof r->sub, "Log in to the server again");
+    if (el() && !strcmp(U.link, "up")) {
+        r = &U.rows[U.nrows++]; memset(r, 0, sizeof *r); snprintf(r->title, sizeof r->title, "Disconnect"); r->value = 8;
+        snprintf(r->sub, sizeof r->sub, "End the QSO with %s and wait for calls", U.callsign);
+    }
     r = &U.rows[U.nrows++]; memset(r, 0, sizeof *r); snprintf(r->title, sizeof r->title, "Vocoder"); r->value = 6;
     if (m17()) snprintf(r->sub, sizeof r->sub, "Codec2, in software");
     else if (el()) snprintf(r->sub, sizeof r->sub, "GSM, in software");
@@ -1103,6 +1109,7 @@ static void use_row(int i)
         else if (r->value == 3) go(SC_SERVERS);
         else if (r->value == 4) { go(SC_LASTHEARD); }
         else if (r->value == 5) { req_function("reconnect"); toast("Reconnecting"); }
+        else if (r->value == 8) { req_function("disconnect"); toast("Disconnected"); go(SC_MAIN); }
         else if (r->value == 7) { req_save(); toast("Saved to the memory"); go(SC_MAIN); }
         break;
     default: break;

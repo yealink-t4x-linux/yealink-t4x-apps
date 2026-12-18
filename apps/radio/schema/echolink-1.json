@@ -9,6 +9,7 @@
     "version": { "const": 1, "description": "This section's own version. A newer one is kept whole and not used." },
     "name": { "type": "string", "maxLength": 39, "description": "The operator's name, sent to each node with the callsign." },
     "location": { "type": "string", "maxLength": 30, "description": "Where the station is, told to the addressing server: ASCII, up to 30 characters." },
+    "accept_calls": { "type": "boolean", "default": true, "description": "Answer a station that calls us, when not in a QSO: the station is ONLINE then, else BUSY. A caller is checked with the addressing server first." },
     "contacts": {
       "type": "array",
       "description": "Stations, links, repeaters and conferences, by callsign. The app uses the first 256 with an id of their own and a callsign; the rest are kept.",

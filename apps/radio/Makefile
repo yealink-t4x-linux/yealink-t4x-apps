@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 APP = radio
-SRC = radio.c ui.c svc.c net.c m17.c echolink.c ambe.c dmr.c codeplug.c audio.c ipc.c jw.c sha256.c
+SRC = radio.c ui.c svc.c net.c m17.c echolink.c md5.c ambe.c dmr.c codeplug.c audio.c ipc.c jw.c sha256.c
 CFLAGS = -pthread
 LDLIBS = -lpthread
 # the code plug's schemas go in the app's folder, beside the program (schema/README.md)
@@ -151,17 +151,17 @@ $(O)/host/tools/m17refl: tools/m17refl.c m17.c m17.h net.h $(O)/c2-host/libcodec
 	@mkdir -p $(@D)
 	$(HOST_CC) -O2 -g $(T48_FLAGS) $(C2_INC) -o $@ tools/m17refl.c m17.c $(O)/c2-host/libcodec2.a -lm
 
-$(O)/arm/tools/elnode: tools/elnode.c echolink.c echolink.h net.h $(O)/gsm-arm/libgsm.a
+$(O)/arm/tools/elnode: tools/elnode.c echolink.c echolink.h md5.c md5.h net.h $(O)/gsm-arm/libgsm.a
 	@mkdir -p $(@D)
-	$(ARM_CC) -O2 $(T48_FLAGS) $(GSM_INC) -static -s -o $@ tools/elnode.c echolink.c $(O)/gsm-arm/libgsm.a
-$(O)/host/tools/elnode: tools/elnode.c echolink.c echolink.h net.h $(O)/gsm-host/libgsm.a
+	$(ARM_CC) -O2 $(T48_FLAGS) $(GSM_INC) -static -s -o $@ tools/elnode.c echolink.c md5.c $(O)/gsm-arm/libgsm.a
+$(O)/host/tools/elnode: tools/elnode.c echolink.c echolink.h md5.c md5.h net.h $(O)/gsm-host/libgsm.a
 	@mkdir -p $(@D)
-	$(HOST_CC) -O2 -g $(T48_FLAGS) $(GSM_INC) -o $@ tools/elnode.c echolink.c $(O)/gsm-host/libgsm.a
+	$(HOST_CC) -O2 -g $(T48_FLAGS) $(GSM_INC) -o $@ tools/elnode.c echolink.c md5.c $(O)/gsm-host/libgsm.a
 
 # EchoLink's packets, the addressing server's messages and GSM, against MicroLink's notes and svxlink
-$(O)/host/tests/test_echolink: tests/test_echolink.c echolink.c echolink.h $(O)/gsm-host/libgsm.a
+$(O)/host/tests/test_echolink: tests/test_echolink.c echolink.c echolink.h md5.c md5.h $(O)/gsm-host/libgsm.a
 	@mkdir -p $(@D)
-	$(HOST_CC) -O1 -g $(T48_FLAGS) $(GSM_INC) -fsanitize=address,undefined -o $@ tests/test_echolink.c echolink.c $(O)/gsm-host/libgsm.a -lm
+	$(HOST_CC) -O1 -g $(T48_FLAGS) $(GSM_INC) -fsanitize=address,undefined -o $@ tests/test_echolink.c echolink.c md5.c $(O)/gsm-host/libgsm.a -lm
 test-echolink: $(O)/host/tests/test_echolink
 	$(O)/host/tests/test_echolink
 
@@ -180,9 +180,9 @@ test-dmr: $(O)/host/tests/test_dmr
 	$(O)/host/tests/test_dmr tests/dmr-vectors.txt
 
 # the code plug on its own: version 2 kept whole, version 1 read, the refusals
-$(O)/host/tests/test_codeplug: tests/test_codeplug.c codeplug.c codeplug.h jw.c jw.h m17.c m17.h echolink.c echolink.h $(HOST_LIB)
+$(O)/host/tests/test_codeplug: tests/test_codeplug.c codeplug.c codeplug.h jw.c jw.h m17.c m17.h echolink.c echolink.h md5.c md5.h $(HOST_LIB)
 	@mkdir -p $(@D)
-	$(HOST_CC) -O1 -g $(T48_FLAGS) -fsanitize=address,undefined -I$(T48_SHARE)/libt48/include -o $@ tests/test_codeplug.c codeplug.c jw.c m17.c echolink.c $(HOST_LIB)
+	$(HOST_CC) -O1 -g $(T48_FLAGS) -fsanitize=address,undefined -I$(T48_SHARE)/libt48/include -o $@ tests/test_codeplug.c codeplug.c jw.c m17.c echolink.c md5.c $(HOST_LIB)
 test-codeplug: $(O)/host/tests/test_codeplug
 	$(O)/host/tests/test_codeplug
 
@@ -190,7 +190,8 @@ test-codeplug: $(O)/host/tests/test_codeplug
 check-schema:
 	@mkdir -p $(O) && sed 's/@PORT@/62031/; s/@M17PORT@/17000/' tests/net/codeplug-m17.json > $(O)/codeplug-m17.json
 	@sed 's/@ELDIR@/5200/; s/@ELPORT@/5198/; s/@ELRTP@/45198/' tests/net/codeplug-el.json > $(O)/codeplug-el.json
-	@python3 tools/check-codeplug.py schema/example.json $(O)/codeplug-m17.json $(O)/codeplug-el.json; r=$$?; if [ $$r = 2 ]; then echo "check-schema: no jsonschema 4.18 or later, skipped"; elif [ $$r != 0 ]; then exit 1; fi
+	@sed 's/@ELDIR@/5200/; s/@ELPX@/8100/' tests/net/codeplug-el-proxy.json > $(O)/codeplug-el-proxy.json
+	@python3 tools/check-codeplug.py schema/example.json $(O)/codeplug-m17.json $(O)/codeplug-el.json $(O)/codeplug-el-proxy.json; r=$$?; if [ $$r = 2 ]; then echo "check-schema: no jsonschema 4.18 or later, skipped"; elif [ $$r != 0 ]; then exit 1; fi
 
 check: test-dmr test-m17 test-echolink test-codeplug check-schema check-net
 check-net: $(O)/host/$(APP)/$(APP) $(O)/host/tools/dmrmaster $(O)/host/tools/m17refl $(O)/host/tools/elnode

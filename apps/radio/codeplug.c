@@ -24,7 +24,7 @@ static const char *const K_SETTINGS[] = {"tx_timeout", "tx_audio", "channel", "v
 static const char *const K_DEVICE[] = {"id", "name", "module", "server", "connection", NULL};
 static const char *const K_CONN[] = {"type", "vid", "pid", "product", NULL};
 static const char *const K_SERVER[] = {"id", "name", "module", "host", "port", "password", "options", "designator", "rtp_port",
-                                       "peer_rtp_port", NULL};
+                                       "peer_rtp_port", "login", "proxy_host", "proxy_port", "proxy_password", NULL};
 static const char *const K_MODES[] = {"dmr", "m17", "echolink", NULL};
 static const char *const K_DMR[] = {"version", "radio_id", "contacts", "channels", NULL};
 static const char *const K_CONTACT[] = {"id", "name", "call", "number", NULL};
@@ -32,7 +32,7 @@ static const char *const K_CHANNEL[] = {"id", "number", "name", "server", "slot"
 static const char *const K_M17[] = {"version", "contacts", "channels", NULL};
 static const char *const K_M17_CONTACT[] = {"id", "name", "callsign", NULL};
 static const char *const K_M17_CHANNEL[] = {"id", "number", "name", "server", "reflector_module", "can", "contact", NULL};
-static const char *const K_EL[] = {"version", "name", "location", "contacts", "channels", NULL};
+static const char *const K_EL[] = {"version", "name", "location", "accept_calls", "contacts", "channels", NULL};
 static const char *const K_EL_CONTACT[] = {"id", "name", "callsign", "node", NULL};
 static const char *const K_EL_CHANNEL[] = {"id", "number", "name", "server", "contact", NULL};
 
@@ -127,6 +127,7 @@ void cp_default(struct codeplug *cp)
     copy(cp->tx_audio, sizeof cp->tx_audio, "mic");
     cp->volume = -1;
     cp->memory = 1;
+    cp->el_accept = 1;
 
     struct cp_server *s = &cp->servers[cp->nservers++];
     copy(s->id, sizeof s->id, "test");
@@ -302,6 +303,13 @@ static int read_v2(struct codeplug *n, const char *b, const char *e, char *err, 
         x->peer_port = (int)jr_int_or(v, e, "peer_rtp_port", 0);
         if (x->rtp_port < 0 || x->rtp_port > 65534) x->rtp_port = 0;
         if (x->peer_port < 0 || x->peer_port > 65534) x->peer_port = 0;
+        char login[16] = "";
+        jr_str(v, e, "login", login, sizeof login);
+        x->plain_login = !strcmp(login, "plain");
+        jr_str(v, e, "proxy_host", x->proxy_host, sizeof x->proxy_host);
+        x->proxy_port = (int)jr_int_or(v, e, "proxy_port", 0);
+        if (x->proxy_port < 0 || x->proxy_port > 65535) x->proxy_port = 0;
+        jr_str(v, e, "proxy_password", x->proxy_password, sizeof x->proxy_password);
         x->extra = jr_extra(v, e, K_SERVER);
     }
 
@@ -459,6 +467,7 @@ static int read_el(struct codeplug *n, const char *el, const char *e, char *err,
     n->el_extra = jr_extra(el, e, K_EL);
     jr_str(el, e, "name", n->el_name, sizeof n->el_name);
     jr_str(el, e, "location", n->el_location, sizeof n->el_location);
+    n->el_accept = jr_bool_or(el, e, "accept_calls", 1);
     for (const char *v = t48_json_first(t48_json_get(el, e, "contacts"), e); v; v = t48_json_next(v, e)) {
         char id[CP_ID] = "", call[40] = "";
         jr_str(v, e, "id", id, sizeof id);
@@ -586,6 +595,7 @@ int cp_load(struct codeplug *cp, const char *path, char *err, int errn)
     if (!n) { free(b); snprintf(err, (size_t)errn, "out of memory"); return -1; }
     copy(n->tx_audio, sizeof n->tx_audio, "mic");
     n->volume = -1;
+    n->el_accept = 1;
     int r = version == 1 ? read_v1(n, b, e) : read_v2(n, b, e, err, errn);
     free(b);
     if (r < 0) { cp_free(n); free(n); return -1; }
@@ -710,6 +720,10 @@ int cp_save(struct codeplug *cp, const char *path)
         if (s->designator[0]) jw_kstr(&w, "designator", s->designator);
         if (s->rtp_port) jw_kint(&w, "rtp_port", s->rtp_port);
         if (s->peer_port) jw_kint(&w, "peer_rtp_port", s->peer_port);
+        if (s->plain_login) jw_kstr(&w, "login", "plain");
+        if (s->proxy_host[0]) jw_kstr(&w, "proxy_host", s->proxy_host);
+        if (s->proxy_port) jw_kint(&w, "proxy_port", s->proxy_port);
+        if (s->proxy_password[0]) jw_kstr(&w, "proxy_password", s->proxy_password);
         jw_members(&w, s->extra);
         jw_obj_end(&w);
     }
@@ -793,6 +807,7 @@ int cp_save(struct codeplug *cp, const char *path)
         jw_kint(&w, "version", EL_VERSION);
         if (cp->el_name[0]) jw_kstr(&w, "name", cp->el_name);
         if (cp->el_location[0]) jw_kstr(&w, "location", cp->el_location);
+        if (!cp->el_accept) jw_kbool(&w, "accept_calls", 0);
         jw_key(&w, "contacts"); jw_arr(&w);
         for (int i = 0; i < cp->nel_contacts; i++) {
             const struct cp_el_contact *c = &cp->el_contacts[i];

@@ -37,6 +37,10 @@ struct cp_server {
     char options[128];            /* login options: sent to a DMR master as RPTO */
     char designator[16];          /* m17-net: the reflector's name, as M17-XYZ, for calls to ALL (codeplug.c) */
     int rtp_port, peer_port;      /* echolink-net, for testing: our UDP port and the node's; 0 is EchoLink's 5198 */
+    int plain_login;              /* echolink-net: "login": "plain", the old login that sends the password as it is */
+    char proxy_host[64];          /* echolink-net: an EchoLink proxy to go through, or "" */
+    int proxy_port;               /* 0: 8100 */
+    char proxy_password[64];
     char *extra;
 };
 
@@ -111,6 +115,7 @@ struct codeplug {
     int has_el;                   /* an EchoLink section to write */
     char el_name[CP_NAME];        /* modes.echolink.name: the operator's name, sent with the callsign */
     char el_location[32];         /* modes.echolink.location: told to the addressing server */
+    int el_accept;                /* modes.echolink.accept_calls: answer stations that call (default true) */
     struct cp_memory memories[CP_MEMORIES];
     struct cp_device devices[CP_DEVICES];
     struct cp_taken taken[CP_TAKEN];

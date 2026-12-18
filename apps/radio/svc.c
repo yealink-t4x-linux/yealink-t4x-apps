@@ -331,6 +331,13 @@ functions:
     jw_kstr(w, "id", "reconnect"); jw_kstr(w, "label", "Reconnect"); jw_kbool(w, "enabled", S.selected);
     jw_kbool(w, "during_tx", 0);
     jw_obj_end(w);
+    if (is_el()) {
+        /* end the QSO and wait for calls */
+        jw_obj(w);
+        jw_kstr(w, "id", "disconnect"); jw_kstr(w, "label", "Disconnect"); jw_kbool(w, "enabled", elnet_in_qso(&S.el));
+        jw_kbool(w, "during_tx", 0);
+        jw_obj_end(w);
+    }
     jw_arr_end(w);
 
     jw_key(w, "keypad"); jw_obj(w);
@@ -636,7 +643,13 @@ static void el_connect(struct cp_server *s)
     snprintf(c.node, sizeof c.node, "%s", S.dst_call);
     c.rtp_port = s->rtp_port;
     c.peer_port = s->peer_port;
-    logf_("connecting to %s through %s (%s:%d) as %s", c.node[0] ? c.node : "no node", s->name, s->host, s->port, c.callsign);
+    c.plain_login = s->plain_login;
+    c.accept_calls = S.cp.el_accept;
+    snprintf(c.proxy_host, sizeof c.proxy_host, "%s", s->proxy_host);
+    c.proxy_port = s->proxy_port;
+    snprintf(c.proxy_password, sizeof c.proxy_password, "%s", s->proxy_password[0] ? s->proxy_password : "PUBLIC");
+    logf_("connecting to %s through %s (%s:%d%s%s) as %s, %s login", c.node[0] ? c.node : "no node", s->name, s->host, s->port,
+          c.proxy_host[0] ? ", proxy " : "", c.proxy_host, c.callsign, c.plain_login ? "plain" : "challenge");
     elnet_start(&S.el, &c, now_us());
 }
 
@@ -686,6 +699,7 @@ static void on_link(void *ctx, enum net_link link, const char *code, const char 
     logf_("link %s%s%s", link == NET_UP ? "up" : link == NET_CONNECTING ? "connecting" : "down", code ? ": " : "",
           code ? code : "");
     if (link != NET_UP && (S.ptt == P_KEYING || S.ptt == P_TX)) tx_force_end("link_lost", "Link lost");
+    if (code && !strcmp(code, "echolink.bye")) set_reason(code, text);   /* the far end went: say so */
     S.status_dirty = S.form_dirty = 1;
 }
 
@@ -805,6 +819,22 @@ static void on_el_audio(void *ctx, const uint8_t gsm[EL_FRAMES][EL_GSM_BYTES])
         if (gsm_decode(S.gsm_dec, (gsm_byte *)gsm[i], pcm) < 0) memset(pcm, 0, sizeof pcm);   /* not a GSM frame: silence */
         play_push(pcm, EL_SAMPLES);
     }
+}
+
+/* EchoLink: a station called us. Accepted, it is the node until another is chosen. */
+static void on_el_caller(void *ctx, const char *callsign, const char *name, int accepted, const char *why)
+{
+    char text[48];
+    (void)ctx;
+    if (!accepted) { logf_("echolink call from %s refused: %s", callsign, why ? why : ""); return; }
+    logf_("echolink QSO from %s (%s)", callsign, name);
+    snprintf(S.dst_call, sizeof S.dst_call, "%s", callsign);
+    struct cp_memory *m = cp_memory_number(&S.cp, S.memory);
+    S.modified = !m || strcmp(m->callsign, callsign);
+    S.revision++;
+    snprintf(text, sizeof text, "%s connected", callsign);
+    set_reason("echolink.caller", text);
+    S.form_dirty = 1;
 }
 
 /* EchoLink's text: the node's station information, and chat. Logged, first line only. */
@@ -1641,10 +1671,12 @@ static void ui_message(char *line, size_t len)
         char id[24] = "", st[8] = "";
         jr_str(line, e, "id", id, sizeof id);
         jr_str(line, e, "state", st, sizeof st);
-        if (strcmp(id, "reconnect")) { nak(seq, "not_found", "No such function"); return; }
+        if (strcmp(id, "reconnect") && (strcmp(id, "disconnect") || !is_el())) { nak(seq, "not_found", "No such function"); return; }
         if (busy_tx(seq)) return;
         ack(seq);
-        if (!strcmp(st, "down") && S.selected && !S.paused) net_connect();
+        if (strcmp(st, "down") || !S.selected || S.paused) return;
+        if (!strcmp(id, "disconnect")) { logf_("echolink: disconnected, waiting for calls"); rx_end(); elnet_disconnect(&S.el, now_us()); }
+        else net_connect();
     } else if (!strcmp(type, "key")) {
         ack(seq);   /* nothing is sent on keys during TX in DMR yet */
     } else {
@@ -1712,12 +1744,13 @@ int svc_main(int ui_fd, int host_fd, const char *codeplug_path)
     S.el.on_link = on_link;
     S.el.on_audio = on_el_audio;
     S.el.on_text = on_el_text;
+    S.el.on_caller = on_el_caller;
     S.volume = S.cp.volume >= 0 ? S.cp.volume : VOLUME_DEFAULT;
     play_open();
     volume_tell();
 
     for (;;) {
-        struct pollfd p[9];
+        struct pollfd p[6 + ELNET_FDS];
         int n = 0, ni = -1, mi = -1, ai = -1, wi = -1, ei, en;
         p[n++] = (struct pollfd){S.ui.fd, POLLIN, 0};
         p[n++] = (struct pollfd){S.host.fd, POLLIN, 0};

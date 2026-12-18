@@ -1,15 +1,16 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # codeplug: el
-# T48S, EchoLink: log in to the test addressing server, look the node up and hold a QSO with it; hear it; talk
-# (every packet checked), and hear it played back as the EchoLink test server does; the nodes; a node not
-# logged in; the node ending the QSO, then Reconnect.
+# T48S, EchoLink: log in to the test addressing server with its challenge, look the node up and hold a QSO with
+# it; hear it; talk (every packet checked), and hear it played back as the EchoLink test server does; the nodes;
+# a node not logged in; the node ending the QSO, then Reconnect; Disconnect, then stations calling us: one not
+# logged in, refused; one that is, a QSO, heard.
 waitframe 5000
 expect app
 waitlog radio: setup EchoLink
 waitlog radio: link up
 wait 400
 shot build/t48-el-idle.png
-run sh -c "grep -q 'login N0CALL BUSY3.40(.....): good' $ELLOG && grep -q 'QSO with N0CALL (Test Op)' $ELLOG"
+run sh -c "grep -q 'login N0CALL BUSY: challenge' $ELLOG && grep -q 'login N0CALL BUSY: good, challenge answered' $ELLOG && grep -q 'QSO with N0CALL (Test Op)' $ELLOG"
 # the node talks: shown as it comes, then in last heard
 run $EL call $SPEECH
 waitlog radio: call 1: *ELTEST*
@@ -57,8 +58,39 @@ key down
 key ok
 waitlog radio: link up
 key x
+# Disconnect: still logged in, ONLINE, waiting for calls
+touch 703 423
+wait 300
+shot build/t48-el-menu.png
+key down
+key down
+key down
+key down
+key down
+key ok
+waitlog radio: echolink: disconnected, waiting for calls
+waitlog radio: link down: echolink.listening
+wait 1000
+run sh -c "grep -q 'login N0CALL ONLINE: good, challenge answered' $ELLOG"
+shot build/t48-el-waiting.png
+# a station not logged in calls: checked with the addressing server, refused
+run $EL connect N0BAD
+waitlog radio: echolink call from N0BAD refused: not logged in to EchoLink
+wait 500
+run sh -c "grep -q 'verify N0BAD: not logged in' $ELLOG && grep -q 'the station said BYE' $ELLOG"
+# one that is: the QSO is up, and it is heard
+run $EL connect
+waitlog radio: echolink QSO from *ELTEST*
+waitlog radio: link up
+wait 300
+shot build/t48-el-incoming.png
+run $EL call $SPEECH
+waitlog radio: call 3: *ELTEST*
+wait 3500
+waitlog radio: call 3 ended
+run sh -c "grep -q 'QSO with N0CALL (Test Op), which we called' $ELLOG"
 # leaving: BYE to the node, and OFF to the addressing server
 key x
 waitscreen launcher 3000
-wait 500
-run sh -c "grep -q 'N0CALL said BYE' $ELLOG && grep -q 'login N0CALL OFF-V3.40: good' $ELLOG"
+wait 1000
+run sh -c "grep -q 'N0CALL said BYE' $ELLOG && grep -q 'login N0CALL OFF: good, challenge answered' $ELLOG"

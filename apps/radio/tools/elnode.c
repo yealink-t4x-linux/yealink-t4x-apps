@@ -3,12 +3,20 @@
  * app, never for use on the real network. It speaks what ../echolink.h
  * describes, on this PC's ports.
  *
- *   elnode [-d DIRPORT] [-p NODEPORT] [-c CTLPORT] [-w PASSWORD]
+ *   elnode [-d DIRPORT] [-p NODEPORT] [-c CTLPORT] [-w PASSWORD] [-s STATIONPORT] [-x PROXYPORT] [-W PROXYPASSWORD]
  *   elnode ctl [-c CTLPORT] COMMAND...      send it a command, print the answer
  *
- * The addressing server, TCP DIRPORT (default 5200): "l" logs a station in
- * ("OK", or "NO" for the wrong password); "V" looks up a station: the node
- * itself, *ELTEST* (node 9999) at 127.0.0.1, or "0" for any other.
+ * The addressing server, TCP DIRPORT (default 5200): "-LOGIN" logs a station
+ * in with a challenge, which the second -LOGIN must answer with the MD5 of
+ * the password and the challenge ("success" or "bad-password"); "l" logs one
+ * in the old way, password and all ("OK", or "NO"); "V" looks up a station:
+ * the node itself, *ELTEST* (node 9999) at 127.0.0.1, or "0" for any other;
+ * "v" says whether a station is logged in ("1") or not ("0").
+ *
+ * A proxy, TCP PROXYPORT, when -x is given: the nonce, the callsign and the
+ * MD5 of PROXYPASSWORD (default PUBLIC) and the nonce, then the addressing
+ * server's requests and the station's UDP carried in message blocks. Its own
+ * UDP ports, PROXYPORT + 2 and + 3, reach the node.
  *
  * The node, UDP NODEPORT and the next (default 5198): a QSO with a station
  * that has logged in, as the EchoLink test server does: what it sends is
@@ -20,6 +28,8 @@
  * for 60 s or that says BYE.
  *
  * Commands, on 127.0.0.1 CTLPORT (default 5299):
+ *   connect [CALL]   the node calls the station on STATIONPORT, as CALL (one
+ *                    not logged in) or as itself
  *   call FILE        FILE (8000 Hz 16-bit speech) as GSM, to the station
  *   chat TEXT        a chat line to the station
  *   bye              BYE to the station
@@ -38,6 +48,7 @@
 #include <time.h>
 #include <unistd.h>
 #include "../echolink.h"
+#include "../md5.h"
 #include "gsm.h"
 
 #define NODE "*ELTEST*"
@@ -46,7 +57,8 @@
 #define MAXLOGINS 8
 
 static int rtp, rtcp, dir, ctl, muted, offline;
-static char password[64] = "passw0rd";
+static char password[64] = "passw0rd", px_password[64] = "PUBLIC", challenge[40];
+static int station_port, dport, nport;
 static char logins[MAXLOGINS][16];
 static int nlogins;
 static unsigned long rx_pkts, tx_pkts;
@@ -154,6 +166,34 @@ static void dir_answer(void)
             snprintf(logins[nlogins++], sizeof logins[0], "%s", call);
         }
         snprintf(reply, sizeof reply, ok ? "OK 2.6\n" : "NO\n");
+    } else if (con.b[0] == '-') {
+        /* -LOGIN: name: value lines; without hashed-password a challenge, with it the answer */
+        char call[16] = "", status[16] = "", hashed[40] = "", want[33];
+        const char *v;
+        if ((v = strstr(con.b, "\ncallsign: "))) snprintf(call, sizeof call, "%.*s", (int)strcspn(v + 11, "\n"), v + 11);
+        if ((v = strstr(con.b, "\nstatus: "))) snprintf(status, sizeof status, "%.*s", (int)strcspn(v + 9, "\n"), v + 9);
+        if ((v = strstr(con.b, "\nhashed-password: "))) snprintf(hashed, sizeof hashed, "%.*s", (int)strcspn(v + 18, "\n"), v + 18);
+        if (!hashed[0]) {
+            snprintf(challenge, sizeof challenge, "%08x%08x%08x%08x", (unsigned)rand(), (unsigned)rand(), (unsigned)rand(), (unsigned)rand());
+            snprintf(reply, sizeof reply, "LOGIN-RESULT\nresult: challenge\nchallenge: %s\n\n", challenge);
+            say("login %s %s: challenge", call, status);
+        } else {
+            el_hash_password(password, challenge, want);
+            int ok = call[0] && challenge[0] && !strcmp(hashed, want);
+            challenge[0] = 0;   /* used once */
+            say("login %s %s: %s", call, status, ok ? "good, challenge answered" : "bad password");
+            if (ok && !strcmp(status, "OFF")) {
+                for (int i = 0; i < nlogins; i++) if (!strcmp(logins[i], call)) { memmove(logins[i], logins[i + 1], sizeof logins[0] * (size_t)(nlogins - i - 1)); nlogins--; break; }
+            } else if (ok && !logged_in(call) && nlogins < MAXLOGINS) {
+                snprintf(logins[nlogins++], sizeof logins[0], "%s", call);
+            }
+            snprintf(reply, sizeof reply, "LOGIN-RESULT\nresult: %s\n\n", ok ? "success" : "bad-password");
+        }
+    } else if (con.b[0] == 'v') {
+        char call[32];
+        snprintf(call, sizeof call, "%.*s", (int)strcspn(con.b + 1, "\r\n"), con.b + 1);
+        snprintf(reply, sizeof reply, "%s", logged_in(call) ? "1" : "0");
+        say("verify %s: %s", call, reply[0] == '1' ? "logged in" : "not logged in");
     } else if (con.b[0] == 'V') {
         char call[32];
         snprintf(call, sizeof call, "%.*s", (int)strcspn(con.b + 1, "\r\n"), con.b + 1);
@@ -172,12 +212,114 @@ static void dir_answer(void)
 static int dir_whole(void)
 {
     if (con.n < 1) return 0;
-    if (con.b[0] == 'l') {
+    if (con.b[0] == 'l' || con.b[0] == 'v') {
         int k = 0;
         for (int i = 0; i < con.n; i++) k += con.b[i] == '\r';
-        return k >= 3;
+        return k >= (con.b[0] == 'l' ? 3 : 2);
     }
+    if (con.b[0] == '-') return con.n >= 2 && strstr(con.b, "\n\n") != NULL;
     return memchr(con.b, '\n', (size_t)con.n) || memchr(con.b, '\r', (size_t)con.n);
+}
+
+/* ---------- the proxy ---------- */
+
+static struct {
+    int listen, fd, authed, tcp;  /* the station's connection; the addressing server's through it */
+    int udp_rtp, udp_rtcp;
+    uint8_t nonce[8];
+    uint8_t in[16384];
+    int inn;
+} px = {-1, -1, 0, -1, -1, -1, {0}, {0}, 0};
+
+static void px_out(int type, struct in_addr ip, const void *d, int len)
+{
+    uint8_t b[2048];
+    int k = el_px_pack(b, sizeof b, type, ip, d, len);
+    if (k > 0 && px.fd >= 0) { ssize_t w = send(px.fd, b, (size_t)k, MSG_NOSIGNAL); (void)w; }
+}
+
+static void px_drop(const char *why)
+{
+    if (px.fd >= 0) { say("proxy: station gone (%s)", why); close(px.fd); }
+    if (px.tcp >= 0) close(px.tcp);
+    px.fd = px.tcp = -1;
+    px.authed = px.inn = 0;
+}
+
+static void px_accept(void)
+{
+    if (px.fd >= 0) px_drop("another came");
+    px.fd = accept(px.listen, NULL, NULL);
+    for (int i = 0; i < 8; i++) px.nonce[i] = (uint8_t)rand();
+    if (px.fd >= 0) { ssize_t w = send(px.fd, px.nonce, 8, MSG_NOSIGNAL); (void)w; }
+}
+
+static void px_block(int type, struct in_addr ip, const uint8_t *d, int len)
+{
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET;
+    a.sin_addr = ip;
+    if (type == EL_PX_TCP_OPEN) {
+        uint32_t ok = 0;
+        uint8_t st4[4];
+        if (px.tcp >= 0) close(px.tcp);
+        px.tcp = socket(AF_INET, SOCK_STREAM, 0);
+        a.sin_port = htons((uint16_t)dport);   /* the addressing server is ours, on this PC */
+        inet_pton(AF_INET, "127.0.0.1", &a.sin_addr);
+        if (connect(px.tcp, (struct sockaddr *)&a, sizeof a) < 0) { ok = 1; close(px.tcp); px.tcp = -1; }
+        for (int i = 0; i < 4; i++) st4[i] = (uint8_t)(ok >> (8 * i));
+        px_out(EL_PX_TCP_STATUS, ip, st4, 4);
+    } else if (type == EL_PX_TCP_DATA && px.tcp >= 0) {
+        ssize_t w = send(px.tcp, d, (size_t)len, MSG_NOSIGNAL);
+        (void)w;
+    } else if (type == EL_PX_TCP_CLOSE && px.tcp >= 0) {
+        close(px.tcp);
+        px.tcp = -1;
+    } else if (type == EL_PX_UDP_DATA || type == EL_PX_UDP_CONTROL) {
+        a.sin_port = htons((uint16_t)(nport + (type == EL_PX_UDP_CONTROL)));
+        sendto(type == EL_PX_UDP_CONTROL ? px.udp_rtcp : px.udp_rtp, d, (size_t)len, 0, (struct sockaddr *)&a, sizeof a);
+    }
+}
+
+static void px_read(void)
+{
+    ssize_t r = recv(px.fd, px.in + px.inn, sizeof px.in - (size_t)px.inn, 0);
+    if (r <= 0) { px_drop("closed"); return; }
+    px.inn += (int)r;
+    int at = 0;
+    if (!px.authed) {
+        /* CALLSIGN \n and the 16-byte digest */
+        uint8_t *nl = memchr(px.in, '\n', (size_t)px.inn);
+        if (!nl || px.inn - (int)(nl - px.in) - 1 < 16) return;
+        char call[32];
+        uint8_t want[96];
+        snprintf(call, sizeof call, "%.*s", (int)(nl - px.in), (char *)px.in);
+        int k = el_px_auth(want, sizeof want, call, px_password, px.nonce);
+        if (k < 0 || memcmp(want + (int)strlen(call) + 1, nl + 1, 16)) {
+            uint8_t bad = EL_PX_BAD_PASSWORD;
+            struct in_addr none = {0};
+            say("proxy: %s, bad password", call);
+            px.authed = 1;
+            px_out(EL_PX_SYSTEM, none, &bad, 1);
+            px_drop("bad password");
+            return;
+        }
+        say("proxy: %s logged in", call);
+        px.authed = 1;
+        at = (int)(nl - px.in) + 1 + 16;
+    }
+    for (;;) {
+        int type, dl;
+        struct in_addr ip;
+        const uint8_t *d;
+        int k = el_px_unpack(px.in + at, px.inn - at, (int)sizeof px.in, &type, &ip, &d, &dl);
+        if (k <= 0) break;
+        px_block(type, ip, d, dl);
+        at += k;
+    }
+    memmove(px.in, px.in + at, (size_t)(px.inn - at));
+    px.inn -= at;
 }
 
 /* ---------- the node ---------- */
@@ -250,15 +392,23 @@ static void packet(int fd, const uint8_t *b, int len, const struct sockaddr_in *
     if (fd == rtcp) {
         struct el_peer who;
         enum el_rtcp t = el_rtcp_parse(b, len, &who);
-        if (t == EL_RTCP_SDES && !strcmp(who.note, "OPEN")) return;   /* as the addressing server would take it */
+        if (t == EL_RTCP_SDES && (!strcmp(who.note, "OPEN") || !strcmp(who.note, "PING"))) return;   /* the addressing server's */
         if (t == EL_RTCP_BYE) {
-            if (st.used) say("%s said BYE", st.call);
+            if (st.used) say("%s said BYE", st.used == 2 ? "the station" : st.call);
             over_end();
             st.used = 0;
             return;
         }
         if (t != EL_RTCP_SDES || !who.callsign[0]) return;
         if (!logged_in(who.callsign)) { say("%s is not logged in: not answered", who.callsign); return; }
+        if (st.used == 2) {   /* the station answering our call */
+            snprintf(st.call, sizeof st.call, "%s", who.callsign);
+            snprintf(st.name, sizeof st.name, "%s", who.name);
+            st.used = 1;
+            st.last = now;
+            say("QSO with %s (%s), which we called", st.call, st.name);
+            return;
+        }
         if (!st.used || strcmp(st.call, who.callsign)) {
             memset(&st, 0, sizeof st);
             st.used = 1;
@@ -313,7 +463,27 @@ static void command(char *cmd, char *reply, size_t rn)
     if (!argc) { snprintf(reply, rn, "no command"); return; }
     if (!strcmp(argv[0], "mute") && argc > 1) { muted = !strcmp(argv[1], "on"); snprintf(reply, rn, "mute %s", muted ? "on" : "off"); }
     else if (!strcmp(argv[0], "offline") && argc > 1) { offline = !strcmp(argv[1], "on"); snprintf(reply, rn, "offline %s", offline ? "on" : "off"); }
-    else if (!strcmp(argv[0], "bye")) {
+    else if (!strcmp(argv[0], "connect")) {
+        /* the node calls the station: SDES to its RTCP port, information to its RTP port */
+        uint8_t b[600];
+        const char *as = argc > 1 ? argv[1] : NODE;
+        if (!station_port) { snprintf(reply, rn, "no station port (-s)"); return; }
+        memset(&st, 0, sizeof st);
+        st.used = 2;
+        st.have_rtp = 1;
+        st.rtp.sin_family = AF_INET;
+        inet_pton(AF_INET, "127.0.0.1", &st.rtp.sin_addr);
+        st.rtp.sin_port = htons((uint16_t)station_port);
+        st.rtcp = st.rtp;
+        st.rtcp.sin_port = htons((uint16_t)(station_port + 1));
+        st.last = now_us();
+        int len = el_sdes_pack(b, sizeof b, as, "Calling node", my_ssrc, "elnode");
+        to(rtcp, &st.rtcp, b, len);
+        len = el_info_pack(b, sizeof b, "\r*ELTEST*\rTest node\r", my_ssrc);
+        to(rtp, &st.rtp, b, len);
+        say("calling the station as %s", as);
+        snprintf(reply, rn, "calling as %s", as);
+    } else if (!strcmp(argv[0], "bye")) {
         uint8_t b[28];
         if (!st.used) { snprintf(reply, rn, "no station"); return; }
         el_bye_pack(b, my_ssrc);
@@ -394,14 +564,19 @@ static int ctl_client(int port, int argc, char **argv)
 
 int main(int argc, char **argv)
 {
-    int dport = EL_DIR_PORT, nport = EL_PORT, ctlport = 5299, i = 1, client = 0;
+    int ctlport = 5299, i = 1, client = 0, xport = 0;
+    dport = EL_DIR_PORT;
+    nport = EL_PORT;
     if (argc > 1 && !strcmp(argv[1], "ctl")) { client = 1; i = 2; }
     for (; i < argc && argv[i][0] == '-'; i++) {
         if (!strcmp(argv[i], "-d") && i + 1 < argc) dport = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-p") && i + 1 < argc) nport = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-c") && i + 1 < argc) ctlport = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-w") && i + 1 < argc) snprintf(password, sizeof password, "%s", argv[++i]);
-        else { fprintf(stderr, "usage: elnode [-d DIRPORT] [-p NODEPORT] [-c CTLPORT] [-w PASSWORD] | elnode ctl [-c CTLPORT] COMMAND\n"); return 2; }
+        else if (!strcmp(argv[i], "-W") && i + 1 < argc) snprintf(px_password, sizeof px_password, "%s", argv[++i]);
+        else if (!strcmp(argv[i], "-s") && i + 1 < argc) station_port = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "-x") && i + 1 < argc) xport = atoi(argv[++i]);
+        else { fprintf(stderr, "usage: elnode [-d DIRPORT] [-p NODEPORT] [-c CTLPORT] [-w PASSWORD] [-s STATIONPORT] [-x PROXYPORT] [-W PROXYPASSWORD] | elnode ctl [-c CTLPORT] COMMAND\n"); return 2; }
     }
     if (client) return ctl_client(ctlport, argc - i, argv + i);
     srand((unsigned)time(NULL));
@@ -410,10 +585,18 @@ int main(int argc, char **argv)
     rtp = bind_sock("127.0.0.1", nport, SOCK_DGRAM);
     rtcp = bind_sock("127.0.0.1", nport + 1, SOCK_DGRAM);
     ctl = bind_sock("127.0.0.1", ctlport, SOCK_DGRAM);
-    say("%s: addressing server on %d, node on %d and %d, commands on 127.0.0.1:%d", NODE, dport, nport, nport + 1, ctlport);
+    snprintf(logins[nlogins++], sizeof logins[0], "%s", NODE);   /* the node is logged in, for a station it calls */
+    if (xport) {
+        px.listen = bind_sock("127.0.0.1", xport, SOCK_STREAM);
+        px.udp_rtp = bind_sock("127.0.0.1", xport + 2, SOCK_DGRAM);
+        px.udp_rtcp = bind_sock("127.0.0.1", xport + 3, SOCK_DGRAM);
+    }
+    say("%s: addressing server on %d, node on %d and %d, commands on 127.0.0.1:%d%s", NODE, dport, nport, nport + 1, ctlport,
+        xport ? ", proxy too" : "");
     for (;;) {
-        struct pollfd p[5] = {{dir, POLLIN, 0}, {rtp, POLLIN, 0}, {rtcp, POLLIN, 0}, {ctl, POLLIN, 0}, {con.fd, POLLIN, 0}};
-        poll(p, con.fd >= 0 ? 5 : 4, out.active ? 5 : 100);
+        struct pollfd p[10] = {{dir, POLLIN, 0}, {rtp, POLLIN, 0}, {rtcp, POLLIN, 0}, {ctl, POLLIN, 0}, {con.fd, POLLIN, 0},
+                               {px.listen, POLLIN, 0}, {px.fd, POLLIN, 0}, {px.tcp, POLLIN, 0}, {px.udp_rtp, POLLIN, 0}, {px.udp_rtcp, POLLIN, 0}};
+        poll(p, 10, out.active ? 5 : 100);   /* -1 entries are skipped */
         long long now = now_us();
         if ((p[0].revents & POLLIN) && con.fd < 0) {
             con.fd = accept(dir, NULL, NULL);
@@ -445,6 +628,24 @@ int main(int argc, char **argv)
             else if ((con.n += (int)r) && dir_whole()) dir_answer();
         }
         if (con.fd >= 0 && now - con.t0 > 5000000) { close(con.fd); con.fd = -1; }
+        if (px.listen >= 0 && (p[5].revents & POLLIN)) px_accept();
+        else if (px.fd >= 0 && p[6].fd == px.fd && (p[6].revents & (POLLIN | POLLHUP))) px_read();
+        if (px.tcp >= 0 && p[7].fd == px.tcp && (p[7].revents & (POLLIN | POLLHUP))) {
+            uint8_t b[2048];
+            struct in_addr dip;
+            inet_pton(AF_INET, "127.0.0.1", &dip);
+            ssize_t r = recv(px.tcp, b, sizeof b, 0);
+            if (r > 0) px_out(EL_PX_TCP_DATA, dip, b, (int)r);
+            else { close(px.tcp); px.tcp = -1; px_out(EL_PX_TCP_CLOSE, dip, NULL, 0); }
+        }
+        for (int k = 8; k <= 9; k++)
+            if (p[k].fd >= 0 && (p[k].revents & POLLIN)) {
+                uint8_t b[1500];
+                struct sockaddr_in a;
+                socklen_t al = sizeof a;
+                ssize_t r = recvfrom(p[k].fd, b, sizeof b, 0, (struct sockaddr *)&a, &al);
+                if (r > 0) px_out(k == 8 ? EL_PX_UDP_DATA : EL_PX_UDP_CONTROL, a.sin_addr, b, (int)r);
+            }
         if (in.active && now - in.t_last > 1000000) over_end();
         play_tick(now);
         if (st.used && now - st.last > 60000000) { say("%s timed out", st.call); st.used = 0; }

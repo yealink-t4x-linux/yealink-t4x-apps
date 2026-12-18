@@ -108,6 +108,10 @@
         "options": { "type": "string", "maxLength": 127, "description": "mmdvm-net: login options sent as RPTO, e.g. TS2=2350;" },
         "rtp_port": { "type": "integer", "minimum": 1, "maximum": 65534, "description": "echolink-net, for testing: the UDP port the app listens on, RTCP the next. Missing: 5198, as EchoLink needs." },
         "peer_rtp_port": { "type": "integer", "minimum": 1, "maximum": 65534, "description": "echolink-net, for testing: the node's UDP port. Missing: 5198." },
+        "login": { "enum": ["challenge", "plain"], "default": "challenge", "description": "echolink-net: challenge (the default) answers the server's challenge with an MD5 hash, so the password never travels; plain is the old login, which sends it as it is." },
+        "proxy_host": { "type": "string", "maxLength": 63, "description": "echolink-net: an EchoLink proxy to go through. All of EchoLink then travels over one TCP connection to it, so UDP 5198 and 5199 need not reach the phone." },
+        "proxy_port": { "type": "integer", "minimum": 1, "maximum": 65535, "description": "echolink-net: the proxy's port. Missing: 8100." },
+        "proxy_password": { "type": "string", "maxLength": 63, "description": "echolink-net: the proxy's password. Missing: PUBLIC, as public proxies use." },
         "designator": { "type": "string", "pattern": "^[A-Z0-9/.-]{1,8}$", "description": "m17-net: the reflector's name, e.g. M17-XYZ. A call to ALL is then addressed to the module as M17-XYZ C, which older reflectors need to pass it on." }
       }
     },

@@ -309,8 +309,9 @@ static const char EL[] =
     "  \"station\": { \"callsign\": \"N0CALL\" },\n"
     "  \"settings\": { \"channel\": \"echotest\" },\n"
     "  \"servers\": [ { \"id\": \"el\", \"name\": \"EchoLink\", \"module\": \"echolink-net\", \"host\": \"servers.example.org\",\n"
-    "                   \"password\": \"pw\", \"rtp_port\": 45198, \"peer_rtp_port\": 46198, \"colour\": \"green\" } ],\n"
-    "  \"modes\": { \"echolink\": { \"version\": 1, \"name\": \"Test Op\", \"location\": \"Somewhere\", \"note\": \"kept\",\n"
+    "                   \"password\": \"pw\", \"rtp_port\": 45198, \"peer_rtp_port\": 46198, \"colour\": \"green\",\n"
+    "                   \"login\": \"plain\", \"proxy_host\": \"proxy.example.org\", \"proxy_port\": 8100, \"proxy_password\": \"PUBLIC\" } ],\n"
+    "  \"modes\": { \"echolink\": { \"version\": 1, \"name\": \"Test Op\", \"location\": \"Somewhere\", \"note\": \"kept\", \"accept_calls\": false,\n"
     "    \"contacts\": [ { \"id\": \"echo\", \"name\": \"Echo test\", \"callsign\": \"*echotest*\", \"node\": 9999, \"fav\": true },\n"
     "                    { \"id\": \"nocall\", \"name\": \"No callsign\" } ],\n"
     "    \"channels\": [ { \"id\": \"echotest\", \"number\": 9, \"name\": \"Echo\", \"server\": \"el\", \"contact\": \"echo\" },\n"
@@ -327,7 +328,9 @@ static void test_echolink(void)
     CHECK(m && !strcmp(m->mode, "echolink") && !strcmp(m->callsign, "*ECHOTEST*") && !strcmp(m->server, "el"), "channel 9 to *ECHOTEST*, upper case");
     CHECK(cp->memory == 9, "settings.channel: %d", cp->memory);
     CHECK(cp->servers[0].port == 5200 && cp->servers[0].rtp_port == 45198 && cp->servers[0].peer_port == 46198, "port 5200 by default, the test ports read");
-    CHECK(!strcmp(cp->el_name, "Test Op") && !strcmp(cp->el_location, "Somewhere"), "the name and location");
+    CHECK(!strcmp(cp->el_name, "Test Op") && !strcmp(cp->el_location, "Somewhere") && !cp->el_accept, "the name, location, and no calls taken");
+    CHECK(cp->servers[0].plain_login && !strcmp(cp->servers[0].proxy_host, "proxy.example.org") && cp->servers[0].proxy_port == 8100 &&
+          !strcmp(cp->servers[0].proxy_password, "PUBLIC"), "the old login, and the proxy");
     CHECK(cp->el_contacts[0].node == 9999 && cp_el_contact_find(cp, "*EchoTest*") != NULL, "the node number; found by callsign, any case");
     CHECK(cp_number_taken(cp, 10), "the channel not used still takes its number");
     /* a node with no contact, saved: it is given one */
@@ -336,6 +339,8 @@ static void test_echolink(void)
     CHECK(cp_save(cp, path("el.json")) == 0, "saved");
     const char *out = get("el.json");
     const char *kept[] = {"\"colour\":\"green\"", "\"rtp_port\":45198", "\"peer_rtp_port\":46198", "\"note\":\"kept\"", "\"fav\":true",
+                          "\"login\":\"plain\"", "\"proxy_host\":\"proxy.example.org\"", "\"proxy_port\":8100",
+                          "\"proxy_password\":\"PUBLIC\"", "\"accept_calls\":false",
                           "\"node\":9999", "\"id\": \"nocall\"", "\"contact\": \"missing\"", "\"name\":\"Test Op\"", "\"location\":\"Somewhere\"",
                           "\"id\":\"el-n0tst-l\",\"name\":\"N0TST-L\",\"callsign\":\"N0TST-L\"", "\"contact\":\"el-n0tst-l\"", NULL};
     for (const char **k = kept; *k; k++) CHECK(strstr(out, *k) != NULL, "kept on save: %s", *k);

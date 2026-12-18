@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /* EchoLink's packets and messages (echolink.c), against the layouts in
  * MicroLink's notes (docs/el_supplement.md: RTCP SDES and BYE, the RTP audio
- * packet, oNDATA, the "V" answer) and the login svxlink's echolib sends; and
- * GSM 06.10 from libgsm, as RFC 3551 packs it. Run by make check (test-echolink). */
+ * packet, oNDATA, the "V" answer) and the login svxlink's echolib sends; the
+ * challenge login, the verify and their answers against MicroLink's captures
+ * of the EchoLink client; the proxy's message blocks as svxlink's echolib
+ * makes them; MD5 against RFC 1321; and GSM 06.10 from libgsm, as RFC 3551
+ * packs it. Run by make check (test-echolink). */
+#include <arpa/inet.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include "../echolink.h"
+#include "../md5.h"
 #include "gsm.h"
 
 static int checks, failed;
@@ -138,6 +143,82 @@ int main(void)
     CHECK(gsm_decode(dec, f, back) < 0, "a frame not marked 0xD is refused");
     gsm_destroy(enc);
     gsm_destroy(dec);
+
+    /* MD5, RFC 1321's test suite */
+    static const char *const md5v[][2] = {
+        {"", "d41d8cd98f00b204e9800998ecf8427e"}, {"a", "0cc175b9c0f1b6a831c399e269772661"},
+        {"abc", "900150983cd24fb0d6963f7d28e17f72"}, {"message digest", "f96b697d7cb7938d525a2f31aaf161d0"},
+        {"abcdefghijklmnopqrstuvwxyz", "c3fcd3d76192e4007dfb496cca67e13b"},
+        {"12345678901234567890123456789012345678901234567890123456789012345678901234567890", "57edf4a22be3c955ac49da2e2107b67a"}};
+    for (int i = 0; i < 6; i++) {
+        uint8_t d[16];
+        char hex[33];
+        md5(md5v[i][0], strlen(md5v[i][0]), d);
+        for (int k = 0; k < 16; k++) snprintf(hex + 2 * k, 3, "%02x", d[k]);
+        CHECK(!strcmp(hex, md5v[i][1]), "MD5 of \"%s\": %s", md5v[i][0], hex);
+    }
+
+    /* the challenge login, as the EchoLink client sends it (MicroLink's capture) */
+    char big[800];
+    n = el_login_ext_pack(big, sizeof big, "kc1fsz", "ONLINE", "0.02MLZ", "Wellesley MA USA", "07:45", "cookie1", NULL);
+    CHECK(n > 0 && !strcmp(big, "-LOGIN\ncallsign: KC1FSZ\nstatus: ONLINE\nrtp-port: 5198\nrtcp-port: 5199\nclient-version: 0.02MLZ\n"
+                                 "location: Wellesley MA USA\nlocal-time: 07:45\nsw-tag: cookie1\n\n"), "-LOGIN as captured: [%s]", big);
+    n = el_login_ext_pack(big, sizeof big, "KC1FSZ", "ONLINE", "0.02MLZ", "Wellesley MA USA", "07:45", "cookie1", "ef627472bc94091dc26bffe6d25f8405");
+    CHECK(n > 0 && strstr(big, "sw-tag: cookie1\nhashed-password: ef627472bc94091dc26bffe6d25f8405\n\n") && big[n - 1] == '\n' && big[n - 2] == '\n',
+          "the second -LOGIN, with the hash last");
+    el_login_ext_pack(big, sizeof big, "N0CALL", "BUSY", "v", "Caf\xe9 and a location over thirty characters", "01:02", "t", NULL);
+    CHECK(strstr(big, "location: Caf and a location over thirty\n") != NULL, "the location: ASCII, 30 characters: [%s]", big);
+    CHECK(el_login_ext_pack(big, 40, "N0CALL", "BUSY", "v", "l", "01:02", "t", NULL) < 0, "too small a buffer");
+    char h[33], want[33];
+    uint8_t dg[16];
+    el_hash_password("Secret", "859597ef9c5567cba23a64e14850ef40", h);
+    md5("SECRET859597ef9c5567cba23a64e14850ef40", 38, dg);
+    for (int k = 0; k < 16; k++) snprintf(want + 2 * k, 3, "%02x", dg[k]);
+    CHECK(!strcmp(h, want), "the hash: MD5 of the password in upper case and the challenge, lower-case hex: %s", h);
+    char v[64];
+    ans = "LOGIN-RESULT\nresult: challenge\nchallenge: 859597ef9c5567cba23a64e14850ef40\n\n";
+    CHECK(el_login_result(ans, (int)strlen(ans), v, sizeof v) == EL_LOGIN_CHALLENGE && !strcmp(v, "859597ef9c5567cba23a64e14850ef40"), "the challenge: %s", v);
+    ans = "LOGIN-RESULT\nresult: success\n\n";
+    CHECK(el_login_result(ans, (int)strlen(ans), v, sizeof v) == EL_LOGIN_OK, "success");
+    ans = "LOGIN-RESULT\nresult: not-validated\n\n";
+    CHECK(el_login_result(ans, (int)strlen(ans), v, sizeof v) == EL_LOGIN_REFUSED && !strcmp(v, "not-validated"), "refused, and why: %s", v);
+    CHECK(el_login_result("OK 2.6", 6, v, sizeof v) == EL_LOGIN_BAD, "the old login's answer is not one");
+    ans = "LOGIN-RESULT\nresult: challenge\n\n";
+    CHECK(el_login_result(ans, (int)strlen(ans), v, sizeof v) == EL_LOGIN_BAD, "a challenge with none given");
+
+    /* v: is a station logged in from there (MicroLink's capture) */
+    CHECK(el_verify_pack(s, sizeof s, "KC1FSZ", "23.92.223.143") == 22 && !strcmp(s, "vKC1FSZ\r23.92.223.143\r"), "v as captured");
+
+    /* PING and OVER, for a station behind a router */
+    n = el_ping_pack(b, sizeof b, "N0CALL");
+    CHECK(n > 0 && n % 4 == 0 && memmem(b, (size_t)n, "\x01\x06N0CALL\x02\x00\x03\x00\x04\x00\x05\x04PING\x06\x00", 22) != NULL, "PING's items");
+    CHECK(el_rtcp_parse(b, n, &who) == EL_RTCP_SDES && !strcmp(who.note, "PING") && !strcmp(who.callsign, "N0CALL"), "read back as PING");
+    n = el_open_pack(b, sizeof b, "N0TST", "192.0.2.9");
+    CHECK(el_rtcp_parse(b, n, &who) == EL_RTCP_SDES && !strcmp(who.addr, "192.0.2.9"), "an OPEN's station address: %s", who.addr);
+    static const uint8_t over[20] = {0xC0, 0xC9, 0, 1, 0, 0, 0, 7, 0xE1, 0xCC, 0, 2, 0, 0, 0, 7, 'O', 'V', 'E', 'R'};
+    CHECK(el_over_pack(b, 7) == 20 && !memcmp(b, over, 20), "OVER, as K1RFD describes it");
+    enum el_rtcp ot = el_rtcp_parse(over, 20, &who);
+    CHECK(ot != EL_RTCP_SDES && ot != EL_RTCP_BYE, "and read as neither SDES nor BYE (it has no padding: not one of ours)");
+
+    /* the proxy: type, address in order, length little-endian; the login after its nonce */
+    struct in_addr ip4, ip2;
+    inet_pton(AF_INET, "192.0.2.7", &ip4);
+    n = el_px_pack(b, sizeof b, EL_PX_UDP_DATA, ip4, "hello", 5);
+    CHECK(n == 14 && b[0] == 5 && b[1] == 192 && b[2] == 0 && b[3] == 2 && b[4] == 7 && b[5] == 5 && b[6] == 0 && b[8] == 0 &&
+          !memcmp(b + 9, "hello", 5), "a UDP block");
+    int type, dl;
+    const uint8_t *data;
+    CHECK(el_px_unpack(b, n, 100, &type, &ip2, &data, &dl) == 14 && type == 5 && ip2.s_addr == ip4.s_addr && dl == 5 && !memcmp(data, "hello", 5), "read back");
+    CHECK(el_px_unpack(b, 13, 100, &type, &ip2, &data, &dl) == 0 && el_px_unpack(b, 5, 100, &type, &ip2, &data, &dl) == 0, "not all there yet");
+    CHECK(el_px_unpack(b, n, 4, &type, &ip2, &data, &dl) < 0, "longer than can be taken");
+    CHECK(el_px_pack(b, 10, EL_PX_TCP_DATA, ip4, "hello", 5) < 0, "too small a buffer");
+    static const uint8_t nonce[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+    n = el_px_auth(b, sizeof b, "N0CALL", "PUBLIC", nonce);
+    uint8_t pw[14];
+    memcpy(pw, "PUBLIC", 6);
+    memcpy(pw + 6, nonce, 8);
+    md5(pw, 14, dg);
+    CHECK(n == 7 + 16 && !memcmp(b, "N0CALL\n", 7) && !memcmp(b + 7, dg, 16), "the proxy login: callsign, newline, MD5 of password and nonce");
 
     printf("test_echolink: %d checks, %d failed\n", checks, failed);
     return failed != 0;
