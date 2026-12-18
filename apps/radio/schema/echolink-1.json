@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:yealink-t48s:radio:echolink:1",
+  "title": "Radio code plug, EchoLink section version 1",
+  "description": "modes.echolink in a code plug of format version 2. Keys not described here are allowed and must be kept. The station's callsign is station.callsign, which EchoLink must have validated; the password is the echolink-net server's. See README.md beside this file.",
+  "type": "object",
+  "required": ["version"],
+  "properties": {
+    "version": { "const": 1, "description": "This section's own version. A newer one is kept whole and not used." },
+    "name": { "type": "string", "maxLength": 39, "description": "The operator's name, sent to each node with the callsign." },
+    "location": { "type": "string", "maxLength": 30, "description": "Where the station is, told to the addressing server: ASCII, up to 30 characters." },
+    "contacts": {
+      "type": "array",
+      "description": "Stations, links, repeaters and conferences, by callsign. The app uses the first 256 with an id of their own and a callsign; the rest are kept.",
+      "items": { "$ref": "#/$defs/contact" }
+    },
+    "channels": {
+      "type": "array",
+      "description": "The app uses channels that go through a server (module echolink-net) to a contact, up to 100 channels of every mode together; the rest are kept, and their numbers and ids stay taken.",
+      "items": { "$ref": "#/$defs/channel" }
+    }
+  },
+  "$defs": {
+    "callsign": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9*/.-]{1,15}$",
+      "description": "An EchoLink callsign: a station (N0CALL), a link or repeater (N0CALL-L, N0CALL-R) or a conference (*ECHOTEST*). Up to 15 of A-Z, 0-9, *, -, / and ."
+    },
+    "contact": {
+      "type": "object",
+      "required": ["id", "callsign"],
+      "properties": {
+        "id": { "$ref": "urn:yealink-t48s:radio:codeplug:2#/$defs/id" },
+        "name": { "$ref": "urn:yealink-t48s:radio:codeplug:2#/$defs/name" },
+        "callsign": { "$ref": "#/$defs/callsign", "description": "The node to connect to, looked up by callsign on the addressing server." },
+        "node": { "type": "integer", "minimum": 1, "description": "Its EchoLink node number, for people: shown, not used to connect." }
+      }
+    },
+    "channel": {
+      "allOf": [{ "$ref": "urn:yealink-t48s:radio:codeplug:2#/$defs/channel_base" }],
+      "type": "object",
+      "required": ["contact"],
+      "properties": {
+        "contact": { "$ref": "urn:yealink-t48s:radio:codeplug:2#/$defs/id", "description": "The node to hold a QSO with, by contact id. Part of where to connect, so changing channel connects again." }
+      }
+    }
+  }
+}

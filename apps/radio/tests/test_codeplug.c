@@ -304,6 +304,66 @@ static void test_m17(void)
     free(cp);
 }
 
+static const char EL[] =
+    "{ \"format\": \"radio-codeplug\", \"version\": 2,\n"
+    "  \"station\": { \"callsign\": \"N0CALL\" },\n"
+    "  \"settings\": { \"channel\": \"echotest\" },\n"
+    "  \"servers\": [ { \"id\": \"el\", \"name\": \"EchoLink\", \"module\": \"echolink-net\", \"host\": \"servers.example.org\",\n"
+    "                   \"password\": \"pw\", \"rtp_port\": 45198, \"peer_rtp_port\": 46198, \"colour\": \"green\" } ],\n"
+    "  \"modes\": { \"echolink\": { \"version\": 1, \"name\": \"Test Op\", \"location\": \"Somewhere\", \"note\": \"kept\",\n"
+    "    \"contacts\": [ { \"id\": \"echo\", \"name\": \"Echo test\", \"callsign\": \"*echotest*\", \"node\": 9999, \"fav\": true },\n"
+    "                    { \"id\": \"nocall\", \"name\": \"No callsign\" } ],\n"
+    "    \"channels\": [ { \"id\": \"echotest\", \"number\": 9, \"name\": \"Echo\", \"server\": \"el\", \"contact\": \"echo\" },\n"
+    "                    { \"id\": \"ghost\", \"number\": 10, \"name\": \"Nobody\", \"contact\": \"missing\" } ] } } }\n";
+
+static void test_echolink(void)
+{
+    struct codeplug *cp = calloc(1, sizeof *cp);
+    char err[128] = "";
+    put("el.json", EL);
+    CHECK(cp_load(cp, path("el.json"), err, sizeof err) == 0, "an EchoLink section loads: %s", err);
+    CHECK(cp->nmemories == 1 && cp->nel_contacts == 1, "one channel and one contact used: %d %d", cp->nmemories, cp->nel_contacts);
+    const struct cp_memory *m = cp_memory_number(cp, 9);
+    CHECK(m && !strcmp(m->mode, "echolink") && !strcmp(m->callsign, "*ECHOTEST*") && !strcmp(m->server, "el"), "channel 9 to *ECHOTEST*, upper case");
+    CHECK(cp->memory == 9, "settings.channel: %d", cp->memory);
+    CHECK(cp->servers[0].port == 5200 && cp->servers[0].rtp_port == 45198 && cp->servers[0].peer_port == 46198, "port 5200 by default, the test ports read");
+    CHECK(!strcmp(cp->el_name, "Test Op") && !strcmp(cp->el_location, "Somewhere"), "the name and location");
+    CHECK(cp->el_contacts[0].node == 9999 && cp_el_contact_find(cp, "*EchoTest*") != NULL, "the node number; found by callsign, any case");
+    CHECK(cp_number_taken(cp, 10), "the channel not used still takes its number");
+    /* a node with no contact, saved: it is given one */
+    struct cp_memory *w = cp_memory_number(cp, 9);
+    snprintf(w->callsign, sizeof w->callsign, "N0TST-L");
+    CHECK(cp_save(cp, path("el.json")) == 0, "saved");
+    const char *out = get("el.json");
+    const char *kept[] = {"\"colour\":\"green\"", "\"rtp_port\":45198", "\"peer_rtp_port\":46198", "\"note\":\"kept\"", "\"fav\":true",
+                          "\"node\":9999", "\"id\": \"nocall\"", "\"contact\": \"missing\"", "\"name\":\"Test Op\"", "\"location\":\"Somewhere\"",
+                          "\"id\":\"el-n0tst-l\",\"name\":\"N0TST-L\",\"callsign\":\"N0TST-L\"", "\"contact\":\"el-n0tst-l\"", NULL};
+    for (const char **k = kept; *k; k++) CHECK(strstr(out, *k) != NULL, "kept on save: %s", *k);
+    struct codeplug *again = calloc(1, sizeof *again);
+    CHECK(cp_load(again, path("el.json"), err, sizeof err) == 0, "the saved file loads: %s", err);
+    CHECK(again->nmemories == 1 && again->nel_contacts == 2 && cp_memory_number(again, 9) &&
+          !strcmp(cp_memory_number(again, 9)->callsign, "N0TST-L"), "and channel 9 goes to N0TST-L");
+    cp_free(again);
+    free(again);
+    /* a callsign that cannot be one refuses the file; a newer section is kept whole */
+    static const char *const bad[] = {"N0 CALL", "N0CALL!", "ABCDEFGHIJKLMNOP", NULL};
+    for (int i = 0; bad[i]; i++) {
+        char text[400];
+        snprintf(text, sizeof text, "{ \"format\": \"radio-codeplug\", \"version\": 2, \"modes\": { \"echolink\": { \"version\": 1,"
+                                    " \"contacts\": [ { \"id\": \"x\", \"callsign\": \"%s\" } ] } } }", bad[i]);
+        put("elbad.json", text);
+        CHECK(cp_load(cp, path("elbad.json"), err, sizeof err) < 0 && !strncmp(err, "bad EchoLink callsign ", 22), "%s refused: %s", bad[i], err);
+    }
+    put("el9.json", "{ \"format\": \"radio-codeplug\", \"version\": 2, \"modes\": { \"echolink\": { \"version\": 9,"
+                    " \"channels\": [ { \"id\": \"x\", \"number\": 4, \"new\": true } ] } } }");
+    CHECK(cp_load(cp, path("el9.json"), err, sizeof err) == 0 && cp->nmemories == 0 && cp_number_taken(cp, 4) &&
+          !strcmp(cp->note, "EchoLink is from a newer Radio: not shown"), "a newer EchoLink section: kept, not used: %s", err);
+    CHECK(cp_save(cp, path("el9.json")) == 0 && strstr(get("el9.json"), "\"version\": 9") && strstr(get("el9.json"), "\"new\": true"),
+          "and written back whole");
+    cp_free(cp);
+    free(cp);
+}
+
 int main(void)
 {
     snprintf(dir, sizeof dir, "/tmp/test_codeplug.XXXXXX");
@@ -312,6 +372,7 @@ int main(void)
     test_v1();
     test_refusals();
     test_m17();
+    test_echolink();
     char cmd[300];
     snprintf(cmd, sizeof cmd, "rm -rf %s", dir);
     if (system(cmd)) { /* a temporary folder left behind */ }

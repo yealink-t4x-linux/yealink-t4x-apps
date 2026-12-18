@@ -5,7 +5,7 @@
 Needs the jsonschema package (4.18 or later). Checks what a schema can: types,
 ranges, required keys. Then what it cannot: channel ids and numbers unique across
 the file, the servers and contacts channels refer to, M17 channels' servers
-being M17 reflectors, and a callsign M17 can carry when there is an M17 section. Exit status 1 if any
+being M17 reflectors and EchoLink channels' EchoLink servers, and a callsign M17 can carry when there is an M17 section. Exit status 1 if any
 file fails; 2 if jsonschema is missing or too old.
 
 The app's word is final: it reads the file again, and a file this passes but the
@@ -20,7 +20,7 @@ def validator():
     try:
         from jsonschema import Draft202012Validator
         from referencing import Registry, Resource
-        docs = [json.load(open(os.path.join(SCHEMA, n))) for n in ("codeplug-2.json", "dmr-1.json", "m17-1.json")]
+        docs = [json.load(open(os.path.join(SCHEMA, n))) for n in ("codeplug-2.json", "dmr-1.json", "m17-1.json", "echolink-1.json")]
         reg = Registry().with_resources([(d["$id"], Resource.from_contents(d)) for d in docs])
         return Draft202012Validator(docs[0], registry=reg)
     except (ImportError, TypeError):
@@ -72,6 +72,19 @@ def references(cp):
         call = (cp.get("station") or {}).get("callsign", "")
         if not re.match(r"^[A-Za-z0-9/.-][A-Za-z0-9 /.-]{0,8}$", call or "") or call.upper() in ("ALL", "@ALL"):
             out.append("station.callsign: %r cannot be an M17 source address (up to 9 of A-Z 0-9 - / .)" % call)
+    el = modes.get("echolink") or {}
+    if el.get("version") == 1:
+        contacts = [c.get("id") for c in el.get("contacts") or [] if isinstance(c, dict)]
+        dup = {c for c in contacts if contacts.count(c) > 1}
+        out += ["modes.echolink: contact id %r used twice" % c for c in sorted(dup, key=str)]
+        kinds = {s.get("id"): s.get("module") for s in cp.get("servers") or [] if isinstance(s, dict)}
+        for ch in el.get("channels") or []:
+            if not isinstance(ch, dict):
+                continue
+            if ch.get("contact") not in contacts:
+                out.append("modes.echolink channel %r: no contact %r" % (ch.get("id"), ch.get("contact")))
+            if ch.get("server") in kinds and kinds[ch["server"]] != "echolink-net":
+                out.append("modes.echolink channel %r: server %r is not an EchoLink server (echolink-net)" % (ch.get("id"), ch["server"]))
     for d in cp.get("devices") or []:
         if isinstance(d, dict) and "server" in d and d["server"] not in servers:
             out.append("device %r: no server %r" % (d.get("id"), d["server"]))

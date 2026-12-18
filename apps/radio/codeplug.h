@@ -5,7 +5,7 @@
  * zones. Format version 2; version 1, which Radio 0.1.0 wrote, is read and
  * written back as version 2.
  *
- * DMR and M17, each over a network, are used so far. Everything else in the
+ * DMR, M17 and EchoLink, each over a network, are used so far. Everything else in the
  * file is kept and written back as it came: other modes' sections, zones, DMR
  * receive groups, channels that need a radio, and any key the app does not
  * know on a record it does. So a code plug made by a newer app or a website loses
@@ -36,6 +36,7 @@ struct cp_server {
     char password[64];
     char options[128];            /* login options: sent to a DMR master as RPTO */
     char designator[16];          /* m17-net: the reflector's name, as M17-XYZ, for calls to ALL (codeplug.c) */
+    int rtp_port, peer_port;      /* echolink-net, for testing: our UDP port and the node's; 0 is EchoLink's 5198 */
     char *extra;
 };
 
@@ -54,7 +55,15 @@ struct cp_m17_contact {
     char *extra;
 };
 
-/* a channel reached through a server, DMR or M17 (mode): the only kinds this app can use yet */
+/* an EchoLink contact: a station, link, repeater or conference, by callsign */
+struct cp_el_contact {
+    char id[CP_ID], name[CP_NAME];
+    char callsign[16];            /* as *ECHOTEST* or N0CALL-L */
+    int node;                     /* its node number, if the file gives one: shown, not used to connect; 0 */
+    char *extra;
+};
+
+/* a channel reached through a server, DMR, M17 or EchoLink (mode): the only kinds this app can use yet */
 struct cp_memory {
     char id[CP_ID];
     int number;
@@ -65,7 +74,7 @@ struct cp_memory {
     int kind;                     /* CP_GROUP, CP_PRIVATE */
     uint32_t dmr_id;
     int slot;
-    /* M17 */
+    /* M17, and EchoLink's node */
     char callsign[16];            /* the destination, from the contact */
     char module;                  /* the reflector module, A to Z */
     int can;                      /* channel access number, 0 to 15 */
@@ -97,6 +106,11 @@ struct codeplug {
     struct cp_m17_contact m17_contacts[CP_CONTACTS];
     int nm17_contacts;
     int has_m17;                  /* an M17 section to write: the file had one, or the default */
+    struct cp_el_contact el_contacts[CP_CONTACTS];
+    int nel_contacts;
+    int has_el;                   /* an EchoLink section to write */
+    char el_name[CP_NAME];        /* modes.echolink.name: the operator's name, sent with the callsign */
+    char el_location[32];         /* modes.echolink.location: told to the addressing server */
     struct cp_memory memories[CP_MEMORIES];
     struct cp_device devices[CP_DEVICES];
     struct cp_taken taken[CP_TAKEN];
@@ -107,6 +121,7 @@ struct codeplug {
     char *dmr_channels;           /* DMR channels this app cannot use (over a radio, no contact, a number twice), "{...},{...}" */
     char *dmr_section;            /* the whole DMR section, when its version is newer than this app knows */
     char *m17_extra, *m17_contacts_raw, *m17_channels, *m17_section;   /* as for DMR */
+    char *el_extra, *el_contacts_raw, *el_channels, *el_section;       /* as for DMR */
     char *modes;                  /* the other modes' sections, "fm":{...},... */
     char note[96];                /* something about the file the owner should hear, or "" */
 };
@@ -126,6 +141,7 @@ struct cp_memory *cp_memory_number(struct codeplug *cp, int number);
 /* the contact with this identity, or NULL */
 const struct cp_contact *cp_contact_find(const struct codeplug *cp, int kind, uint32_t dmr_id);
 const struct cp_m17_contact *cp_m17_contact_find(const struct codeplug *cp, const char *callsign);
+const struct cp_el_contact *cp_el_contact_find(const struct codeplug *cp, const char *callsign);
 /* a channel number used anywhere in the file, by any mode */
 int cp_number_taken(const struct codeplug *cp, int number);
 /* an id for a new channel with this number, not used anywhere in the file */

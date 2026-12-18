@@ -7,6 +7,7 @@
 #include <unistd.h>
 #include "codeplug.h"
 #include "jw.h"
+#include "echolink.h"
 #include "m17.h"
 #include "t48.h"
 
@@ -14,6 +15,7 @@
 #define VERSION 2                 /* the file's own: the top level */
 #define DMR_VERSION 1             /* modes.dmr's */
 #define M17_VERSION 1             /* modes.m17's */
+#define EL_VERSION 1              /* modes.echolink's */
 
 /* the members this app reads and writes; any others are kept as they came */
 static const char *const K_TOP[] = {"format", "version", "station", "settings", "devices", "servers", "modes", NULL};
@@ -21,14 +23,18 @@ static const char *const K_STATION[] = {"callsign", NULL};
 static const char *const K_SETTINGS[] = {"tx_timeout", "tx_audio", "channel", "volume", NULL};
 static const char *const K_DEVICE[] = {"id", "name", "module", "server", "connection", NULL};
 static const char *const K_CONN[] = {"type", "vid", "pid", "product", NULL};
-static const char *const K_SERVER[] = {"id", "name", "module", "host", "port", "password", "options", "designator", NULL};
-static const char *const K_MODES[] = {"dmr", "m17", NULL};
+static const char *const K_SERVER[] = {"id", "name", "module", "host", "port", "password", "options", "designator", "rtp_port",
+                                       "peer_rtp_port", NULL};
+static const char *const K_MODES[] = {"dmr", "m17", "echolink", NULL};
 static const char *const K_DMR[] = {"version", "radio_id", "contacts", "channels", NULL};
 static const char *const K_CONTACT[] = {"id", "name", "call", "number", NULL};
 static const char *const K_CHANNEL[] = {"id", "number", "name", "server", "slot", "contact", NULL};
 static const char *const K_M17[] = {"version", "contacts", "channels", NULL};
 static const char *const K_M17_CONTACT[] = {"id", "name", "callsign", NULL};
 static const char *const K_M17_CHANNEL[] = {"id", "number", "name", "server", "reflector_module", "can", "contact", NULL};
+static const char *const K_EL[] = {"version", "name", "location", "contacts", "channels", NULL};
+static const char *const K_EL_CONTACT[] = {"id", "name", "callsign", "node", NULL};
+static const char *const K_EL_CHANNEL[] = {"id", "number", "name", "server", "contact", NULL};
 
 static void copy(char *dst, size_t n, const char *src)
 {
@@ -87,16 +93,28 @@ static void add_m17_memory(struct codeplug *cp, int number, const char *name, co
     m->module = module;
 }
 
+static void add_el_contact(struct codeplug *cp, const char *id, const char *name, const char *callsign)
+{
+    if (cp->nel_contacts >= CP_CONTACTS) return;
+    struct cp_el_contact *c = &cp->el_contacts[cp->nel_contacts++];
+    memset(c, 0, sizeof *c);
+    copy(c->id, sizeof c->id, id);
+    copy(c->name, sizeof c->name, name);
+    copy(c->callsign, sizeof c->callsign, callsign);
+}
+
 void cp_free(struct codeplug *cp)
 {
     for (int i = 0; i < cp->nservers; i++) free(cp->servers[i].extra);
     for (int i = 0; i < cp->ncontacts; i++) free(cp->contacts[i].extra);
     for (int i = 0; i < cp->nm17_contacts; i++) free(cp->m17_contacts[i].extra);
+    for (int i = 0; i < cp->nel_contacts; i++) free(cp->el_contacts[i].extra);
     for (int i = 0; i < cp->nmemories; i++) free(cp->memories[i].extra);
     for (int i = 0; i < cp->ndevices; i++) { free(cp->devices[i].extra); free(cp->devices[i].conn_extra); }
     free(cp->extra); free(cp->station_extra); free(cp->settings_extra);
     free(cp->dmr_extra); free(cp->dmr_contacts); free(cp->dmr_channels); free(cp->dmr_section); free(cp->modes);
     free(cp->m17_extra); free(cp->m17_contacts_raw); free(cp->m17_channels); free(cp->m17_section);
+    free(cp->el_extra); free(cp->el_contacts_raw); free(cp->el_channels); free(cp->el_section);
     memset(cp, 0, sizeof *cp);
 }
 
@@ -172,6 +190,12 @@ static const struct cp_m17_contact *m17_contact_by_id(const struct codeplug *cp,
     return NULL;
 }
 
+static const struct cp_el_contact *el_contact_by_id(const struct codeplug *cp, const char *id)
+{
+    for (int i = 0; id[0] && i < cp->nel_contacts; i++) if (!strcmp(cp->el_contacts[i].id, id)) return &cp->el_contacts[i];
+    return NULL;
+}
+
 static const struct cp_memory *memory_by_id(const struct codeplug *cp, const char *id)
 {
     for (int i = 0; id[0] && i < cp->nmemories; i++) if (!strcmp(cp->memories[i].id, id)) return &cp->memories[i];
@@ -212,6 +236,7 @@ static int other_mode(const char *key, size_t kn, const char *v, const char *ve,
     struct modes_ctx *m = arg;
     (void)ve;
     if (kn == 3 && (!memcmp(key, "dmr", 3) || !memcmp(key, "m17", 3))) return 0;
+    if (kn == 8 && !memcmp(key, "echolink", 8)) return 0;
     take_all(m->cp, v, m->e);
     return 0;
 }
@@ -238,6 +263,7 @@ static void read_device(struct cp_device *x, const char *v, const char *e)
 
 static void read_dmr(struct codeplug *n, const char *dmr, const char *e);
 static int read_m17(struct codeplug *n, const char *m17, const char *e, char *err, int errn);
+static int read_el(struct codeplug *n, const char *el, const char *e, char *err, int errn);
 
 /* format version 2: what RADIO-DESIGN's code plug and codeplug.md describe */
 static int read_v2(struct codeplug *n, const char *b, const char *e, char *err, int errn)
@@ -271,6 +297,11 @@ static int read_v2(struct codeplug *n, const char *b, const char *e, char *err, 
         jr_str(v, e, "options", x->options, sizeof x->options);
         jr_str(v, e, "designator", x->designator, sizeof x->designator);
         if (!strcmp(x->module, "m17-net") && !t48_json_get(v, e, "port")) x->port = 17000;
+        if (!strcmp(x->module, "echolink-net") && !t48_json_get(v, e, "port")) x->port = EL_DIR_PORT;
+        x->rtp_port = (int)jr_int_or(v, e, "rtp_port", 0);
+        x->peer_port = (int)jr_int_or(v, e, "peer_rtp_port", 0);
+        if (x->rtp_port < 0 || x->rtp_port > 65534) x->rtp_port = 0;
+        if (x->peer_port < 0 || x->peer_port > 65534) x->peer_port = 0;
         x->extra = jr_extra(v, e, K_SERVER);
     }
 
@@ -295,6 +326,15 @@ static int read_v2(struct codeplug *n, const char *b, const char *e, char *err, 
         m17 = NULL;
     }
     if (m17 && read_m17(n, m17, e, err, errn) < 0) return -1;
+    const char *el = t48_json_get(modes, e, "echolink");
+    if (el && jr_int_or(el, e, "version", 1) > EL_VERSION) {
+        n->el_section = jr_raw(el, e);
+        take_all(n, el, e);
+        if (!n->note[0]) snprintf(n->note, sizeof n->note, "EchoLink is from a newer Radio: not shown");
+        n->has_el = 1;
+        el = NULL;
+    }
+    if (el && read_el(n, el, e, err, errn) < 0) return -1;
     const struct cp_memory *last = memory_by_id(n, channel);
     n->memory = last ? last->number : n->nmemories ? n->memories[0].number : 0;
     return 0;
@@ -406,6 +446,58 @@ static int read_m17(struct codeplug *n, const char *m17, const char *e, char *er
         x->module = module[0];
         x->can = (int)can;
         x->extra = jr_extra(v, e, K_M17_CHANNEL);
+    }
+    return 0;
+}
+
+/* the EchoLink section: the operator's name and location, contacts by callsign,
+ * channels through a server to a contact. A contact whose callsign cannot be
+ * one refuses the code plug, as for M17. */
+static int read_el(struct codeplug *n, const char *el, const char *e, char *err, int errn)
+{
+    n->has_el = 1;
+    n->el_extra = jr_extra(el, e, K_EL);
+    jr_str(el, e, "name", n->el_name, sizeof n->el_name);
+    jr_str(el, e, "location", n->el_location, sizeof n->el_location);
+    for (const char *v = t48_json_first(t48_json_get(el, e, "contacts"), e); v; v = t48_json_next(v, e)) {
+        char id[CP_ID] = "", call[40] = "";
+        jr_str(v, e, "id", id, sizeof id);
+        jr_str(v, e, "callsign", call, sizeof call);
+        if (call[0] && !el_callsign_ok(call)) {
+            snprintf(err, (size_t)errn, "bad EchoLink callsign %.10s", call);
+            return -1;
+        }
+        if (n->nel_contacts >= CP_CONTACTS || !id[0] || !call[0] || el_contact_by_id(n, id)) {
+            char *raw = jr_raw(v, e);
+            if (raw) { append_raw(&n->el_contacts_raw, raw); free(raw); }
+            continue;
+        }
+        struct cp_el_contact *x = &n->el_contacts[n->nel_contacts++];
+        copy(x->id, sizeof x->id, id);
+        jr_str(v, e, "name", x->name, sizeof x->name);
+        for (int i = 0; call[i]; i++) if (call[i] >= 'a' && call[i] <= 'z') call[i] = (char)(call[i] - 32);
+        copy(x->callsign, sizeof x->callsign, call);
+        x->node = (int)jr_int_or(v, e, "node", 0);
+        x->extra = jr_extra(v, e, K_EL_CONTACT);
+    }
+    for (const char *v = t48_json_first(t48_json_get(el, e, "channels"), e); v; v = t48_json_next(v, e)) {
+        char contact[CP_ID] = "", id[CP_ID] = "";
+        int number = (int)jr_int_or(v, e, "number", 0);
+        jr_str(v, e, "contact", contact, sizeof contact);
+        jr_str(v, e, "id", id, sizeof id);
+        const struct cp_el_contact *c = el_contact_by_id(n, contact);
+        int usable = n->nmemories < CP_MEMORIES && number > 0 && id[0] && c && !t48_json_get(v, e, "rf") &&
+                     !number_used(n, number) && !memory_by_id(n, id);
+        if (!usable) { keep_channel(n, &n->el_channels, v, e); continue; }
+        struct cp_memory *x = &n->memories[n->nmemories++];
+        copy(x->id, sizeof x->id, id);
+        x->number = number;
+        jr_str(v, e, "name", x->name, sizeof x->name);
+        copy(x->mode, sizeof x->mode, "echolink");
+        jr_str(v, e, "server", x->server, sizeof x->server);
+        copy(x->contact, sizeof x->contact, c->id);
+        copy(x->callsign, sizeof x->callsign, c->callsign);
+        x->extra = jr_extra(v, e, K_EL_CHANNEL);
     }
     return 0;
 }
@@ -531,6 +623,24 @@ static void give_contacts(struct codeplug *cp)
             copy(m->contact, sizeof m->contact, k ? k->id : "");
             continue;
         }
+        if (!strcmp(m->mode, "echolink")) {
+            const struct cp_el_contact *k = el_contact_by_id(cp, m->contact);
+            if (k && !strcasecmp(k->callsign, m->callsign)) continue;
+            k = cp_el_contact_find(cp, m->callsign);
+            if (!k && cp->nel_contacts < CP_CONTACTS) {
+                char id[CP_ID], low[16];
+                int j, o = 0;
+                for (j = 0; m->callsign[j] && o < 15; j++)
+                    if (m->callsign[j] != '*') low[o++] = m->callsign[j] >= 'A' && m->callsign[j] <= 'Z' ? (char)(m->callsign[j] + 32) : m->callsign[j];
+                low[o] = 0;
+                snprintf(id, sizeof id, "el-%s", low);
+                for (int k2 = 2; el_contact_by_id(cp, id); k2++) snprintf(id, sizeof id, "el-%s-%d", low, k2);
+                add_el_contact(cp, id, m->callsign, m->callsign);
+                k = &cp->el_contacts[cp->nel_contacts - 1];
+            }
+            copy(m->contact, sizeof m->contact, k ? k->id : "");
+            continue;
+        }
         const struct cp_contact *c = contact_by_id(cp, m->contact);
         if (c && c->kind == m->kind && c->dmr_id == m->dmr_id) continue;
         c = cp_contact_find(cp, m->kind, m->dmr_id);
@@ -598,6 +708,8 @@ int cp_save(struct codeplug *cp, const char *path)
         if (s->password[0] || strcmp(s->module, "m17-net")) jw_kstr(&w, "password", s->password);
         if (s->options[0]) jw_kstr(&w, "options", s->options);
         if (s->designator[0]) jw_kstr(&w, "designator", s->designator);
+        if (s->rtp_port) jw_kint(&w, "rtp_port", s->rtp_port);
+        if (s->peer_port) jw_kint(&w, "peer_rtp_port", s->peer_port);
         jw_members(&w, s->extra);
         jw_obj_end(&w);
     }
@@ -673,6 +785,41 @@ int cp_save(struct codeplug *cp, const char *path)
         jw_members(&w, cp->m17_extra);
         jw_obj_end(&w);
     }
+    if (cp->el_section) {
+        jw_key(&w, "echolink");
+        jw_raw(&w, cp->el_section);
+    } else if (cp->has_el || cp->nel_contacts) {
+        jw_key(&w, "echolink"); jw_obj(&w);
+        jw_kint(&w, "version", EL_VERSION);
+        if (cp->el_name[0]) jw_kstr(&w, "name", cp->el_name);
+        if (cp->el_location[0]) jw_kstr(&w, "location", cp->el_location);
+        jw_key(&w, "contacts"); jw_arr(&w);
+        for (int i = 0; i < cp->nel_contacts; i++) {
+            const struct cp_el_contact *c = &cp->el_contacts[i];
+            jw_obj(&w);
+            jw_kstr(&w, "id", c->id); jw_kstr(&w, "name", c->name); jw_kstr(&w, "callsign", c->callsign);
+            if (c->node > 0) jw_kint(&w, "node", c->node);
+            jw_members(&w, c->extra);
+            jw_obj_end(&w);
+        }
+        if (cp->el_contacts_raw) jw_raw(&w, cp->el_contacts_raw);
+        jw_arr_end(&w);
+        jw_key(&w, "channels"); jw_arr(&w);
+        for (int i = 0; i < cp->nmemories; i++) {
+            const struct cp_memory *m = &cp->memories[i];
+            if (strcmp(m->mode, "echolink")) continue;
+            jw_obj(&w);
+            jw_kstr(&w, "id", m->id); jw_kint(&w, "number", m->number); jw_kstr(&w, "name", m->name);
+            if (m->server[0]) jw_kstr(&w, "server", m->server);
+            jw_kstr(&w, "contact", m->contact);
+            jw_members(&w, m->extra);
+            jw_obj_end(&w);
+        }
+        if (cp->el_channels) jw_raw(&w, cp->el_channels);
+        jw_arr_end(&w);
+        jw_members(&w, cp->el_extra);
+        jw_obj_end(&w);
+    }
     jw_members(&w, cp->modes);
     jw_obj_end(&w);
     jw_members(&w, cp->extra);
@@ -727,6 +874,13 @@ const struct cp_m17_contact *cp_m17_contact_find(const struct codeplug *cp, cons
 {
     for (int i = 0; i < cp->nm17_contacts; i++)
         if (!strcasecmp(cp->m17_contacts[i].callsign, callsign)) return &cp->m17_contacts[i];
+    return NULL;
+}
+
+const struct cp_el_contact *cp_el_contact_find(const struct codeplug *cp, const char *callsign)
+{
+    for (int i = 0; i < cp->nel_contacts; i++)
+        if (!strcasecmp(cp->el_contacts[i].callsign, callsign)) return &cp->el_contacts[i];
     return NULL;
 }
 

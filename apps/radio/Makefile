@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 APP = radio
-SRC = radio.c ui.c svc.c net.c m17.c ambe.c dmr.c codeplug.c audio.c ipc.c jw.c sha256.c
+SRC = radio.c ui.c svc.c net.c m17.c echolink.c ambe.c dmr.c codeplug.c audio.c ipc.c jw.c sha256.c
 CFLAGS = -pthread
 LDLIBS = -lpthread
 # the code plug's schemas go in the app's folder, beside the program (schema/README.md)
-# and Codec2's licence (LGPL-2.1), from its release (below)
-EXTRA = schema/codeplug-2.json schema/dmr-1.json schema/m17-1.json $(O)/LICENSE.codec2
+# and Codec2's licence (LGPL-2.1) and libgsm's, from their releases (below)
+EXTRA = schema/codeplug-2.json schema/dmr-1.json schema/m17-1.json schema/echolink-1.json $(O)/LICENSE.codec2 $(O)/LICENSE.gsm
 include $(T48_SDK)/share/t48/app.mk
 
 # Codec2 3200 for M17 voice, from its release, built here as a static library
@@ -79,16 +79,54 @@ $(O)/LICENSE.codec2: $(C2)/src/codec2.h
 	cp $(C2)/COPYING $@
 
 C2_INC = -I$(C2)/src -I$(O)/c2-gen
-$(O)/arm/$(APP)/$(APP): $(O)/c2-arm/libcodec2.a $(O)/LICENSE.codec2
-$(O)/arm/$(APP)/$(APP): CFLAGS += $(C2_INC)
-$(O)/arm/$(APP)/$(APP): LDLIBS += $(O)/c2-arm/libcodec2.a
-$(O)/host/$(APP)/$(APP): $(O)/c2-host/libcodec2.a $(O)/LICENSE.codec2
-$(O)/host/$(APP)/$(APP): CFLAGS += $(C2_INC)
-$(O)/host/$(APP)/$(APP): LDLIBS += $(O)/c2-host/libcodec2.a
 
-# the tools: a test DMR master, a test M17 reflector and vocoder checks, for the phone and this PC
-TOOLS_ARM = $(O)/arm/tools/dmrmaster $(O)/arm/tools/m17refl $(O)/arm/tools/ambetest $(O)/arm/tools/c2bench
-TOOLS_HOST = $(O)/host/tools/dmrmaster $(O)/host/tools/m17refl $(O)/host/tools/c2bench
+# GSM 06.10 full rate for EchoLink, from libgsm's release (Jutta Degener and
+# Carsten Bormann, TU Berlin), built here as a static library for the phone and
+# for this PC. Integer only, so the phone's lack of an FPU costs nothing. Its
+# COPYRIGHT goes in the app folder as LICENSE.gsm. Only the codec's files are
+# built, not toast. SASR: >> on a negative number is arithmetic, as on ARM and x86.
+GSM_VERSION = 1.0.22
+GSM_SHA256 = f0072e91f6bb85a878b2f6dbf4a0b7c850c4deb8049d554c65340b3bf69df0ac
+GSM = $(O)/gsm-1.0-pl22
+GSM_FILES = add.c code.c decode.c gsm_create.c gsm_decode.c gsm_destroy.c gsm_encode.c gsm_option.c long_term.c lpc.c \
+	preprocess.c rpe.c short_term.c table.c
+GSM_CFLAGS = -O2 -DSASR -DNeedFunctionPrototypes=1 -w -ffunction-sections -fdata-sections -I$(GSM)/inc
+
+$(O)/gsm-$(GSM_VERSION).tar.gz:
+	@mkdir -p $(@D)
+	curl -fsSL -o $@.part https://www.quut.com/gsm/gsm-$(GSM_VERSION).tar.gz
+	echo "$(GSM_SHA256)  $@.part" | sha256sum -c -
+	mv $@.part $@
+$(GSM)/inc/gsm.h: $(O)/gsm-$(GSM_VERSION).tar.gz
+	tar -C $(O) -xzf $<
+	touch $@
+$(GSM)/src/%.c: $(GSM)/inc/gsm.h ;
+GSM_ARM_OBJ = $(addprefix $(O)/gsm-arm/,$(GSM_FILES:.c=.o))
+GSM_HOST_OBJ = $(addprefix $(O)/gsm-host/,$(GSM_FILES:.c=.o))
+$(GSM_ARM_OBJ): $(O)/gsm-arm/%.o: $(GSM)/src/%.c
+	@mkdir -p $(@D)
+	$(ARM_CC) $(GSM_CFLAGS) -c -o $@ $<
+$(GSM_HOST_OBJ): $(O)/gsm-host/%.o: $(GSM)/src/%.c
+	@mkdir -p $(@D)
+	$(HOST_CC) $(GSM_CFLAGS) -g -c -o $@ $<
+$(O)/gsm-arm/libgsm.a: $(GSM_ARM_OBJ)
+	rm -f $@ && $(ARM_AR) rcs $@ $^
+$(O)/gsm-host/libgsm.a: $(GSM_HOST_OBJ)
+	rm -f $@ && $(HOST_AR) rcs $@ $^
+$(O)/LICENSE.gsm: $(GSM)/inc/gsm.h
+	cp $(GSM)/COPYRIGHT $@
+GSM_INC = -I$(GSM)/inc
+
+$(O)/arm/$(APP)/$(APP): $(O)/c2-arm/libcodec2.a $(O)/gsm-arm/libgsm.a $(O)/LICENSE.codec2 $(O)/LICENSE.gsm
+$(O)/arm/$(APP)/$(APP): CFLAGS += $(C2_INC) $(GSM_INC)
+$(O)/arm/$(APP)/$(APP): LDLIBS += $(O)/c2-arm/libcodec2.a $(O)/gsm-arm/libgsm.a
+$(O)/host/$(APP)/$(APP): $(O)/c2-host/libcodec2.a $(O)/gsm-host/libgsm.a $(O)/LICENSE.codec2 $(O)/LICENSE.gsm
+$(O)/host/$(APP)/$(APP): CFLAGS += $(C2_INC) $(GSM_INC)
+$(O)/host/$(APP)/$(APP): LDLIBS += $(O)/c2-host/libcodec2.a $(O)/gsm-host/libgsm.a
+
+# the tools: a test DMR master, a test M17 reflector, a test EchoLink node and vocoder checks, for the phone and this PC
+TOOLS_ARM = $(O)/arm/tools/dmrmaster $(O)/arm/tools/m17refl $(O)/arm/tools/elnode $(O)/arm/tools/ambetest $(O)/arm/tools/c2bench
+TOOLS_HOST = $(O)/host/tools/dmrmaster $(O)/host/tools/m17refl $(O)/host/tools/elnode $(O)/host/tools/c2bench
 tools: $(TOOLS_ARM) $(TOOLS_HOST)
 $(O)/arm/tools/dmrmaster: tools/dmrmaster.c dmr.c sha256.c dmr.h homebrew.h sha256.h
 	@mkdir -p $(@D)
@@ -113,6 +151,20 @@ $(O)/host/tools/m17refl: tools/m17refl.c m17.c m17.h net.h $(O)/c2-host/libcodec
 	@mkdir -p $(@D)
 	$(HOST_CC) -O2 -g $(T48_FLAGS) $(C2_INC) -o $@ tools/m17refl.c m17.c $(O)/c2-host/libcodec2.a -lm
 
+$(O)/arm/tools/elnode: tools/elnode.c echolink.c echolink.h net.h $(O)/gsm-arm/libgsm.a
+	@mkdir -p $(@D)
+	$(ARM_CC) -O2 $(T48_FLAGS) $(GSM_INC) -static -s -o $@ tools/elnode.c echolink.c $(O)/gsm-arm/libgsm.a
+$(O)/host/tools/elnode: tools/elnode.c echolink.c echolink.h net.h $(O)/gsm-host/libgsm.a
+	@mkdir -p $(@D)
+	$(HOST_CC) -O2 -g $(T48_FLAGS) $(GSM_INC) -o $@ tools/elnode.c echolink.c $(O)/gsm-host/libgsm.a
+
+# EchoLink's packets, the addressing server's messages and GSM, against MicroLink's notes and svxlink
+$(O)/host/tests/test_echolink: tests/test_echolink.c echolink.c echolink.h $(O)/gsm-host/libgsm.a
+	@mkdir -p $(@D)
+	$(HOST_CC) -O1 -g $(T48_FLAGS) $(GSM_INC) -fsanitize=address,undefined -o $@ tests/test_echolink.c echolink.c $(O)/gsm-host/libgsm.a -lm
+test-echolink: $(O)/host/tests/test_echolink
+	$(O)/host/tests/test_echolink
+
 # M17 addresses and packets against the specification's examples
 $(O)/host/tests/test_m17: tests/test_m17.c m17.c m17.h
 	@mkdir -p $(@D)
@@ -128,9 +180,9 @@ test-dmr: $(O)/host/tests/test_dmr
 	$(O)/host/tests/test_dmr tests/dmr-vectors.txt
 
 # the code plug on its own: version 2 kept whole, version 1 read, the refusals
-$(O)/host/tests/test_codeplug: tests/test_codeplug.c codeplug.c codeplug.h jw.c jw.h m17.c m17.h $(HOST_LIB)
+$(O)/host/tests/test_codeplug: tests/test_codeplug.c codeplug.c codeplug.h jw.c jw.h m17.c m17.h echolink.c echolink.h $(HOST_LIB)
 	@mkdir -p $(@D)
-	$(HOST_CC) -O1 -g $(T48_FLAGS) -fsanitize=address,undefined -I$(T48_SHARE)/libt48/include -o $@ tests/test_codeplug.c codeplug.c jw.c m17.c $(HOST_LIB)
+	$(HOST_CC) -O1 -g $(T48_FLAGS) -fsanitize=address,undefined -I$(T48_SHARE)/libt48/include -o $@ tests/test_codeplug.c codeplug.c jw.c m17.c echolink.c $(HOST_LIB)
 test-codeplug: $(O)/host/tests/test_codeplug
 	$(O)/host/tests/test_codeplug
 
@@ -139,11 +191,11 @@ check-schema:
 	@mkdir -p $(O) && sed 's/@PORT@/62031/; s/@M17PORT@/17000/' tests/net/codeplug-m17.json > $(O)/codeplug-m17.json
 	@python3 tools/check-codeplug.py schema/example.json $(O)/codeplug-m17.json; r=$$?; if [ $$r = 2 ]; then echo "check-schema: no jsonschema 4.18 or later, skipped"; elif [ $$r != 0 ]; then exit 1; fi
 
-check: test-dmr test-m17 test-codeplug check-schema check-net
-check-net: $(O)/host/$(APP)/$(APP) $(O)/host/tools/dmrmaster $(O)/host/tools/m17refl
+check: test-dmr test-m17 test-echolink test-codeplug check-schema check-net
+check-net: $(O)/host/$(APP)/$(APP) $(O)/host/tools/dmrmaster $(O)/host/tools/m17refl $(O)/host/tools/elnode
 	sh tests/net/net-test.sh $(O) "$(SIM)"
 all: tools
-.PHONY: tools test-dmr test-m17 test-codeplug check-schema check-net
+.PHONY: tools test-dmr test-m17 test-echolink test-codeplug check-schema check-net
 
 # the smoke test looks in an empty sysfs, not this PC's
 export T48_SYS = $(abspath $(O))/nosys

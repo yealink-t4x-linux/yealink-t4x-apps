@@ -42,7 +42,8 @@
       "description": "One section per mode, keyed by the mode's id. A section for a mode the app does not have is kept and written back unchanged.",
       "properties": {
         "dmr": { "$ref": "urn:yealink-t48s:radio:dmr:1" },
-        "m17": { "$ref": "urn:yealink-t48s:radio:m17:1" }
+        "m17": { "$ref": "urn:yealink-t48s:radio:m17:1" },
+        "echolink": { "$ref": "urn:yealink-t48s:radio:echolink:1" }
       },
       "additionalProperties": {
         "type": "object",
@@ -100,11 +101,13 @@
       "properties": {
         "id": { "$ref": "#/$defs/id" },
         "name": { "$ref": "#/$defs/name" },
-        "module": { "type": "string", "maxLength": 23, "description": "The protocol: mmdvm-net for a DMR master or XLX reflector (MMDVM homebrew), m17-net for an M17 reflector." },
+        "module": { "type": "string", "maxLength": 23, "description": "The protocol: mmdvm-net for a DMR master or XLX reflector (MMDVM homebrew), m17-net for an M17 reflector, echolink-net for an EchoLink addressing server." },
         "host": { "type": "string", "minLength": 1, "maxLength": 63 },
-        "port": { "type": "integer", "minimum": 1, "maximum": 65535, "description": "Missing: 62031 for mmdvm-net, 17000 for m17-net." },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535, "description": "Missing: 62031 for mmdvm-net, 17000 for m17-net, 5200 for echolink-net." },
         "password": { "type": "string", "maxLength": 63, "description": "Kept in the file in plain text." },
         "options": { "type": "string", "maxLength": 127, "description": "mmdvm-net: login options sent as RPTO, e.g. TS2=2350;" },
+        "rtp_port": { "type": "integer", "minimum": 1, "maximum": 65534, "description": "echolink-net, for testing: the UDP port the app listens on, RTCP the next. Missing: 5198, as EchoLink needs." },
+        "peer_rtp_port": { "type": "integer", "minimum": 1, "maximum": 65534, "description": "echolink-net, for testing: the node's UDP port. Missing: 5198." },
         "designator": { "type": "string", "pattern": "^[A-Z0-9/.-]{1,8}$", "description": "m17-net: the reflector's name, e.g. M17-XYZ. A call to ALL is then addressed to the module as M17-XYZ C, which older reflectors need to pass it on." }
       }
     },
