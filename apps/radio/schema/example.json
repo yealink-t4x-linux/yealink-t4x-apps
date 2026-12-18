@@ -7,13 +7,15 @@
     { "id": "dmr-net", "name": "DMR network", "module": "mmdvm-net", "server": "xlx" },
     { "id": "m17-net", "name": "M17 network", "module": "m17-net", "server": "m17-ref" },
     { "id": "echolink-net", "name": "EchoLink", "module": "echolink-net", "server": "echolink" },
+    { "id": "allstar-net", "name": "AllStarLink", "module": "allstar-net", "server": "allstar" },
     { "id": "codec", "name": "Vocoder", "module": "ambe", "connection": { "type": "usb", "vid": 1027, "pid": 24597 } }
   ],
   "servers": [
     { "id": "xlx", "name": "XLX reflector", "module": "mmdvm-net", "host": "xlx.example.org", "port": 62030, "password": "passw0rd" },
     { "id": "master", "name": "DMR master", "module": "mmdvm-net", "host": "master.example.net", "port": 62031, "password": "passw0rd", "options": "TS2=2350;" },
     { "id": "m17-ref", "name": "M17 reflector", "module": "m17-net", "host": "m17.example.org", "port": 17000, "designator": "M17-XYZ" },
-    { "id": "echolink", "name": "EchoLink", "module": "echolink-net", "host": "servers.echolink.org", "port": 5200, "password": "passw0rd" }
+    { "id": "echolink", "name": "EchoLink", "module": "echolink-net", "host": "servers.echolink.org", "port": 5200, "password": "passw0rd" },
+    { "id": "allstar", "name": "AllStarLink", "module": "allstar-net", "host": "api.allstarlink.org", "password": "passw0rd" }
   ],
   "modes": {
     "dmr": {
@@ -58,6 +60,17 @@
       "channels": [
         { "id": "echotest", "number": 9, "name": "EchoLink test", "server": "echolink", "contact": "el-echotest" },
         { "id": "link", "number": 10, "name": "A link", "server": "echolink", "contact": "el-link" }
+      ]
+    },
+    "allstar": {
+      "version": 1,
+      "contacts": [
+        { "id": "as-2000", "name": "A hub", "node": "2000" },
+        { "id": "as-private", "name": "Home node", "node": "1999", "host": "node.example.net", "port": 4569 }
+      ],
+      "channels": [
+        { "id": "hub", "number": 11, "name": "A hub", "server": "allstar", "contact": "as-2000" },
+        { "id": "home", "number": 12, "name": "Home node", "server": "allstar", "contact": "as-private" }
       ]
     }
   }

@@ -1,0 +1,26 @@
+{
+  "format": "radio-codeplug",
+  "version": 2,
+  "station": { "callsign": "N0CALL" },
+  "settings": { "tx_timeout": 180, "tx_audio": "tone", "channel": "as-test" },
+  "devices": [
+    { "id": "allstar-net", "name": "AllStarLink", "module": "allstar-net", "server": "asl" }
+  ],
+  "servers": [
+    { "id": "asl", "name": "Test AllStarLink", "module": "allstar-net", "host": "127.0.0.1", "port": @ASAPI@, "password": "passw0rd",
+      "token_url": "http://127.0.0.1:@ASAPI@/v1/appauth/request" }
+  ],
+  "modes": {
+    "allstar": {
+      "version": 1,
+      "contacts": [
+        { "id": "node2001", "name": "Test node", "node": "2001", "host": "127.0.0.1", "port": @ASPORT@ },
+        { "id": "node2999", "name": "Nowhere", "node": "2999", "host": "127.0.0.1", "port": @ASPORT@ }
+      ],
+      "channels": [
+        { "id": "as-test", "number": 31, "name": "Test node", "server": "asl", "contact": "node2001" },
+        { "id": "as-none", "number": 32, "name": "Nowhere", "server": "asl", "contact": "node2999" }
+      ]
+    }
+  }
+}

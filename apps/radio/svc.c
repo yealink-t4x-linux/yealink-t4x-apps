@@ -10,7 +10,11 @@
  *   - EchoLink: the EchoLink client (echolink.c, module "echolink-net") is
  *     the device, holding a QSO with one node, GSM 06.10 in software (libgsm)
  *     the codec, and EchoLink (here) the mode. A call heard is the node's
- *     audio, from its first packet until a gap.
+ *     audio, from its first packet until a gap;
+ *   - AllStarLink: the AllStarLink client (allstar.c, module "allstar-net"),
+ *     an app connected to one node over IAX2, is the device, G.711 the codec,
+ *     and AllStarLink (here) the mode. A call heard is the node's voice, which
+ *     app_rpt sends only while it transmits, until a gap.
  * The modules are linked in rather than separate processes for now, each
  * behind its own file. Recalling a channel of the other mode changes setup.
  *
@@ -19,6 +23,7 @@
  * vocoder and the link; TX is shown only then. Releasing, a lost heartbeat, the transmit timeout, a lost
  * link or vocoder, disabling TX and leaving the app all end it. */
 #include <errno.h>
+#include <fcntl.h>
 #include <math.h>
 #include <poll.h>
 #include <stdarg.h>
@@ -30,6 +35,7 @@
 #include <time.h>
 #include <unistd.h>
 #include "ambe.h"
+#include "allstar.h"
 #include "audio.h"
 #include "codec2.h"
 #include "codeplug.h"
@@ -52,13 +58,14 @@
 #define CH_DEC 2
 
 enum { P_IDLE, P_RX, P_KEYING, P_TX, P_ERROR };
-enum { SETUP_NONE, SETUP_DMR, SETUP_M17, SETUP_EL, SETUPS };
+enum { SETUP_NONE, SETUP_DMR, SETUP_M17, SETUP_EL, SETUP_AS, SETUPS };
 /* each setup: its device (and the module that speaks to its servers) and its mode */
 static const struct { const char *device, *server_module, *mode, *label; } setups[] = {
     {NULL, NULL, NULL, NULL},
     {"dmr-net", "mmdvm-net", "dmr", "DMR over IP"},
     {"m17-net", "m17-net", "m17", "M17 over IP"},
     {"echolink-net", "echolink-net", "echolink", "EchoLink"},
+    {"allstar-net", "allstar-net", "allstar", "AllStarLink"},
 };
 static const char *ptt_names[] = {"idle", "rx", "keying", "tx", "error"};
 static const char *route_names[] = {"speaker", "handset", "headset"};
@@ -92,6 +99,7 @@ static struct {
     struct net net;
     struct m17net m17;
     struct elnet el;
+    struct asnet as;
     enum net_link link;
     char link_code[24], link_text[48];
     /* the vocoder */
@@ -202,6 +210,15 @@ static const char *server_name(const char *id)
 static int is_m17(void) { return S.selected == SETUP_M17; }
 static int is_el(void) { return S.selected == SETUP_EL; }
 static int is_dmr(void) { return S.selected == SETUP_DMR; }
+static int is_as(void) { return S.selected == SETUP_AS; }
+
+/* an AllStarLink node as the owner knows it: the contact's name, else "Node N" */
+static void as_name(const char *node, char *buf, size_t n)
+{
+    const struct cp_as_contact *c = cp_as_contact_find(&S.cp, node);
+    if (c && c->name[0] && strcmp(c->name, node)) snprintf(buf, n, "%s", c->name);
+    else snprintf(buf, n, "Node %s", node);
+}
 
 /* an EchoLink node as the owner knows it: the contact's name, else the callsign */
 static void el_name(const char *call, char *buf, size_t n)
@@ -237,6 +254,7 @@ static const char *tx_refusal(const char **text)
     uint8_t a[6];
     if (is_m17() && m17_addr_encode(S.dst_call, a) < 0) { *text = "Destination cannot be sent"; return "invalid_destination"; }
     if (is_el() && !el_callsign_ok(S.dst_call)) { *text = "No node"; return "invalid_destination"; }
+    if (is_as() && !as_node_ok(S.dst_call)) { *text = "No node"; return "invalid_destination"; }
     return NULL;
 }
 
@@ -290,7 +308,7 @@ static void write_form(struct jw *w)
         jw_arr_end(w);
         goto functions;
     }
-    if (is_el()) {
+    if (is_el() || is_as()) {
         /* the node: changing it connects again */
         jw_obj(w);
         jw_kstr(w, "id", "contact"); jw_kstr(w, "label", "Node");
@@ -299,7 +317,8 @@ static void write_form(struct jw *w)
         jw_key(w, "value"); jw_obj(w);
         jw_kstr(w, "kind", "callsign");
         jw_kstr(w, "callsign", S.dst_call);
-        el_name(S.dst_call, name, sizeof name);
+        if (is_as()) as_name(S.dst_call, name, sizeof name);
+        else el_name(S.dst_call, name, sizeof name);
         jw_kstr(w, "name", name);
         jw_obj_end(w);
         jw_obj_end(w);
@@ -374,6 +393,7 @@ static void write_status(struct jw *w)
     jw_obj_end(w);
     if (is_m17()) jw_kstr(w, "vocoder", S.c2enc ? "ready" : "missing");   /* Codec2, in software */
     else if (is_el()) jw_kstr(w, "vocoder", S.gsm_enc ? "ready" : "missing");   /* GSM, in software */
+    else if (is_as()) jw_kstr(w, "vocoder", "ready");                             /* G.711: no vocoder */
     else jw_kstr(w, "vocoder", S.ambe.state == AMBE_READY ? "ready" : S.ambe_fd >= 0 ? "starting" : "missing");
     jw_kint(w, "tx_timeout", S.cp.tx_timeout);
     if (S.ptt == P_TX || S.ptt == P_KEYING) {
@@ -458,6 +478,29 @@ static void write_el_call(struct jw *w)
     jw_obj_end(w);
 }
 
+/* AllStarLink: the node is who is heard; others linked to it are not named */
+static void write_as_call(struct jw *w)
+{
+    char name[48], b[64];
+    as_name(S.rx.src_call, name, sizeof name);
+    jw_key(w, "items"); jw_arr(w);
+    snprintf(b, sizeof b, "%s", S.rx.src_call);
+    jw_obj(w); jw_kstr(w, "role", "source"); jw_kstr(w, "label", "Node"); jw_kstr(w, "value", b); jw_obj_end(w);
+    jw_obj(w); jw_kstr(w, "role", "source_detail"); jw_kstr(w, "label", "Name"); jw_kstr(w, "value", name); jw_obj_end(w);
+    jw_obj(w); jw_kstr(w, "role", "destination"); jw_kstr(w, "label", "To"); jw_kstr(w, "value", "You"); jw_obj_end(w);
+    snprintf(b, sizeof b, "AllStarLink from node %s", S.rx.src_call);
+    jw_obj(w); jw_kstr(w, "role", "summary"); jw_kstr(w, "label", "Call"); jw_kstr(w, "value", b); jw_obj_end(w);
+    jw_obj(w); jw_kstr(w, "role", "detail"); jw_kstr(w, "label", "Mode"); jw_kstr(w, "value", "AllStarLink"); jw_obj_end(w);
+    jw_obj(w); jw_kstr(w, "role", "detail"); jw_kstr(w, "label", "Codec"); jw_kstr(w, "value", "G.711"); jw_obj_end(w);
+    jw_arr_end(w);
+    jw_key(w, "reply"); jw_obj(w);
+    jw_key(w, "contact"); jw_obj(w);
+    jw_kstr(w, "kind", "callsign");
+    jw_kstr(w, "callsign", S.rx.src_call);
+    jw_obj_end(w);
+    jw_obj_end(w);
+}
+
 static void write_call(struct jw *w, const char *state)
 {
     char src[48], dst[48], b[64];
@@ -475,6 +518,7 @@ static void write_call(struct jw *w, const char *state)
     jw_kstr(w, "time", b);
     if (is_m17()) { write_m17_call(w); jw_obj_end(w); return; }
     if (is_el()) { write_el_call(w); jw_obj_end(w); return; }
+    if (is_as()) { write_as_call(w); jw_obj_end(w); return; }
     contact_name(CP_PRIVATE, S.rx.src, src, sizeof src);
     if (S.rx.priv) {
         if (S.rx.dst == S.cp.dmr_id) snprintf(dst, sizeof dst, "You");
@@ -653,12 +697,50 @@ static void el_connect(struct cp_server *s)
     elnet_start(&S.el, &c, now_us());
 }
 
+static void save_codeplug(void);
+
+/* App Authentication's client id: made once, from the kernel's randomness, and kept in the code plug */
+static void as_client_id(void)
+{
+    uint8_t r[16];
+    if (S.cp.as_client_id[0]) return;
+    int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+    ssize_t got = fd >= 0 ? read(fd, r, sizeof r) : -1;
+    if (fd >= 0) close(fd);
+    if (got != (ssize_t)sizeof r) for (int i = 0; i < 16; i++) r[i] = (uint8_t)(rand() ^ (now_us() >> (i % 8)));
+    as_uuid4(r, S.cp.as_client_id);
+    S.cp.has_as = 1;
+    logf_("allstar: client id %s made", S.cp.as_client_id);
+    save_codeplug();
+}
+
+static void as_connect(struct cp_server *s)
+{
+    struct asnet_cfg c;
+    const struct cp_as_contact *k = cp_as_contact_find(&S.cp, S.dst_call);
+    memset(&c, 0, sizeof c);
+    as_client_id();
+    snprintf(c.callsign, sizeof c.callsign, "%s", S.cp.callsign);
+    c.app_auth = !s->as_iax_auth;
+    if (c.app_auth) snprintf(c.password, sizeof c.password, "%s", s->password);
+    else snprintf(c.iax_secret, sizeof c.iax_secret, "%s", s->password);
+    snprintf(c.iax_user, sizeof c.iax_user, "%s", s->iax_user);
+    snprintf(c.client_id, sizeof c.client_id, "%s", S.cp.as_client_id);
+    snprintf(c.token_url, sizeof c.token_url, "%s", s->token_url);
+    snprintf(c.node, sizeof c.node, "%s", S.dst_call);
+    if (k) { snprintf(c.host, sizeof c.host, "%s", k->host); c.port = k->port; }
+    logf_("connecting to node %s%s%s as %s, %s", c.node[0] ? c.node : "(none)", c.host[0] ? " at " : "", c.host, c.callsign,
+          c.app_auth ? "App Authentication" : "IAX user");
+    asnet_start(&S.as, &c, now_us());
+}
+
 /* the setup's link down, whichever it is */
 static void link_stop(void)
 {
     net_stop(&S.net);
     m17net_stop(&S.m17);
     elnet_stop(&S.el);
+    asnet_stop(&S.as);
 }
 
 static void net_connect(void)
@@ -666,9 +748,10 @@ static void net_connect(void)
     struct cp_server *s = cp_server(&S.cp, S.server);
     struct net_cfg c;
     memset(&c, 0, sizeof c);
-    if (s && is_m17()) { net_stop(&S.net); elnet_stop(&S.el); m17_connect(s); return; }
-    if (s && is_el()) { net_stop(&S.net); m17net_stop(&S.m17); el_connect(s); return; }
-    if (s) { m17net_stop(&S.m17); elnet_stop(&S.el); }
+    if (s && is_m17()) { net_stop(&S.net); elnet_stop(&S.el); asnet_stop(&S.as); m17_connect(s); return; }
+    if (s && is_el()) { net_stop(&S.net); m17net_stop(&S.m17); asnet_stop(&S.as); el_connect(s); return; }
+    if (s && is_as()) { net_stop(&S.net); m17net_stop(&S.m17); elnet_stop(&S.el); as_connect(s); return; }
+    if (s) { m17net_stop(&S.m17); elnet_stop(&S.el); asnet_stop(&S.as); }
     if (!s) {
         link_stop();
         snprintf(S.link_code, sizeof S.link_code, "unreachable");
@@ -699,7 +782,7 @@ static void on_link(void *ctx, enum net_link link, const char *code, const char 
     logf_("link %s%s%s", link == NET_UP ? "up" : link == NET_CONNECTING ? "connecting" : "down", code ? ": " : "",
           code ? code : "");
     if (link != NET_UP && (S.ptt == P_KEYING || S.ptt == P_TX)) tx_force_end("link_lost", "Link lost");
-    if (code && !strcmp(code, "echolink.bye")) set_reason(code, text);   /* the far end went: say so */
+    if (code && (!strcmp(code, "echolink.bye") || !strcmp(code, "allstar.hangup"))) set_reason(code, text);   /* the far end went: say so */
     S.status_dirty = S.form_dirty = 1;
 }
 
@@ -707,7 +790,7 @@ static void rx_end(void)
 {
     if (!S.rx.active) return;
     send_call("end");
-    if (is_m17() || is_el()) logf_("call %d ended: %s to %s, %lld ms", S.rx.id, S.rx.src_call, S.rx.dst_call, (S.rx.last - S.rx.start) / 1000);
+    if (is_m17() || is_el() || is_as()) logf_("call %d ended: %s to %s, %lld ms", S.rx.id, S.rx.src_call, S.rx.dst_call, (S.rx.last - S.rx.start) / 1000);
     else logf_("call %d ended: %u to %u, %lld ms", S.rx.id, S.rx.src, S.rx.dst, (S.rx.last - S.rx.start) / 1000);
     S.rx.active = 0;
     S.status_dirty = 1;
@@ -819,6 +902,36 @@ static void on_el_audio(void *ctx, const uint8_t gsm[EL_FRAMES][EL_GSM_BYTES])
         if (gsm_decode(S.gsm_dec, (gsm_byte *)gsm[i], pcm) < 0) memset(pcm, 0, sizeof pcm);   /* not a GSM frame: silence */
         play_push(pcm, EL_SAMPLES);
     }
+}
+
+/* AllStarLink: the node's voice, 20 ms of G.711, decoded. A call is it until a gap. */
+static void on_as_audio(void *ctx, const int16_t *pcm, int n)
+{
+    (void)ctx;
+    long long now = now_us();
+    if (S.ptt == P_KEYING || S.ptt == P_TX || S.paused || !is_as()) return;
+    if (!S.rx.active) {
+        memset(&S.rx, 0, sizeof S.rx);
+        S.rx.active = 1;
+        S.rx.id = ++S.next_call_id;
+        snprintf(S.rx.src_call, sizeof S.rx.src_call, "%s", S.dst_call);
+        snprintf(S.rx.dst_call, sizeof S.rx.dst_call, "%s", S.cp.callsign);
+        S.rx.to_me = 1;
+        S.rx.audio = 1;
+        S.rx.start = S.rx.last = now;
+        play_flush();
+        send_call("start");
+        logf_("call %d: node %s", S.rx.id, S.rx.src_call);
+        S.status_dirty = 1;
+    }
+    S.rx.last = now;
+    play_push(pcm, n);
+}
+
+static void on_as_text(void *ctx, const char *text)
+{
+    (void)ctx;
+    logf_("allstar text: %.80s", text);
 }
 
 /* EchoLink: a station called us. Accepted, it is the node until another is chosen. */
@@ -946,6 +1059,7 @@ static void tx_terminate(void)
 {
     if (is_m17()) { m17_send_last(); return; }
     if (is_el()) { el_send_last(); return; }
+    if (is_as()) { asnet_unkey(&S.as, now_us()); return; }   /* RADIO_UNKEY */
     uint8_t b[DMR_BURST];
     dmr_make_lc_burst(b, &S.tx.lc, DMR_DT_TERMINATOR, 1);
     tx_send(HB_FT_DATA_SYNC, DMR_DT_TERMINATOR, b);
@@ -989,6 +1103,7 @@ static void tx_begin(long long now)
         logf_("keying: %s to %s (sent as %s) module %c CAN %d", S.cp.callsign, S.dst_call, dst, S.m17_module, S.m17_can);
     }
     else if (is_el()) logf_("keying: %s to %s", S.cp.callsign, S.dst_call);
+    else if (is_as()) logf_("keying: %s to node %s", S.cp.callsign, S.dst_call);
     else logf_("keying: %u to %s%u slot %d", S.cp.dmr_id, S.kind == CP_PRIVATE ? "private " : "TG ", S.dmr_id, S.slot);
 }
 
@@ -1057,6 +1172,18 @@ static void tx_tick(long long now)
             codec2_encode(S.c2enc, S.tx.c2q + S.tx.qn * M17_C2_BYTES, pcm);
             S.tx.taken++;
             if (++S.tx.qn == 2) m17_send(0);
+        }
+        return;
+    }
+    if (is_as()) {
+        /* G.711: a frame each 20 ms, each its own packet; RADIO_KEY before the first */
+        for (int k = 0; S.tx.taken < due && k < 4; k++) {
+            int16_t pcm[AS_FRAME];
+            cap_frame(pcm);
+            if (cap_level() > S.tx.peak) S.tx.peak = cap_level();
+            if (cap_peak() > S.tx.meter) S.tx.meter = cap_peak();
+            S.tx.taken++;
+            if (asnet_send(&S.as, pcm, now) == 0) { S.tx.bursts++; tx_confirmed(); }
         }
         return;
     }
@@ -1139,7 +1266,8 @@ static void codec_want(long long now)
 
 static int setup_of_mode(const char *mode)
 {
-    return !strcmp(mode, "m17") ? SETUP_M17 : !strcmp(mode, "dmr") ? SETUP_DMR : !strcmp(mode, "echolink") ? SETUP_EL : SETUP_NONE;
+    return !strcmp(mode, "m17") ? SETUP_M17 : !strcmp(mode, "dmr") ? SETUP_DMR : !strcmp(mode, "echolink") ? SETUP_EL
+         : !strcmp(mode, "allstar") ? SETUP_AS : SETUP_NONE;
 }
 
 /* a server the setup's device can use */
@@ -1160,7 +1288,7 @@ static void apply_memory(struct cp_memory *m)
     S.kind = m->kind;
     S.dmr_id = m->dmr_id;
     S.slot = m->slot == 2 ? 2 : 1;
-    int module_changed = (is_m17() && S.m17_module != m->module) || (is_el() && strcmp(S.dst_call, m->callsign));
+    int module_changed = (is_m17() && S.m17_module != m->module) || ((is_el() || is_as()) && strcmp(S.dst_call, m->callsign));
     snprintf(S.dst_call, sizeof S.dst_call, "%s", m->callsign);
     S.m17_module = m->module;
     S.m17_can = m->can;
@@ -1214,7 +1342,7 @@ static void select_setup(int setup, struct cp_memory *want)
     S.m17_module = 'A';
     selecting = 1;
     if (m) apply_memory(m);
-    else { S.memory = 0; S.kind = CP_GROUP; S.dmr_id = 9; S.slot = 2; snprintf(S.dst_call, sizeof S.dst_call, "%s", setup == SETUP_EL ? "" : "ALL"); S.m17_can = 0; }
+    else { S.memory = 0; S.kind = CP_GROUP; S.dmr_id = 9; S.slot = 2; snprintf(S.dst_call, sizeof S.dst_call, "%s", setup == SETUP_EL || setup == SETUP_AS ? "" : "ALL"); S.m17_can = 0; }
     selecting = 0;
     S.revision++;
     S.port_next = 0;
@@ -1331,12 +1459,13 @@ static void list_items(long long seq, const char *src, int offset, int count)
             jw_obj_end(&w);
         }
     } else if (!strcmp(src, "modules")) {
-        static const char *m[9][4] = {{"mmdvm-net", "MMDVM network", "device", "0.1.0"}, {"ambe", "AMBE vocoder", "device", "0.1.0"},
+        static const char *m[12][4] = {{"mmdvm-net", "MMDVM network", "device", "0.1.0"}, {"ambe", "AMBE vocoder", "device", "0.1.0"},
                                       {"dmr", "DMR", "mode", "0.1.0"}, {"m17-net", "M17 reflector", "device", "0.3.0"},
                                       {"codec2", "Codec2 3200, in software", "codec", "0.3.0"}, {"m17", "M17", "mode", "0.3.0"},
                                       {"echolink-net", "EchoLink", "device", "0.4.0"}, {"gsm", "GSM 06.10, in software", "codec", "0.4.0"},
-                                      {"echolink", "EchoLink", "mode", "0.4.0"}};
-        total = 9;
+                                      {"echolink", "EchoLink", "mode", "0.4.0"}, {"allstar-net", "AllStarLink, as an app", "device", "0.5.0"},
+                                      {"g711", "G.711", "codec", "0.5.0"}, {"allstar", "AllStarLink", "mode", "0.5.0"}};
+        total = 12;
         for (int i = offset; i < total && i < offset + count; i++) {
             jw_obj(&w);
             jw_kstr(&w, "name", m[i][0]); jw_kstr(&w, "label", m[i][1]); jw_kstr(&w, "role", m[i][2]);
@@ -1376,7 +1505,7 @@ static void list_items(long long seq, const char *src, int offset, int count)
             struct cp_memory *m = &sorted[i];
             char d[64];
             if (!strcmp(m->mode, "m17")) snprintf(d, sizeof d, "To %s, module %c%s", m->callsign, m->module, m->can ? ", CAN set" : "");
-            else if (!strcmp(m->mode, "echolink")) snprintf(d, sizeof d, "Node %s", m->callsign);
+            else if (!strcmp(m->mode, "echolink") || !strcmp(m->mode, "allstar")) snprintf(d, sizeof d, "Node %s", m->callsign);
             else snprintf(d, sizeof d, "%s %u, slot %d", m->kind == CP_PRIVATE ? "Private" : "TG", m->dmr_id, m->slot);
             jw_obj(&w);
             jw_kstr(&w, "id", m->id); jw_kint(&w, "number", m->number); jw_kstr(&w, "name", m->name); jw_kstr(&w, "mode", m->mode);
@@ -1391,6 +1520,16 @@ static void list_items(long long seq, const char *src, int offset, int count)
             jw_obj(&w);
             jw_kstr(&w, "id", c->id); jw_kstr(&w, "name", c->name);
             jw_key(&w, "m17"); jw_obj(&w); jw_kstr(&w, "callsign", c->callsign); jw_obj_end(&w);
+            jw_obj_end(&w);
+        }
+    } else if (!strcmp(src, "contacts") && is_as()) {
+        total = S.cp.nas_contacts;
+        for (int i = offset; i < total && i < offset + count; i++) {
+            struct cp_as_contact *c = &S.cp.as_contacts[i];
+            jw_obj(&w);
+            jw_kstr(&w, "id", c->id); jw_kstr(&w, "name", c->name);
+            jw_key(&w, "allstar"); jw_obj(&w); jw_kstr(&w, "callsign", c->node);
+            jw_obj_end(&w);
             jw_obj_end(&w);
         }
     } else if (!strcmp(src, "contacts") && is_el()) {
@@ -1579,6 +1718,16 @@ static void ui_message(char *line, size_t len)
                 S.modified = 1;
                 if (!S.paused) net_connect();   /* another node: another QSO */
             }
+        } else if (is_as() && !strcmp(field, "contact")) {
+            char node[24] = "";
+            if (!t48_json_str(v, e, node, sizeof node)) jr_str(v, e, "callsign", node, sizeof node);
+            if (!as_node_ok(node)) { nak(seq, "invalid_value", "A node number: 1 to 7 digits"); return; }
+            ack(seq);
+            if (strcmp(S.dst_call, node)) {
+                snprintf(S.dst_call, sizeof S.dst_call, "%s", node);
+                S.modified = 1;
+                if (!S.paused) net_connect();   /* another node: another call */
+            }
         } else if (is_m17() && !strcmp(field, "module")) {
             char mod[4] = "";
             if (!t48_json_str(v, e, mod, sizeof mod) || mod[0] < 'A' || mod[0] > 'Z' || mod[1]) { nak(seq, "invalid_value", "A to Z"); return; }
@@ -1626,6 +1775,7 @@ static void ui_message(char *line, size_t len)
             snprintf(m->server, sizeof m->server, "%s", is_dmr() ? "" : S.server);
             if (is_m17()) S.cp.has_m17 = 1;
             if (is_el()) S.cp.has_el = 1;
+            if (is_as()) S.cp.has_as = 1;
             if (!jr_str(line, e, "name", m->name, sizeof m->name)) snprintf(m->name, sizeof m->name, "Memory %lld", number);
         }
         if (setup_of_mode(m->mode) != S.selected) { nak(seq, "invalid_value", "That memory is another mode"); return; }
@@ -1745,13 +1895,17 @@ int svc_main(int ui_fd, int host_fd, const char *codeplug_path)
     S.el.on_audio = on_el_audio;
     S.el.on_text = on_el_text;
     S.el.on_caller = on_el_caller;
+    asnet_init(&S.as);
+    S.as.on_link = on_link;
+    S.as.on_audio = on_as_audio;
+    S.as.on_text = on_as_text;
     S.volume = S.cp.volume >= 0 ? S.cp.volume : VOLUME_DEFAULT;
     play_open();
     volume_tell();
 
     for (;;) {
-        struct pollfd p[6 + ELNET_FDS];
-        int n = 0, ni = -1, mi = -1, ai = -1, wi = -1, ei, en;
+        struct pollfd p[6 + ELNET_FDS + ASNET_FDS];
+        int n = 0, ni = -1, mi = -1, ai = -1, wi = -1, ei, en, si, sn;
         p[n++] = (struct pollfd){S.ui.fd, POLLIN, 0};
         p[n++] = (struct pollfd){S.host.fd, POLLIN, 0};
         if (net_fd(&S.net) >= 0) { ni = n; p[n++] = (struct pollfd){net_fd(&S.net), POLLIN, 0}; }
@@ -1761,6 +1915,9 @@ int svc_main(int ui_fd, int host_fd, const char *codeplug_path)
         ei = n;
         en = elnet_poll(&S.el, p + n);
         n += en;
+        si = n;
+        sn = asnet_poll(&S.as, p + n);
+        n += sn;
         int busy = S.ptt == P_KEYING || S.ptt == P_TX || S.rx.active || play_active();
         poll(p, (nfds_t)n, busy ? 5 : 100);
         long long now = now_us();
@@ -1780,12 +1937,14 @@ int svc_main(int ui_fd, int host_fd, const char *codeplug_path)
         if (ni >= 0 && (p[ni].revents & (POLLIN | POLLERR))) net_read(&S.net, now);
         if (mi >= 0 && (p[mi].revents & (POLLIN | POLLERR))) m17net_read(&S.m17, now);
         if (en) elnet_events(&S.el, p + ei, en, now);
+        if (sn) asnet_events(&S.as, p + si, sn, now);
         if (ai >= 0 && (p[ai].revents & (POLLIN | POLLHUP | POLLERR)) && S.ambe_fd >= 0) {
             if (ambe_read(&S.ambe, now) < 0 && S.ambe_fd >= 0) codec_close(1000);
         }
         net_tick(&S.net, now);
         m17net_tick(&S.m17, now);
         elnet_tick(&S.el, now);
+        asnet_tick(&S.as, now);
         if (S.ambe_fd >= 0) ambe_tick(&S.ambe, now);
         codec_want(now);
         tx_tick(now);

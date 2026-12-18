@@ -20,7 +20,7 @@ def validator():
     try:
         from jsonschema import Draft202012Validator
         from referencing import Registry, Resource
-        docs = [json.load(open(os.path.join(SCHEMA, n))) for n in ("codeplug-2.json", "dmr-1.json", "m17-1.json", "echolink-1.json")]
+        docs = [json.load(open(os.path.join(SCHEMA, n))) for n in ("codeplug-2.json", "dmr-1.json", "m17-1.json", "echolink-1.json", "allstar-1.json")]
         reg = Registry().with_resources([(d["$id"], Resource.from_contents(d)) for d in docs])
         return Draft202012Validator(docs[0], registry=reg)
     except (ImportError, TypeError):
@@ -85,6 +85,19 @@ def references(cp):
                 out.append("modes.echolink channel %r: no contact %r" % (ch.get("id"), ch.get("contact")))
             if ch.get("server") in kinds and kinds[ch["server"]] != "echolink-net":
                 out.append("modes.echolink channel %r: server %r is not an EchoLink server (echolink-net)" % (ch.get("id"), ch["server"]))
+    asl = modes.get("allstar") or {}
+    if asl.get("version") == 1:
+        contacts = [c.get("id") for c in asl.get("contacts") or [] if isinstance(c, dict)]
+        dup = {c for c in contacts if contacts.count(c) > 1}
+        out += ["modes.allstar: contact id %r used twice" % c for c in sorted(dup, key=str)]
+        kinds = {s.get("id"): s.get("module") for s in cp.get("servers") or [] if isinstance(s, dict)}
+        for ch in asl.get("channels") or []:
+            if not isinstance(ch, dict):
+                continue
+            if ch.get("contact") not in contacts:
+                out.append("modes.allstar channel %r: no contact %r" % (ch.get("id"), ch.get("contact")))
+            if ch.get("server") in kinds and kinds[ch["server"]] != "allstar-net":
+                out.append("modes.allstar channel %r: server %r is not an AllStarLink one (allstar-net)" % (ch.get("id"), ch["server"]))
     for d in cp.get("devices") or []:
         if isinstance(d, dict) and "server" in d and d["server"] not in servers:
             out.append("device %r: no server %r" % (d.get("id"), d["server"]))

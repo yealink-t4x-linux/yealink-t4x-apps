@@ -5,7 +5,7 @@
  * zones. Format version 2; version 1, which Radio 0.1.0 wrote, is read and
  * written back as version 2.
  *
- * DMR, M17 and EchoLink, each over a network, are used so far. Everything else in the
+ * DMR, M17, EchoLink and AllStarLink, each over a network, are used so far. Everything else in the
  * file is kept and written back as it came: other modes' sections, zones, DMR
  * receive groups, channels that need a radio, and any key the app does not
  * know on a record it does. So a code plug made by a newer app or a website loses
@@ -41,6 +41,9 @@ struct cp_server {
     char proxy_host[64];          /* echolink-net: an EchoLink proxy to go through, or "" */
     int proxy_port;               /* 0: 8100 */
     char proxy_password[64];
+    int as_iax_auth;              /* allstar-net: "auth": "iax", a fixed IAX user the node gave us (password: its secret) */
+    char iax_user[32];            /* allstar-net: the node's IAX user, allstar-public */
+    char token_url[160];          /* allstar-net, for testing: App Authentication's address */
     char *extra;
 };
 
@@ -67,7 +70,16 @@ struct cp_el_contact {
     char *extra;
 };
 
-/* a channel reached through a server, DMR, M17 or EchoLink (mode): the only kinds this app can use yet */
+/* an AllStarLink contact: a node by number, and its address if it is not in the directory */
+struct cp_as_contact {
+    char id[CP_ID], name[CP_NAME];
+    char node[8];
+    char host[64];
+    int port;                     /* 0: 4569 */
+    char *extra;
+};
+
+/* a channel reached through a server: DMR, M17, EchoLink or AllStarLink (mode), the only kinds this app can use yet */
 struct cp_memory {
     char id[CP_ID];
     int number;
@@ -78,7 +90,7 @@ struct cp_memory {
     int kind;                     /* CP_GROUP, CP_PRIVATE */
     uint32_t dmr_id;
     int slot;
-    /* M17, and EchoLink's node */
+    /* M17, EchoLink's node, AllStarLink's node number */
     char callsign[16];            /* the destination, from the contact */
     char module;                  /* the reflector module, A to Z */
     int can;                      /* channel access number, 0 to 15 */
@@ -116,6 +128,10 @@ struct codeplug {
     char el_name[CP_NAME];        /* modes.echolink.name: the operator's name, sent with the callsign */
     char el_location[32];         /* modes.echolink.location: told to the addressing server */
     int el_accept;                /* modes.echolink.accept_calls: answer stations that call (default true) */
+    struct cp_as_contact as_contacts[CP_CONTACTS];
+    int nas_contacts;
+    int has_as;                   /* an AllStarLink section to write */
+    char as_client_id[40];        /* modes.allstar.client_id: App Authentication's, made once by the app */
     struct cp_memory memories[CP_MEMORIES];
     struct cp_device devices[CP_DEVICES];
     struct cp_taken taken[CP_TAKEN];
@@ -127,6 +143,7 @@ struct codeplug {
     char *dmr_section;            /* the whole DMR section, when its version is newer than this app knows */
     char *m17_extra, *m17_contacts_raw, *m17_channels, *m17_section;   /* as for DMR */
     char *el_extra, *el_contacts_raw, *el_channels, *el_section;       /* as for DMR */
+    char *as_extra, *as_contacts_raw, *as_channels, *as_section;       /* as for DMR */
     char *modes;                  /* the other modes' sections, "fm":{...},... */
     char note[96];                /* something about the file the owner should hear, or "" */
 };
@@ -147,6 +164,7 @@ struct cp_memory *cp_memory_number(struct codeplug *cp, int number);
 const struct cp_contact *cp_contact_find(const struct codeplug *cp, int kind, uint32_t dmr_id);
 const struct cp_m17_contact *cp_m17_contact_find(const struct codeplug *cp, const char *callsign);
 const struct cp_el_contact *cp_el_contact_find(const struct codeplug *cp, const char *callsign);
+const struct cp_as_contact *cp_as_contact_find(const struct codeplug *cp, const char *node);
 /* a channel number used anywhere in the file, by any mode */
 int cp_number_taken(const struct codeplug *cp, int number);
 /* an id for a new channel with this number, not used anywhere in the file */

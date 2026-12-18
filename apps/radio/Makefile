@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 APP = radio
-SRC = radio.c ui.c svc.c net.c m17.c echolink.c md5.c ambe.c dmr.c codeplug.c audio.c ipc.c jw.c sha256.c
+SRC = radio.c ui.c svc.c net.c m17.c echolink.c allstar.c md5.c ambe.c dmr.c codeplug.c audio.c ipc.c jw.c sha256.c
 CFLAGS = -pthread
 LDLIBS = -lpthread
 # the code plug's schemas go in the app's folder, beside the program (schema/README.md)
 # and Codec2's licence (LGPL-2.1) and libgsm's, from their releases (below)
-EXTRA = schema/codeplug-2.json schema/dmr-1.json schema/m17-1.json schema/echolink-1.json $(O)/LICENSE.codec2 $(O)/LICENSE.gsm
+EXTRA = schema/codeplug-2.json schema/dmr-1.json schema/m17-1.json schema/echolink-1.json schema/allstar-1.json $(O)/LICENSE.codec2 $(O)/LICENSE.gsm
 include $(T48_SDK)/share/t48/app.mk
 
 # Codec2 3200 for M17 voice, from its release, built here as a static library
@@ -120,13 +120,17 @@ GSM_INC = -I$(GSM)/inc
 $(O)/arm/$(APP)/$(APP): $(O)/c2-arm/libcodec2.a $(O)/gsm-arm/libgsm.a $(O)/LICENSE.codec2 $(O)/LICENSE.gsm
 $(O)/arm/$(APP)/$(APP): CFLAGS += $(C2_INC) $(GSM_INC)
 $(O)/arm/$(APP)/$(APP): LDLIBS += $(O)/c2-arm/libcodec2.a $(O)/gsm-arm/libgsm.a
+# AllStarLink's token over https, with the SDK's mbedTLS, on the phone; the
+# simulator's build has http:// only, for the test API, so it needs nothing the PC may not have
+$(O)/arm/$(APP)/$(APP): CFLAGS += -DAS_TLS
+$(O)/arm/$(APP)/$(APP): LDLIBS += -lmbedtls -lmbedx509 -lmbedcrypto
 $(O)/host/$(APP)/$(APP): $(O)/c2-host/libcodec2.a $(O)/gsm-host/libgsm.a $(O)/LICENSE.codec2 $(O)/LICENSE.gsm
 $(O)/host/$(APP)/$(APP): CFLAGS += $(C2_INC) $(GSM_INC)
 $(O)/host/$(APP)/$(APP): LDLIBS += $(O)/c2-host/libcodec2.a $(O)/gsm-host/libgsm.a
 
 # the tools: a test DMR master, a test M17 reflector, a test EchoLink node and vocoder checks, for the phone and this PC
-TOOLS_ARM = $(O)/arm/tools/dmrmaster $(O)/arm/tools/m17refl $(O)/arm/tools/elnode $(O)/arm/tools/ambetest $(O)/arm/tools/c2bench
-TOOLS_HOST = $(O)/host/tools/dmrmaster $(O)/host/tools/m17refl $(O)/host/tools/elnode $(O)/host/tools/c2bench
+TOOLS_ARM = $(O)/arm/tools/dmrmaster $(O)/arm/tools/m17refl $(O)/arm/tools/elnode $(O)/arm/tools/asnode $(O)/arm/tools/ambetest $(O)/arm/tools/c2bench
+TOOLS_HOST = $(O)/host/tools/dmrmaster $(O)/host/tools/m17refl $(O)/host/tools/elnode $(O)/host/tools/asnode $(O)/host/tools/c2bench
 tools: $(TOOLS_ARM) $(TOOLS_HOST)
 $(O)/arm/tools/dmrmaster: tools/dmrmaster.c dmr.c sha256.c dmr.h homebrew.h sha256.h
 	@mkdir -p $(@D)
@@ -158,6 +162,20 @@ $(O)/host/tools/elnode: tools/elnode.c echolink.c echolink.h md5.c md5.h net.h $
 	@mkdir -p $(@D)
 	$(HOST_CC) -O2 -g $(T48_FLAGS) $(GSM_INC) -o $@ tools/elnode.c echolink.c md5.c $(O)/gsm-host/libgsm.a
 
+$(O)/arm/tools/asnode: tools/asnode.c md5.c md5.h
+	@mkdir -p $(@D)
+	$(ARM_CC) -O2 $(T48_FLAGS) -static -s -o $@ tools/asnode.c md5.c
+$(O)/host/tools/asnode: tools/asnode.c md5.c md5.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -O2 -g $(T48_FLAGS) -o $@ tools/asnode.c md5.c
+
+# AllStarLink as an app: G.711, App Authentication, DNS, and the IAX2 client frame by frame
+$(O)/host/tests/test_allstar: tests/test_allstar.c allstar.c allstar.h md5.c md5.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -O1 -g $(T48_FLAGS) -fsanitize=address,undefined -o $@ tests/test_allstar.c allstar.c md5.c -lpthread
+test-allstar: $(O)/host/tests/test_allstar
+	$(O)/host/tests/test_allstar
+
 # EchoLink's packets, the addressing server's messages and GSM, against MicroLink's notes and svxlink
 $(O)/host/tests/test_echolink: tests/test_echolink.c echolink.c echolink.h md5.c md5.h $(O)/gsm-host/libgsm.a
 	@mkdir -p $(@D)
@@ -180,9 +198,9 @@ test-dmr: $(O)/host/tests/test_dmr
 	$(O)/host/tests/test_dmr tests/dmr-vectors.txt
 
 # the code plug on its own: version 2 kept whole, version 1 read, the refusals
-$(O)/host/tests/test_codeplug: tests/test_codeplug.c codeplug.c codeplug.h jw.c jw.h m17.c m17.h echolink.c echolink.h md5.c md5.h $(HOST_LIB)
+$(O)/host/tests/test_codeplug: tests/test_codeplug.c codeplug.c codeplug.h jw.c jw.h m17.c m17.h echolink.c echolink.h allstar.c allstar.h md5.c md5.h $(HOST_LIB)
 	@mkdir -p $(@D)
-	$(HOST_CC) -O1 -g $(T48_FLAGS) -fsanitize=address,undefined -I$(T48_SHARE)/libt48/include -o $@ tests/test_codeplug.c codeplug.c jw.c m17.c echolink.c md5.c $(HOST_LIB)
+	$(HOST_CC) -O1 -g $(T48_FLAGS) -fsanitize=address,undefined -I$(T48_SHARE)/libt48/include -o $@ tests/test_codeplug.c codeplug.c jw.c m17.c echolink.c allstar.c md5.c $(HOST_LIB) -lpthread
 test-codeplug: $(O)/host/tests/test_codeplug
 	$(O)/host/tests/test_codeplug
 
@@ -191,13 +209,14 @@ check-schema:
 	@mkdir -p $(O) && sed 's/@PORT@/62031/; s/@M17PORT@/17000/' tests/net/codeplug-m17.json > $(O)/codeplug-m17.json
 	@sed 's/@ELDIR@/5200/; s/@ELPORT@/5198/; s/@ELRTP@/45198/' tests/net/codeplug-el.json > $(O)/codeplug-el.json
 	@sed 's/@ELDIR@/5200/; s/@ELPX@/8100/' tests/net/codeplug-el-proxy.json > $(O)/codeplug-el-proxy.json
-	@python3 tools/check-codeplug.py schema/example.json $(O)/codeplug-m17.json $(O)/codeplug-el.json $(O)/codeplug-el-proxy.json; r=$$?; if [ $$r = 2 ]; then echo "check-schema: no jsonschema 4.18 or later, skipped"; elif [ $$r != 0 ]; then exit 1; fi
+	@sed 's/@ASPORT@/4569/g; s/@ASAPI@/4580/g' tests/net/codeplug-as.json > $(O)/codeplug-as.json
+	@python3 tools/check-codeplug.py schema/example.json $(O)/codeplug-m17.json $(O)/codeplug-el.json $(O)/codeplug-el-proxy.json $(O)/codeplug-as.json; r=$$?; if [ $$r = 2 ]; then echo "check-schema: no jsonschema 4.18 or later, skipped"; elif [ $$r != 0 ]; then exit 1; fi
 
-check: test-dmr test-m17 test-echolink test-codeplug check-schema check-net
-check-net: $(O)/host/$(APP)/$(APP) $(O)/host/tools/dmrmaster $(O)/host/tools/m17refl $(O)/host/tools/elnode
+check: test-dmr test-m17 test-echolink test-allstar test-codeplug check-schema check-net
+check-net: $(O)/host/$(APP)/$(APP) $(O)/host/tools/dmrmaster $(O)/host/tools/m17refl $(O)/host/tools/elnode $(O)/host/tools/asnode
 	sh tests/net/net-test.sh $(O) "$(SIM)"
 all: tools
-.PHONY: tools test-dmr test-m17 test-echolink test-codeplug check-schema check-net
+.PHONY: tools test-dmr test-m17 test-echolink test-allstar test-codeplug check-schema check-net
 
 # the smoke test looks in an empty sysfs, not this PC's
 export T48_SYS = $(abspath $(O))/nosys

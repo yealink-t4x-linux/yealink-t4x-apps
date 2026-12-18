@@ -369,6 +369,50 @@ static void test_echolink(void)
     free(cp);
 }
 
+static const char AS[] =
+    "{ \"format\": \"radio-codeplug\", \"version\": 2,\n"
+    "  \"station\": { \"callsign\": \"N0CALL\" },\n"
+    "  \"servers\": [ { \"id\": \"asl\", \"module\": \"allstar-net\", \"host\": \"api.example.org\", \"password\": \"pw\", \"auth\": \"iax\",\n"
+    "                   \"iax_user\": \"radio\", \"token_url\": \"http://127.0.0.1:1/x\" } ],\n"
+    "  \"modes\": { \"allstar\": { \"version\": 1, \"client_id\": \"00112233-4455-4677-8899-aabbccddeeff\", \"note\": \"kept\",\n"
+    "    \"contacts\": [ { \"id\": \"n2001\", \"name\": \"Test\", \"node\": \"2001\", \"host\": \"192.0.2.1\", \"port\": 4570, \"fav\": 1 },\n"
+    "                    { \"id\": \"nonode\", \"name\": \"No number\" } ],\n"
+    "    \"channels\": [ { \"id\": \"as1\", \"number\": 31, \"name\": \"Test\", \"server\": \"asl\", \"contact\": \"n2001\" } ] } } }\n";
+
+static void test_allstar(void)
+{
+    struct codeplug *cp = calloc(1, sizeof *cp);
+    char err[128] = "";
+    put("as.json", AS);
+    CHECK(cp_load(cp, path("as.json"), err, sizeof err) == 0, "an AllStarLink section loads: %s", err);
+    const struct cp_memory *m = cp_memory_number(cp, 31);
+    CHECK(m && !strcmp(m->mode, "allstar") && !strcmp(m->callsign, "2001") && cp->nas_contacts == 1, "channel 31 to node 2001");
+    CHECK(cp->servers[0].as_iax_auth && !strcmp(cp->servers[0].iax_user, "radio") && cp->servers[0].port == 443 &&
+          !strcmp(cp->servers[0].token_url, "http://127.0.0.1:1/x"), "the server: a fixed IAX user, port 443 by default, the token address");
+    CHECK(!strcmp(cp->as_client_id, "00112233-4455-4677-8899-aabbccddeeff"), "the client id");
+    const struct cp_as_contact *k = cp_as_contact_find(cp, "2001");
+    CHECK(k && !strcmp(k->host, "192.0.2.1") && k->port == 4570, "the node's own address");
+    struct cp_memory *w = cp_memory_number(cp, 31);
+    snprintf(w->callsign, sizeof w->callsign, "2002");
+    CHECK(cp_save(cp, path("as.json")) == 0, "saved");
+    const char *out = get("as.json");
+    const char *kept[] = {"\"auth\":\"iax\"", "\"iax_user\":\"radio\"", "\"token_url\":\"http://127.0.0.1:1/x\"", "\"note\":\"kept\"", "\"fav\":1",
+                          "\"client_id\":\"00112233-4455-4677-8899-aabbccddeeff\"", "\"host\":\"192.0.2.1\",\"port\":4570", "\"id\": \"nonode\"",
+                          "\"id\":\"as-2002\",\"name\":\"2002\",\"node\":\"2002\"", "\"contact\":\"as-2002\"", NULL};
+    for (const char **q = kept; *q; q++) CHECK(strstr(out, *q) != NULL, "kept on save: %s", *q);
+    put("asbad.json", "{ \"format\": \"radio-codeplug\", \"version\": 2, \"modes\": { \"allstar\": { \"version\": 1,"
+                      " \"contacts\": [ { \"id\": \"x\", \"node\": \"20O1\" } ] } } }");
+    CHECK(cp_load(cp, path("asbad.json"), err, sizeof err) < 0 && !strcmp(err, "bad AllStarLink node 20O1"), "a node that is not a number: %s", err);
+    put("asid.json", "{ \"format\": \"radio-codeplug\", \"version\": 2, \"modes\": { \"allstar\": { \"version\": 1, \"client_id\": \"not one\" } } }");
+    CHECK(cp_load(cp, path("asid.json"), err, sizeof err) == 0 && !cp->as_client_id[0], "a client id that is not a UUID is made again");
+    put("as9.json", "{ \"format\": \"radio-codeplug\", \"version\": 2, \"modes\": { \"allstar\": { \"version\": 9,"
+                    " \"channels\": [ { \"id\": \"x\", \"number\": 4 } ] } } }");
+    CHECK(cp_load(cp, path("as9.json"), err, sizeof err) == 0 && cp->nmemories == 0 && cp_number_taken(cp, 4) &&
+          !strcmp(cp->note, "AllStarLink is from a newer Radio: not shown"), "a newer AllStarLink section: kept, not used");
+    cp_free(cp);
+    free(cp);
+}
+
 int main(void)
 {
     snprintf(dir, sizeof dir, "/tmp/test_codeplug.XXXXXX");
@@ -378,6 +422,7 @@ int main(void)
     test_refusals();
     test_m17();
     test_echolink();
+    test_allstar();
     char cmd[300];
     snprintf(cmd, sizeof cmd, "rm -rf %s", dir);
     if (system(cmd)) { /* a temporary folder left behind */ }

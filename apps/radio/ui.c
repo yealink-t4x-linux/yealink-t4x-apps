@@ -14,8 +14,8 @@
  *
  * DMR, M17 and EchoLink share the screens. What differs is read from the form:
  * DMR's talkgroup and slot, M17's destination callsign, reflector module and
- * CAN, EchoLink's node. In EchoLink the talkgroup key opens the nodes in the
- * contacts; choosing one connects to it.
+ * CAN, EchoLink's and AllStarLink's node. In those two the talkgroup key opens
+ * the nodes in the contacts; choosing one connects to it.
  * In M17 the talkgroup key opens the reflector modules instead: a module is
  * chosen from the list, by stepping with left and right, or typed as on a
  * phone (2 is A, again B, again C), and the service connects again on it.
@@ -66,7 +66,7 @@ static struct {
     int revision, mem_number, modified, has_memory;
     char mem_name[40];
     char server_id[24], server_name[40];
-    char mode[12];                 /* "dmr", "m17" or "echolink" */
+    char mode[12];                 /* "dmr", "m17", "echolink" or "allstar" */
     char kind[10], contact_label[24], contact_name[40];
     unsigned dmr_id;
     int slot;
@@ -132,7 +132,9 @@ static void req_set_callsign(const char *call)
 }
 static int m17(void) { return !strcmp(U.mode, "m17"); }
 static int el(void) { return !strcmp(U.mode, "echolink"); }
-static int by_call(void) { return m17() || el(); }   /* a destination chosen from callsign contacts */
+static int as(void) { return !strcmp(U.mode, "allstar"); }
+static int node_mode(void) { return el() || as(); }     /* a node, connected to: EchoLink, AllStarLink */
+static int by_call(void) { return m17() || node_mode(); }   /* a destination chosen from callsign contacts */
 static void req_set_module(const char *mod) { REQ("set"); jw_kint(&w_, "revision", U.revision); jw_kstr(&w_, "field", "module"); jw_kstr(&w_, "value", mod); SEND(); }
 static void req_save(void) { REQ("save"); jw_kint(&w_, "revision", U.revision); SEND(); }
 static void req_set_contact(const char *kind, unsigned id, int slot)
@@ -349,10 +351,10 @@ static void read_items(const char *m, const char *e)
             snprintf(r->title, sizeof r->title, "%d  %s", r->value, name);
             jr_str(v, e, "detail", r->sub, sizeof r->sub);
             if (jr_bool_or(v, e, "active", 0)) { snprintf(r->right, sizeof r->right, "Now"); r->lamp = T48_UI_GO; if (!keep_sel) U.sel = U.nrows - 1; }
-        } else if (!strcmp(src, "contacts") && (t48_json_get(v, e, "m17") || t48_json_get(v, e, "echolink"))) {
+        } else if (!strcmp(src, "contacts") && (t48_json_get(v, e, "m17") || t48_json_get(v, e, "echolink") || t48_json_get(v, e, "allstar"))) {
             const char *c = t48_json_get(v, e, "m17");
-            snprintf(r->mode, sizeof r->mode, "%s", c ? "m17" : "echolink");
-            if (!c) c = t48_json_get(v, e, "echolink");
+            snprintf(r->mode, sizeof r->mode, "%s", c ? "m17" : t48_json_get(v, e, "echolink") ? "echolink" : "allstar");
+            if (!c) c = t48_json_get(v, e, r->mode);
             char call[24] = "";
             jr_str(c, e, "callsign", call, sizeof call);
             snprintf(r->id, sizeof r->id, "%s", call);
@@ -360,7 +362,7 @@ static void read_items(const char *m, const char *e)
             if (node > 0) snprintf(r->sub, sizeof r->sub, "%s  -  node %lld", call, node);
             else snprintf(r->sub, sizeof r->sub, "%s", call);
             jr_str(v, e, "name", r->title, sizeof r->title);
-            if (el() && !strcmp(r->id, U.callsign)) { snprintf(r->right, sizeof r->right, "%s", !strcmp(U.link, "up") ? "Linked" : "In use"); r->lamp = T48_UI_GO; }
+            if (node_mode() && !strcmp(r->id, U.callsign)) { snprintf(r->right, sizeof r->right, "%s", !strcmp(U.link, "up") ? "Linked" : "In use"); r->lamp = T48_UI_GO; }
         } else if (!strcmp(src, "contacts")) {
             char kind[10] = "group";
             const char *d = t48_json_get(v, e, "dmr");
@@ -429,9 +431,9 @@ static const t48_font *F(int big_face, int small_face)
     return faces[f];
 }
 
-static const char *mode_label(void) { return m17() ? "M17 over IP" : el() ? "EchoLink" : "DMR over IP"; }
-static const char *mode_short(void) { return m17() ? "M17" : el() ? "EchoLink" : "DMR"; }
-static const char *contact_word(void) { return m17() ? "Module" : el() ? "Node" : "Talkgroup"; }
+static const char *mode_label(void) { return m17() ? "M17 over IP" : el() ? "EchoLink" : as() ? "AllStarLink" : "DMR over IP"; }
+static const char *mode_short(void) { return m17() ? "M17" : el() ? "EchoLink" : as() ? "AllStar" : "DMR"; }
+static const char *contact_word(void) { return m17() ? "Module" : node_mode() ? "Node" : "Talkgroup"; }
 
 static int transmitting(void) { return !strcmp(U.ptt, "tx") || !strcmp(U.ptt, "keying"); }
 
@@ -560,6 +562,7 @@ static void draw_main_idle(void)
     char what[48];
     if (m17()) snprintf(what, sizeof what, "M17 over IP  -  Module %s", U.module);
     else if (el()) snprintf(what, sizeof what, "EchoLink  -  %s", U.callsign[0] ? U.callsign : "no node");
+    else if (as()) snprintf(what, sizeof what, "AllStarLink  -  %s%s", U.callsign[0] ? "node " : "", U.callsign[0] ? U.callsign : "no node");
     else snprintf(what, sizeof what, "%s", U.selected ? mode_label() : "");
     header(word, what, t->head, t->on_head, t->on_head_dim, !strcmp(U.link, "up") ? T48_UI_GO : T48_UI_LIT, 0);
     int hh = t48_ui_head_h();
@@ -586,12 +589,12 @@ static void draw_main_idle(void)
         y += fs->height + 4;
         t48_text_fit(s, m, y, s->w / 2, &t48_font_big, t->text, U.contact_name[0] && U.modified ? U.contact_name : U.has_memory ? U.mem_name : U.contact_name);
         if (m17()) snprintf(b, sizeof b, "To %s  -  Module %s  -  CAN %d", U.callsign, U.module, U.can);
-        else if (el()) snprintf(b, sizeof b, "Node %s", U.callsign);
+        else if (node_mode()) snprintf(b, sizeof b, "Node %s", U.callsign);
         else snprintf(b, sizeof b, "%s %u  -  Slot %d", !strcmp(U.kind, "private") ? "Private call" : "Talkgroup", U.dmr_id, U.slot);
         t48_text(s, m, y + t48_font_big.height + 6, F(T48_FACE_NORMAL, T48_FACE_SMALL), t->dim, b);
     } else {
         if (m17()) snprintf(b, sizeof b, "Memory %d%s  -  To %s  -  Module %s", U.mem_number, U.modified ? "*" : "", U.callsign, U.module);
-        else if (el()) snprintf(b, sizeof b, "Memory %d%s  -  Node %s", U.mem_number, U.modified ? "*" : "", U.callsign);
+        else if (node_mode()) snprintf(b, sizeof b, "Memory %d%s  -  Node %s", U.mem_number, U.modified ? "*" : "", U.callsign);
         else snprintf(b, sizeof b, "Memory %d%s  -  %s %u  -  Slot %d", U.mem_number, U.modified ? "*" : "", !strcmp(U.kind, "private") ? "Private" : "TG",
                  U.dmr_id, U.slot);
         t48_text_fit(s, m, y, s->w - 2 * m, fs, t->dim, b);
@@ -694,7 +697,7 @@ static void draw_main_tx(void)
     t48_text_fit(s, m, y, s->w - 2 * m, big ? &t48_font_big : &t48_font_head, t->text, U.contact_name);
     y += (big ? t48_font_big.height : t48_font_head.height) + 8;
     if (m17()) snprintf(b, sizeof b, "To %s  -  Module %s%s", U.callsign, U.module, U.can ? "  -  CAN set" : "");
-    else if (el()) snprintf(b, sizeof b, "Node %s", U.callsign);
+    else if (node_mode()) snprintf(b, sizeof b, "Node %s", U.callsign);
     else snprintf(b, sizeof b, "%s %u  -  Slot %d", !strcmp(U.kind, "private") ? "Private call" : "Talkgroup", U.dmr_id, U.slot);
     t48_text(s, m, y, fs, t->text, b);
     y += fs->height + (big ? 24 : 10);
@@ -795,7 +798,7 @@ static void draw_lastheard(void)
         t48_text(s, cx[1], y, fs, t->dim, "Caller");
         t48_text(s, cx[2], y, fs, t->dim, "Name");
         t48_text(s, cx[3], y, fs, t->dim, by_call() ? "To" : "Talkgroup");
-        t48_text(s, cx[4], y, fs, t->dim, m17() ? "CAN" : el() ? "Codec" : "Slot");
+        t48_text(s, cx[4], y, fs, t->dim, m17() ? "CAN" : node_mode() ? "Codec" : "Slot");
         t48_text_right(s, s->w - m, y, fs, t->dim, "Length");
         y += fs->height + 6;
     }
@@ -847,8 +850,8 @@ static void draw_talkgroup(void)
         softkeys("Module", "", "Set", "<x");
         return;
     }
-    if (el()) {
-        /* EchoLink: a node from the contacts; choosing one connects to it */
+    if (node_mode()) {
+        /* EchoLink, AllStarLink: a node from the contacts; choosing one connects to it */
         list_screen("Node", "Who to connect to: choose one", 0);
         static const char *L2[] = {"Connect"};
         static const int A2[] = {A_SET};
@@ -900,11 +903,12 @@ static void menu_rows(void)
     r = &U.rows[U.nrows++]; memset(r, 0, sizeof *r); snprintf(r->title, sizeof r->title, "Vocoder"); r->value = 6;
     if (m17()) snprintf(r->sub, sizeof r->sub, "Codec2, in software");
     else if (el()) snprintf(r->sub, sizeof r->sub, "GSM, in software");
+    else if (as()) snprintf(r->sub, sizeof r->sub, "G.711: none needed");
     else snprintf(r->sub, sizeof r->sub, "%s", !strcmp(U.vocoder, "ready") ? "Ready" : !strcmp(U.vocoder, "starting") ? "Starting" : "None found: plug in a DVstick");
     /* a memory changed on the fly (a talkgroup, a module): written over it only when asked */
     if (U.has_memory && U.modified) {
         r = &U.rows[U.nrows++]; memset(r, 0, sizeof *r); snprintf(r->title, sizeof r->title, "Save to memory %d", U.mem_number); r->value = 7;
-        snprintf(r->sub, sizeof r->sub, "Keep this %s in %s", m17() ? "module and destination" : el() ? "node" : "talkgroup and slot", U.mem_name);
+        snprintf(r->sub, sizeof r->sub, "Keep this %s in %s", m17() ? "module and destination" : node_mode() ? "node" : "talkgroup and slot", U.mem_name);
     }
 }
 
@@ -1078,9 +1082,9 @@ static void use_row(int i)
     case SC_SERVERS: req_set_server(r->id); go(SC_MAIN); break;
     case SC_MEMORIES: req_recall(r->value); go(SC_MAIN); break;
     case SC_TALKGROUP:
-        if (!strcmp(r->mode, "m17") || !strcmp(r->mode, "echolink")) {
+        if (!strcmp(r->mode, "m17") || !strcmp(r->mode, "echolink") || !strcmp(r->mode, "allstar")) {
             req_set_callsign(r->id);
-            if (el() && strcmp(r->id, U.callsign)) {
+            if (node_mode() && strcmp(r->id, U.callsign)) {
                 char b[48];
                 snprintf(b, sizeof b, "%s: connecting", r->id);
                 toast(b);

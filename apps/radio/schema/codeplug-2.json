@@ -43,7 +43,8 @@
       "properties": {
         "dmr": { "$ref": "urn:yealink-t48s:radio:dmr:1" },
         "m17": { "$ref": "urn:yealink-t48s:radio:m17:1" },
-        "echolink": { "$ref": "urn:yealink-t48s:radio:echolink:1" }
+        "echolink": { "$ref": "urn:yealink-t48s:radio:echolink:1" },
+        "allstar": { "$ref": "urn:yealink-t48s:radio:allstar:1" }
       },
       "additionalProperties": {
         "type": "object",
@@ -101,9 +102,9 @@
       "properties": {
         "id": { "$ref": "#/$defs/id" },
         "name": { "$ref": "#/$defs/name" },
-        "module": { "type": "string", "maxLength": 23, "description": "The protocol: mmdvm-net for a DMR master or XLX reflector (MMDVM homebrew), m17-net for an M17 reflector, echolink-net for an EchoLink addressing server." },
+        "module": { "type": "string", "maxLength": 23, "description": "The protocol: mmdvm-net for a DMR master or XLX reflector (MMDVM homebrew), m17-net for an M17 reflector, echolink-net for an EchoLink addressing server, allstar-net for AllStarLink as an app." },
         "host": { "type": "string", "minLength": 1, "maxLength": 63 },
-        "port": { "type": "integer", "minimum": 1, "maximum": 65535, "description": "Missing: 62031 for mmdvm-net, 17000 for m17-net, 5200 for echolink-net." },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535, "description": "Missing: 62031 for mmdvm-net, 17000 for m17-net, 5200 for echolink-net, 443 for allstar-net." },
         "password": { "type": "string", "maxLength": 63, "description": "Kept in the file in plain text." },
         "options": { "type": "string", "maxLength": 127, "description": "mmdvm-net: login options sent as RPTO, e.g. TS2=2350;" },
         "rtp_port": { "type": "integer", "minimum": 1, "maximum": 65534, "description": "echolink-net, for testing: the UDP port the app listens on, RTCP the next. Missing: 5198, as EchoLink needs." },
@@ -111,6 +112,9 @@
         "login": { "enum": ["challenge", "plain"], "default": "challenge", "description": "echolink-net: challenge (the default) answers the server's challenge with an MD5 hash, so the password never travels; plain is the old login, which sends it as it is." },
         "proxy_host": { "type": "string", "maxLength": 63, "description": "echolink-net: an EchoLink proxy to go through. All of EchoLink then travels over one TCP connection to it, so UDP 5198 and 5199 need not reach the phone." },
         "proxy_port": { "type": "integer", "minimum": 1, "maximum": 65535, "description": "echolink-net: the proxy's port. Missing: 8100." },
+        "auth": { "enum": ["app", "iax"], "default": "app", "description": "allstar-net: app is App Authentication, with the station's AllStarLink portal callsign and this server's password; iax is a fixed IAX user the node has given you (iax_user), the password then its secret." },
+        "iax_user": { "type": "string", "maxLength": 31, "description": "allstar-net: the node's IAX user. Missing: allstar-public." },
+        "token_url": { "type": "string", "maxLength": 159, "description": "allstar-net, for testing: App Authentication's address. Missing: https://api.allstarlink.org/v1/appauth/request." },
         "proxy_password": { "type": "string", "maxLength": 63, "description": "echolink-net: the proxy's password. Missing: PUBLIC, as public proxies use." },
         "designator": { "type": "string", "pattern": "^[A-Z0-9/.-]{1,8}$", "description": "m17-net: the reflector's name, e.g. M17-XYZ. A call to ALL is then addressed to the module as M17-XYZ C, which older reflectors need to pass it on." }
       }

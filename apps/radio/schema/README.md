@@ -8,10 +8,11 @@ The Radio app keeps its configuration in one JSON file, the code plug: `codeplug
 | [`dmr-1.json`](dmr-1.json) | `modes.dmr`, DMR section version 1: the radio id, contacts and channels (`$id` `urn:yealink-t48s:radio:dmr:1`) |
 | [`m17-1.json`](m17-1.json) | `modes.m17`, M17 section version 1: contacts by callsign, and channels to a reflector module (`$id` `urn:yealink-t48s:radio:m17:1`) |
 | [`echolink-1.json`](echolink-1.json) | `modes.echolink`, EchoLink section version 1: the operator's name and location, nodes by callsign, and channels to a node (`$id` `urn:yealink-t48s:radio:echolink:1`) |
-| [`example.json`](example.json) | A code plug that passes all four |
+| [`allstar-1.json`](allstar-1.json) | `modes.allstar`, AllStarLink section version 1: nodes by number, and channels to a node (`$id` `urn:yealink-t48s:radio:allstar:1`) |
+| [`example.json`](example.json) | A code plug that passes all five |
 | [`../tools/check-codeplug.py`](../tools/check-codeplug.py) | Checks files against the schemas, and what a schema cannot say |
 
-**Bundled with the app:** the schema files are installed beside the program, as `/data/apps/radio/codeplug-2.json`, `dmr-1.json`, `m17-1.json` and `echolink-1.json`, so a phone always carries the schemas for the format its app writes.
+**Bundled with the app:** the schema files are installed beside the program, as `/data/apps/radio/codeplug-2.json`, `dmr-1.json`, `m17-1.json`, `echolink-1.json` and `allstar-1.json`, so a phone always carries the schemas for the format its app writes.
 
 ## Getting the File On and Off the Phone
 
@@ -37,7 +38,7 @@ On the phone's web setup page: Apps, Radio, Code plug, then Download or Upload. 
 
 ## What the App Uses Today
 
-Radio 0.4.1 uses DMR, M17 and EchoLink, each over a network. Everything else is kept.
+Radio 0.5.0 uses DMR, M17, EchoLink and AllStarLink, each over a network. Everything else is kept.
 
 | Where | Used | Limits |
 |---|---|---|
@@ -47,7 +48,7 @@ Radio 0.4.1 uses DMR, M17 and EchoLink, each over a network. Everything else is 
 | `settings.channel` | the channel last used, by id | written by the app |
 | `settings.volume` | the app's own volume: the volume keys and the menu change it | 0 to 15, default 12; written by the app |
 | `devices` | the network devices (`dmr-net` with module `mmdvm-net`, `m17-net` with module `m17-net`, each with its active `server`) and the vocoder (`ambe`, found by USB `vid` and `pid`) | first 8 |
-| `servers` | `mmdvm-net`: a DMR master or XLX reflector speaking the MMDVM homebrew protocol. `options` is sent at login (RPTO). `m17-net`: an M17 reflector (port 17000 if missing), with an optional `designator`. `echolink-net`: an EchoLink addressing server, as `servers.echolink.org` (port 5200 if missing), with the station's EchoLink `password`, sent as an MD5 answer to the server's challenge (`login: plain` for the old login, which sends it as it is); optionally an EchoLink proxy, `proxy_host`, `proxy_port` (8100) and `proxy_password` (`PUBLIC`); `rtp_port` and `peer_rtp_port` are for testing only | first 16; host and password 63 bytes, options 127 |
+| `servers` | `mmdvm-net`: a DMR master or XLX reflector speaking the MMDVM homebrew protocol. `options` is sent at login (RPTO). `m17-net`: an M17 reflector (port 17000 if missing), with an optional `designator`. `echolink-net`: an EchoLink addressing server, as `servers.echolink.org` (port 5200 if missing), with the station's EchoLink `password`, sent as an MD5 answer to the server's challenge (`login: plain` for the old login, which sends it as it is); optionally an EchoLink proxy, `proxy_host`, `proxy_port` (8100) and `proxy_password` (`PUBLIC`); `rtp_port` and `peer_rtp_port` are for testing only. `allstar-net`: AllStarLink as an app; with `auth: app` (the default) the station's AllStarLink portal callsign (`station.callsign`) and `password` get a one-time token from `api.allstarlink.org` for each call, over HTTPS checked against the phone's CA list; with `auth: iax`, a fixed IAX user the node has given you (`iax_user`, default `allstar-public`) and its secret as `password`; `token_url` is for testing only | first 16; host and password 63 bytes, options 127 |
 | `modes.dmr.radio_id` | the station's DMR id, sent at login | 7 digits, or 9 with a hotspot suffix |
 | `modes.dmr.contacts` | talkgroups (`call: group`) and people (`call: private`) | first 256 with an id of their own |
 | `modes.dmr.channels` | channels with a `server` (or none: the active one), a `slot` and a `contact` | up to 100 of every mode |
@@ -56,6 +57,9 @@ Radio 0.4.1 uses DMR, M17 and EchoLink, each over a network. Everything else is 
 | `modes.echolink.name`, `.location` | the operator's name, sent to each node with the callsign; where the station is, told to the addressing server | name 39 bytes, location 30 ASCII characters |
 | `modes.echolink.accept_calls` | answer a station that calls, when not in a QSO | default `true` |
 | `modes.echolink.contacts` | nodes by `callsign`: a station, a link or repeater (`-L`, `-R`), or a conference (`*ECHOTEST*`); `node` is shown, not used to connect | first 256 with an id and a callsign; up to 15 of A-Z 0-9 * - / ., else the file is refused |
+| `modes.allstar.contacts` | nodes by `node` number, with `host` and `port` (4569) for one not in the AllStarLink directory | first 256 with an id and a node; 1 to 7 digits, else the file is refused |
+| `modes.allstar.channels` | channels with a `server` (or none: the active one) and a `contact`, the node to connect to | up to 100 of every mode |
+| `modes.allstar.client_id` | the app's App Authentication client id | made once by the app, then kept |
 | `modes.echolink.channels` | channels with a `server` (or none: the active one) and a `contact`, the node to connect to | up to 100 of every mode |
 
 Ids are up to 23 bytes, names 39; the app cuts longer ones short when it reads the file.
@@ -69,6 +73,8 @@ Ids are up to 23 bytes, names 39; the app cuts longer ones short when it reads t
 **The talkgroup list on the phone** shows the contacts of the server in use: those its channels use, and those no channel uses. A talkgroup only one network has belongs on a channel for that network's server; one with no channel is offered on every server.
 
 **EchoLink** logs the station in to the addressing server as BUSY, looks the channel's node up there and holds a QSO with it: the node is part of the connection, so choosing another connects again, and the Node list on the phone does the same until the channel is saved (Menu, Save to memory). What the node sends is a call from it, ended by a gap. Not in a QSO (Menu, Disconnect; a node that ends one; or a channel's node not found yet), it stays logged in and answers a station that calls it, once the addressing server says that station is logged in from where it calls; in a QSO, another caller is sent BYE. It needs UDP ports 5198 and 5199 to reach the phone: a router that does not pass the node's answers back, or that keeps callers out, needs them forwarded to it, or the station can go through an EchoLink proxy instead, which needs neither.
+
+**AllStarLink** connects as an app, not a node: no node number of its own and no registration. It finds the channel's node in the AllStarLink directory (DNS) unless the contact gives an address, and calls it over IAX2 (UDP 4569, out from the phone, so nothing need be forwarded) with G.711 audio. What the node sends is a call from it, ended by a gap; Mute keys the node. A node that hangs up or refuses is not called again until Reconnect; a lost network connection is tried again.
 
 **XLX reflectors** usually listen on port 62030. A group call to 4001 to 4026 links modules A to Z, 4000 unlinks, and talkgroup 9 is the linked module.
 
