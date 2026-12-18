@@ -28,7 +28,8 @@ M17PORT=$((30000 + $$ % 10000)) M17CTL=$((20000 + $$ % 10000))
 ELDIR=$((10000 + $$ % 5000)) ELPORT=$((15000 + $$ % 5000 * 2)) ELRTP=$((25000 + $$ % 2500 * 2)) ELCTL=$((60000 + $$ % 5000))
 ELPX=$((30000 + $$ % 2500 * 4))
 ASPORT=$((41000 + $$ % 3000)) ASAPI=$((44000 + $$ % 3000)) ASCTL=$((47000 + $$ % 3000))
-YSFPORT=$((35000 + $$ % 2500)) YSFCTL=$((37500 + $$ % 2500))
+# YSF from 5000 to 7999, which nothing above uses
+YSFPORT=$((5000 + $$ % 1500)) YSFCTL=$((6500 + $$ % 1500))
 export MASTER="$MASTERBIN ctl -c $CTL"
 export M17="$M17BIN ctl -c $M17CTL"
 export SPEECH=$(pwd)/$O/codec2-1.2.0/raw/hts1a.raw
