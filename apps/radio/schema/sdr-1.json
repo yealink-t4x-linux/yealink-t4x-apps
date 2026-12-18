@@ -7,6 +7,7 @@
   "required": ["version"],
   "properties": {
     "version": { "const": 1, "description": "This section's own version. A newer one is kept whole and not used." },
+    "directory": { "type": "string", "maxLength": 239, "description": "The public list of receivers, offered after the code plug's own. Missing: the service's own (UberSDR's instances.ubersdr.org); empty: none." },
     "channels": {
       "type": "array",
       "description": "The app uses channels with a frequency and a demodulator, up to 100 channels of every mode together; the rest are kept, and their numbers and ids stay taken.",

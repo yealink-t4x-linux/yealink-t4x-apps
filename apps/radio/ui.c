@@ -44,7 +44,7 @@
 
 enum screen { SC_MAIN, SC_SERVERS, SC_MEMORIES, SC_LASTHEARD, SC_TALKGROUP, SC_MENU, SC_SETUPS, SC_MODULE, SC_WATERFALL, SC_BANDS, SC_FREQ };
 enum action { A_NONE, A_MEMORY, A_MODE, A_TALKGROUP, A_LASTHEARD, A_MENU, A_REPLY, A_BACK, A_USE, A_SET, A_KIND, A_MODULE, A_CONTACT,
-              A_CLEAR, A_SERVERS, A_WATERFALL, A_ROW };
+              A_CLEAR, A_SERVERS, A_WATERFALL, A_REFRESH, A_ROW };
 /* an SDR receiver's own, apart from the rows' numbers */
 enum { A_SDR = 100000, A_SDR_SAVE, A_SDR_FREQ };
 
@@ -133,6 +133,7 @@ static void send_obj(struct jw *w)
 #define REQ(type) char b_[512]; struct jw w_; jw_init(&w_, b_, sizeof b_); jw_obj(&w_); jw_kstr(&w_, "type", type); jw_kint(&w_, "seq", ++U.seq)
 #define SEND() do { jw_obj_end(&w_); send_obj(&w_); } while (0)
 
+static void req_list_refresh(const char *src) { REQ("list"); jw_kstr(&w_, "source", src); jw_kint(&w_, "offset", 0); jw_kint(&w_, "count", LISTMAX); jw_kbool(&w_, "refresh", 1); SEND(); }
 static void req_list(const char *src) { REQ("list"); jw_kstr(&w_, "source", src); jw_kint(&w_, "offset", 0); jw_kint(&w_, "count", LISTMAX); SEND(); }
 static void req_ptt(const char *st) { REQ("ptt"); jw_kstr(&w_, "state", st); SEND(); }
 static void req_recall(int n) { REQ("recall"); jw_kint(&w_, "number", n); SEND(); }
@@ -373,7 +374,9 @@ static void read_items(const char *m, const char *e)
             jr_str(v, e, "id", r->id, sizeof r->id);
             jr_str(v, e, "name", r->title, sizeof r->title);
             jr_str(v, e, "host", host, sizeof host);
-            snprintf(r->sub, sizeof r->sub, "%s:%lld", host, jr_int_or(v, e, "port", 0));
+            if (!jr_str(v, e, "detail", r->sub, sizeof r->sub)) snprintf(r->sub, sizeof r->sub, "%s:%lld", host, jr_int_or(v, e, "port", 0));
+            if (!jr_bool_or(v, e, "available", 1)) { snprintf(r->right, sizeof r->right, "Full"); r->lamp = T48_UI_LIT; }
+            else if (jr_int_or(v, e, "free", -1) >= 0) snprintf(r->right, sizeof r->right, "%lld free", jr_int_or(v, e, "free", 0));
             if (jr_bool_or(v, e, "active", 0)) {
                 jr_str(v, e, "link", link, sizeof link);
                 jr_str(t48_json_get(v, e, "link_reason"), e, "text", reason, sizeof reason);
@@ -1431,6 +1434,12 @@ static void draw(void)
             int w = t48_ui_notice_width(b);
             t48_ui_notice(s, (s->w - w) / 2, s->h / 2, b, T48_UI_PLAIN);
         }
+    } else if (U.sc == SC_SERVERS && sdr()) {
+        list_screen("Receivers", "Yours, then the public list by distance", 0);
+        static const char *L[] = {"Refresh", "Use"};
+        static const int A[] = {A_REFRESH, A_USE};
+        buttons(L, A, 2);
+        softkeys("Refresh", "", "Use", "<x");
     } else if (U.sc == SC_SERVERS) {
         list_screen("Servers", mode_label(), 0);
         static const char *L[] = {"Use"};
@@ -1572,6 +1581,7 @@ static void act(int a)
     case A_MEMORY: go(SC_MEMORIES); break;
     case A_MODE: go(SC_SETUPS); break;
     case A_WATERFALL: go(SC_WATERFALL); break;
+    case A_REFRESH: req_list_refresh("servers"); toast("Fetching the receiver list"); break;
     case A_TALKGROUP: go(sdr() ? SC_BANDS : m17() || ds() ? SC_MODULE : ysf() ? SC_SERVERS : SC_TALKGROUP); break;
     case A_MODULE: go(SC_MODULE); break;
     case A_CONTACT: go(SC_TALKGROUP); break;
@@ -1660,6 +1670,7 @@ static int key(int code, int down)
         else if (code == T48_KEY_BACK) return 1;
         return 0;
     }
+    if (U.sc == SC_SERVERS && sdr() && soft == 0) { act(A_REFRESH); return 0; }
     if (U.sc == SC_TALKGROUP && by_call() && (code == T48_KEY_OK || soft == 2)) { use_row(U.sel); return 0; }
     if (U.sc == SC_TALKGROUP && m17() && soft == 0) { go(SC_MODULE); return 0; }
     if (U.sc == SC_MODULE) {

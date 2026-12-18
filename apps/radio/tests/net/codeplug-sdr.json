@@ -22,6 +22,7 @@
     },
     "sdr": {
       "version": 1,
+      "directory": "http://127.0.0.1:@SDRPORT@/api/instances",
       "channels": [
         { "id": "sdr-ft8", "number": 41, "name": "40 m FT8", "server": "stub", "frequency": 7074000, "demod": "usb", "bandwidth": 2700, "span": 200000 },
         { "id": "sdr-mw", "number": 42, "name": "MW", "server": "stub", "frequency": 1000000, "demod": "am", "bandwidth": 9000, "span": 1071000 }

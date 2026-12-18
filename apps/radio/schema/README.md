@@ -58,6 +58,7 @@ Radio 0.8.0 uses DMR, YSF, D-STAR, M17, EchoLink and AllStarLink, each over a ne
 | `modes.ysf.channels` | channels with a `server` (or none: the active one) and a `dg_id` (0 to 99, 0 if missing); every call is to ALL | up to 100 of every mode |
 | `modes.dstar.message`, `.suffix` | the text message in the slow data (and in DCS's packets); MY's suffix | 20 and 4 characters |
 | `modes.dstar.channels` | channels with a `server` (or none: the active one), a `reflector_module` (A to Z) and `ur` (CQCQCQ if missing) | up to 100 of every mode |
+| `modes.sdr.directory` | the public list of receivers, offered after the code plug's: UberSDR's if missing, none if empty | |
 | `modes.sdr.channels` | channels with a `server` (or none: the active one), a `frequency` (0 to 30 MHz), a `demod` (`usb`, `lsb`, `cwu`, `cwl`, `am`), a `bandwidth` (Hz, the nearest of the demodulator's filters) and a `span` (the waterfall's width, Hz) | up to 100 of every mode |
 | `modes.m17.contacts` | callsigns to talk to; `ALL` (or `@ALL`) is everyone; `#` first, as in `#PARROT`, is a service | first 256 with an id and a callsign; one M17 cannot carry refuses the file |
 | `modes.m17.channels` | channels with a `server` (or none: the active one), a `reflector_module` (A to Z), a `can` (0 to 15, 0 if missing) and a `contact` | up to 100 of every mode |

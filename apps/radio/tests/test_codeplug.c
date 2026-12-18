@@ -494,7 +494,7 @@ static void test_dstar(void)
 static const char SDR[] =
     "{ \"format\": \"radio-codeplug\", \"version\": 2,\n"
     "  \"servers\": [ { \"id\": \"rx\", \"name\": \"Mine\", \"module\": \"ubersdr\", \"url\": \"http://ubersdr.lan/\", \"password\": \"pw\" } ],\n"
-    "  \"modes\": { \"sdr\": { \"version\": 1, \"note\": \"kept\",\n"
+    "  \"modes\": { \"sdr\": { \"version\": 1, \"note\": \"kept\", \"directory\": \"\",\n"
     "    \"channels\": [ { \"id\": \"s1\", \"number\": 61, \"name\": \"FT8\", \"server\": \"rx\", \"frequency\": 7074000, \"demod\": \"USB\", \"bandwidth\": 2700, \"span\": 200000 },\n"
     "                    { \"id\": \"s2\", \"number\": 62, \"name\": \"MW\", \"frequency\": 909000, \"demod\": \"am\" },\n"
     "                    { \"id\": \"s3\", \"number\": 63, \"name\": \"Too high\", \"frequency\": 145500000, \"demod\": \"usb\" },\n"
@@ -513,10 +513,11 @@ static void test_sdr(void)
     CHECK(!cp_memory_number(cp, 63) && cp_number_taken(cp, 63), "above 30 MHz: kept, not used");
     CHECK(!cp_memory_number(cp, 64) && cp_number_taken(cp, 64), "a demodulator this app has not got: kept, not used");
     CHECK(!strcmp(cp->servers[0].url, "http://ubersdr.lan/"), "the receiver's address");
+    CHECK(cp->sdr_directory_set && !cp->sdr_directory[0], "an empty directory: no public list");
     CHECK(cp_save(cp, path("sdr.json")) == 0, "saved");
     const char *out = get("sdr.json");
     const char *kept[] = {"\"module\":\"ubersdr\",\"host\":\"\",\"port\":62031,\"password\":\"pw\",\"url\":\"http://ubersdr.lan/\"",
-                          "\"sdr\":{\"version\":1", "\"frequency\":7074000,\"demod\":\"usb\",\"bandwidth\":2700,\"span\":200000}",
+                          "\"sdr\":{\"version\":1,\"directory\":\"\"", "\"frequency\":7074000,\"demod\":\"usb\",\"bandwidth\":2700,\"span\":200000}",
                           "\"frequency\":909000,\"demod\":\"am\"}", "\"id\": \"s3\"", "\"id\": \"s4\"", "\"note\":\"kept\"", NULL};
     for (const char **q = kept; *q; q++) CHECK(strstr(out, *q) != NULL, "kept on save: %s", *q);
     cp_free(cp);

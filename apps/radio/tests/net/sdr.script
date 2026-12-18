@@ -64,6 +64,23 @@ key down
 key ok
 wait 1000
 run sh -c "grep -q '\"type\":\"tune\",\"frequency\":1000000,\"mode\":\"am\"' $SDRLOG"
+# the receivers: the code plug's, then the public list; one from the list, kept in the code plug when saved
+run grep -q "radio: receiver list: 3" build/sim.log
+touch 400 92
+wait 800
+shot build/t48-sdr-receivers.png
+key down
+key down
+key ok
+waitlog radio: connecting to M0LTE (http://127.0.0.1:18080)
+key ok
+wait 1500
+touch 700 430
+waitlog radio: receiver M0LTE kept in the code plug as sdr-m0lte
+run grep -q '"id":"sdr-m0lte","name":"M0LTE","module":"ubersdr"' build/sim/radio/codeplug.json
+run grep -q '"server":"sdr-m0lte","frequency"' build/sim/radio/codeplug.json
+key x
+wait 300
 # the next memory: its frequency
 key down
 wait 800
@@ -85,6 +102,6 @@ key 4
 key 1
 key hash
 waitlog radio: setup SDR receiver
-waitlog radio: connecting to Test receiver
+waitlog radio: connecting to M0LTE
 key x
 waitscreen launcher 3000

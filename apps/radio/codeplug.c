@@ -41,7 +41,7 @@ static const char *const K_YSF[] = {"version", "channels", NULL};
 static const char *const K_YSF_CHANNEL[] = {"id", "number", "name", "server", "dg_id", NULL};
 static const char *const K_DS[] = {"version", "message", "suffix", "channels", NULL};
 static const char *const K_DS_CHANNEL[] = {"id", "number", "name", "server", "reflector_module", "ur", NULL};
-static const char *const K_SDR[] = {"version", "channels", NULL};
+static const char *const K_SDR[] = {"version", "directory", "channels", NULL};
 static const char *const K_SDR_CHANNEL[] = {"id", "number", "name", "server", "frequency", "demod", "bandwidth", "span", NULL};
 static const char *const K_M17[] = {"version", "contacts", "channels", NULL};
 static const char *const K_M17_CONTACT[] = {"id", "name", "callsign", NULL};
@@ -564,6 +564,7 @@ static void read_sdr(struct codeplug *n, const char *sdr, const char *e)
 {
     n->has_sdr = 1;
     n->sdr_extra = jr_extra(sdr, e, K_SDR);
+    n->sdr_directory_set = jr_str(sdr, e, "directory", n->sdr_directory, sizeof n->sdr_directory);
     for (const char *v = t48_json_first(t48_json_get(sdr, e, "channels"), e); v; v = t48_json_next(v, e)) {
         char id[CP_ID] = "", demod[8] = "";
         int number = (int)jr_int_or(v, e, "number", 0);
@@ -1078,6 +1079,7 @@ int cp_save(struct codeplug *cp, const char *path)
     } else if (cp->has_sdr) {
         jw_key(&w, "sdr"); jw_obj(&w);
         jw_kint(&w, "version", SDR_VERSION);
+        if (cp->sdr_directory_set) jw_kstr(&w, "directory", cp->sdr_directory);
         jw_key(&w, "channels"); jw_arr(&w);
         for (int i = 0; i < cp->nmemories; i++) {
             const struct cp_memory *m = &cp->memories[i];

@@ -136,6 +136,15 @@ static struct {
     float sdr_power, sdr_noise;
     int sdr_up;                   /* the session's link as last told: NET_* */
     long long sdr_retry_at, sdr_level_at;
+    /* the receivers' public list (the service's own, lib/sdr), fetched on a thread */
+    uber_list dir;
+    pthread_t dir_thread;
+    volatile int dir_busy;
+    int dir_seen;                 /* a fetch had been running: the UI is told when it ends */
+    long long dir_at;             /* when it was last fetched */
+    char dir_url[240], dir_cache[512];
+    const sdr_service *dir_svc;
+    struct cp_server dir_pick;    /* the listed receiver chosen, as a server not in the code plug ("dir-N") */
     struct ds_slow_rx ds_text;    /* D-STAR: the message of the call being heard */
     struct elnet el;
     struct asnet as;
@@ -244,9 +253,11 @@ static void host_send(const char *json)
     ipc_send(&S.host, json, strlen(json), -1);
 }
 
+static struct cp_server *find_server(const char *id);
+
 static const char *server_name(const char *id)
 {
-    struct cp_server *s = cp_server(&S.cp, id);
+    struct cp_server *s = find_server(id);
     return s ? s->name : id;
 }
 
@@ -892,6 +903,7 @@ static void as_connect(struct cp_server *s)
 /* the setup's link down, whichever it is */
 /* ---------- an SDR receiver ---------- */
 
+
 static void net_connect(void);
 static void on_link(void *ctx, enum net_link link, const char *code, const char *text);
 
@@ -1039,6 +1051,101 @@ static void sdr_apply_memory(const struct cp_memory *m)
     send_tuner();
 }
 
+/* ---------- the receivers' public list ---------- */
+
+static void *dir_work(void *arg)
+{
+    (void)arg;
+    S.dir_svc->list(S.dir_url, S.dir_cache, &S.dir);
+    S.dir_busy = 0;
+    char b = 1;
+    ssize_t r = write(S.sdr_pipe[1], &b, 1);   /* wake the loop */
+    (void)r;
+    return NULL;
+}
+
+/* fetch the list, unless one is under way or recent; force: from the network, not the cache */
+static void dir_fetch(int force, long long now)
+{
+    const sdr_service *svc = NULL;
+    if (S.dir_busy) return;
+    if (S.dir_seen) { pthread_join(S.dir_thread, NULL); S.dir_seen = 0; }
+    for (int i = 0; sdr_service_at(i); i++) if (sdr_service_at(i)->list) { svc = sdr_service_at(i); break; }
+    const char *url = S.cp.sdr_directory_set ? S.cp.sdr_directory : svc ? svc->list_url : "";
+    if (!svc || !url || !url[0]) return;
+    if (!force && S.dir_at && now - S.dir_at < 600000000LL) return;
+    S.dir_svc = svc;
+    snprintf(S.dir_url, sizeof S.dir_url, "%s", url);
+    char dir[512];
+    snprintf(dir, sizeof dir, "%s", S.cp_path);
+    char *slash = strrchr(dir, '/');
+    if (slash) *slash = 0; else snprintf(dir, sizeof dir, ".");
+    snprintf(S.dir_cache, sizeof S.dir_cache, "%s/sdr-receivers.json", dir);
+    if (force) unlink(S.dir_cache);
+    S.dir_busy = 1;
+    S.dir_at = now;
+    if (pthread_create(&S.dir_thread, NULL, dir_work, NULL) != 0) { S.dir_busy = 0; return; }
+    S.dir_seen = 1;
+    logf_("fetching the receiver list from %s", url);
+}
+
+/* a listed receiver, "dir-N", as a server */
+static struct cp_server *dir_server(const char *id)
+{
+    if (strncmp(id, "dir-", 4)) return NULL;
+    if (!strcmp(S.dir_pick.id, id)) return &S.dir_pick;
+    int i = atoi(id + 4);
+    struct cp_server *r = NULL;
+    pthread_mutex_lock(&S.dir.lock);
+    if (!S.dir_busy && i >= 0 && i < S.dir.n) {
+        const uber_instance *x = &S.dir.items[i];
+        memset(&S.dir_pick, 0, sizeof S.dir_pick);
+        snprintf(S.dir_pick.id, sizeof S.dir_pick.id, "%s", id);
+        snprintf(S.dir_pick.name, sizeof S.dir_pick.name, "%s", x->callsign[0] ? x->callsign : x->name);
+        snprintf(S.dir_pick.module, sizeof S.dir_pick.module, "%s", S.dir_svc ? S.dir_svc->id : "ubersdr");
+        snprintf(S.dir_pick.url, sizeof S.dir_pick.url, "%s", x->url);
+        r = &S.dir_pick;
+    }
+    pthread_mutex_unlock(&S.dir.lock);
+    return r;
+}
+
+/* a server by id: the code plug's, or the listed receiver chosen */
+static struct cp_server *find_server(const char *id)
+{
+    struct cp_server *s = cp_server(&S.cp, id);
+    return s ? s : dir_server(id);
+}
+
+/* A memory saved on a listed receiver: the receiver goes into the code plug
+ * too, so the memory still finds it when the list has changed. */
+static void dir_keep(void)
+{
+    if (strncmp(S.server, "dir-", 4) || S.cp.nservers >= CP_SERVERS) return;
+    struct cp_server *d = find_server(S.server);
+    if (!d) return;
+    struct cp_server *s = &S.cp.servers[S.cp.nservers];
+    char base[CP_ID], low[16];
+    int j = 0;
+    for (const char *c = d->name; *c && j < 15; c++)
+        if ((*c >= 'A' && *c <= 'Z') || (*c >= 'a' && *c <= 'z') || (*c >= '0' && *c <= '9'))
+            low[j++] = (char)(*c >= 'A' && *c <= 'Z' ? *c + 32 : *c);
+    low[j] = 0;
+    snprintf(base, sizeof base, "sdr-%s", low[0] ? low : "rx");
+    memset(s, 0, sizeof *s);
+    snprintf(s->id, sizeof s->id, "%s", base);
+    for (int k = 2; cp_server(&S.cp, s->id); k++) snprintf(s->id, sizeof s->id, "%.16s-%d", base, k);
+    snprintf(s->name, sizeof s->name, "%s", d->name);
+    snprintf(s->module, sizeof s->module, "%s", d->module);
+    snprintf(s->url, sizeof s->url, "%s", d->url);
+    S.cp.nservers++;
+    snprintf(S.server, sizeof S.server, "%s", s->id);
+    S.dir_pick.id[0] = 0;
+    struct cp_device *dev = cp_device(&S.cp, setups[S.selected].device);
+    if (dev) snprintf(dev->server, sizeof dev->server, "%s", s->id);
+    logf_("receiver %s kept in the code plug as %s", s->name, s->id);
+}
+
 static void ysf_connect(struct cp_server *s)
 {
     struct ysfnet_cfg c;
@@ -1081,7 +1188,7 @@ static void link_stop(void)
 
 static void net_connect(void)
 {
-    struct cp_server *s = cp_server(&S.cp, S.server);
+    struct cp_server *s = find_server(S.server);
     struct net_cfg c;
     memset(&c, 0, sizeof c);
     if (s && !is_dmr()) {
@@ -1480,7 +1587,7 @@ static void m17_send_last(void)
  * BROADCAST again. */
 static void m17_lsd(struct m17_stream *m)
 {
-    struct cp_server *srv = cp_server(&S.cp, S.server);
+    struct cp_server *srv = find_server(S.server);
     memset(m, 0, sizeof *m);
     m17_addr_encode(S.dst_call, m->dst);
     if (m17_addr_is_broadcast(m->dst) && srv && srv->designator[0]) {
@@ -1847,7 +1954,7 @@ static int setup_of_mode(const char *mode)
 /* a server the setup's device can use */
 static struct cp_server *setup_server(int setup, const char *id)
 {
-    struct cp_server *s = cp_server(&S.cp, id);
+    struct cp_server *s = find_server(id);
     return s && server_fits(setup, s) ? s : NULL;
 }
 
@@ -1923,6 +2030,7 @@ static void select_setup(int setup, struct cp_memory *want)
     S.revision++;
     S.port_next = 0;
     logf_("setup %s", setups[setup].label);
+    if (setup == SETUP_SDR) dir_fetch(0, now_us());
     if (!S.paused) net_connect();
 }
 
@@ -2010,6 +2118,8 @@ static int busy_tx(long long seq)
     return 0;
 }
 
+static const char *line_now, *line_end;   /* the request being answered, for its other members */
+
 static void list_items(long long seq, const char *src, int offset, int count)
 {
     struct jw w;
@@ -2054,6 +2164,53 @@ static void list_items(long long seq, const char *src, int offset, int count)
             if (!avail) jw_kstr(&w, "code", "device_lost");
             jw_obj_end(&w);
         }
+    } else if (!strcmp(src, "servers") && is_sdr()) {
+        /* the receivers: the code plug's, then the public list's by distance */
+        static int shown[CP_SERVERS];
+        int nc = 0;
+        if (jr_bool_or(line_now, line_end, "refresh", 0)) dir_fetch(1, now_us());
+        for (int i = 0; i < S.cp.nservers; i++) if (server_fits(SETUP_SDR, &S.cp.servers[i])) shown[nc++] = i;
+        pthread_mutex_lock(&S.dir.lock);
+        int nd = S.dir_busy ? 0 : S.dir.n;
+        total = nc + nd;
+        for (int i = offset; i < total && i < offset + count; i++) {
+            char id[CP_ID], detail[160];
+            const char *name, *host = "";
+            int port = 0, avail = 1, nfree = -1;
+            if (i < nc) {
+                struct cp_server *s = &S.cp.servers[shown[i]];
+                snprintf(id, sizeof id, "%s", s->id);
+                name = s->name;
+                host = s->url[0] ? s->url : s->host;
+                port = s->port;
+                snprintf(detail, sizeof detail, "%s", host);
+            } else {
+                const uber_instance *x = &S.dir.items[i - nc];
+                snprintf(id, sizeof id, "dir-%d", i - nc);
+                name = x->callsign[0] ? x->callsign : x->name;
+                host = x->url;
+                char km[24] = "";
+                if (x->distance_km > 0) snprintf(km, sizeof km, "%.0f km  -  ", x->distance_km);
+                snprintf(detail, sizeof detail, "%s%s%s%s", km, x->name, x->location[0] ? ", " : "", x->location);
+                avail = !x->load_ok || x->max_clients <= 0 || x->available > 0;
+                if (x->load_ok && x->max_clients > 0) nfree = x->available;
+            }
+            int active = !strcmp(id, S.server);
+            jw_obj(&w);
+            jw_kstr(&w, "id", id); jw_kstr(&w, "name", name); jw_kstr(&w, "module", "ubersdr");
+            jw_kstr(&w, "host", host); jw_kint(&w, "port", port); jw_kstr(&w, "detail", detail);
+            jw_kbool(&w, "active", active); jw_kbool(&w, "available", avail);
+            if (nfree >= 0) jw_kint(&w, "free", nfree);
+            if (active) {
+                jw_kstr(&w, "link", S.link == NET_UP ? "up" : S.link == NET_CONNECTING ? "connecting" : "down");
+                if (S.link != NET_UP && S.link_code[0]) {
+                    jw_key(&w, "link_reason"); jw_obj(&w); jw_kstr(&w, "code", S.link_code); jw_kstr(&w, "text", S.link_text);
+                    jw_obj_end(&w);
+                }
+            }
+            jw_obj_end(&w);
+        }
+        pthread_mutex_unlock(&S.dir.lock);
     } else if (!strcmp(src, "servers")) {
         /* the servers the setup's device speaks to */
         static int shown[CP_SERVERS];
@@ -2229,6 +2386,7 @@ static void ui_message(char *line, size_t len)
     if (!strcmp(type, "list")) {
         char src[24] = "";
         jr_str(line, e, "source", src, sizeof src);
+        line_now = line; line_end = e;
         list_items(seq, src, (int)jr_int_or(line, e, "offset", 0), (int)jr_int_or(line, e, "count", 20));
     } else if (!strcmp(type, "select")) {
         char dev[CP_ID] = "", mode[16] = "";
@@ -2285,7 +2443,7 @@ static void ui_message(char *line, size_t len)
             ack(seq);
             snprintf(S.server, sizeof S.server, "%s", id);
             struct cp_device *dev = cp_device(&S.cp, setups[S.selected].device);
-            if (dev) { snprintf(dev->server, sizeof dev->server, "%s", id); save_codeplug(); }
+            if (dev && strncmp(id, "dir-", 4)) { snprintf(dev->server, sizeof dev->server, "%s", id); save_codeplug(); }
             struct cp_memory *m = cp_memory_number(&S.cp, S.memory);
             if (m && m->server[0] && strcmp(m->server, id)) S.modified = 1;
             if (!S.paused) net_connect();
@@ -2395,6 +2553,8 @@ static void ui_message(char *line, size_t len)
         snprintf(m->callsign, sizeof m->callsign, "%s", S.dst_call);
         m->module = S.m17_module; m->can = S.m17_can; m->dg_id = S.ysf_dg;
         if (is_sdr()) {
+            dir_keep();
+            snprintf(m->server, sizeof m->server, "%s", S.server);
             m->freq = S.sdr_t.freq;
             snprintf(m->demod, sizeof m->demod, "%s", S.sdr_t.mode);
             m->bandwidth = S.sdr_t.bwhigh - S.sdr_t.bwlow;
@@ -2557,6 +2717,7 @@ int svc_main(int ui_fd, int host_fd, const char *codeplug_path)
     S.net.on_dmrd = on_dmrd;
     S.sp_fd = -1;
     pthread_mutex_init(&S.sdr_lock, NULL);
+    pthread_mutex_init(&S.dir.lock, NULL);
     sdr_state_init(&S.sdr_st);
     sdr_tuner_init(&S.sdr_t);
     http_ua("t48s-radio/0.8");
@@ -2621,6 +2782,14 @@ int svc_main(int ui_fd, int host_fd, const char *codeplug_path)
         if (yi >= 0 && (p[yi].revents & (POLLIN | POLLERR))) ysfnet_read(&S.ysf, now);
         if (di >= 0 && (p[di].revents & (POLLIN | POLLERR))) dsnet_read(&S.ds, now);
         if (qi >= 0 && (p[qi].revents & POLLIN)) sdr_sound();
+        if (S.dir_seen && !S.dir_busy) {
+            pthread_join(S.dir_thread, NULL);
+            S.dir_seen = 0;
+            pthread_mutex_lock(&S.dir.lock);
+            logf_("receiver list: %d%s%s", S.dir.n, S.dir.error[0] ? ", " : "", S.dir.error);
+            pthread_mutex_unlock(&S.dir.lock);
+            S.status_dirty = 1;
+        }
         sdr_tick(now);
         if (is_sdr() && now - S.sdr_level_at > 250000) { S.sdr_level_at = now; S.status_dirty = 1; }   /* the S-meter */
         if (mi >= 0 && (p[mi].revents & (POLLIN | POLLERR))) m17net_read(&S.m17, now);
@@ -2651,6 +2820,7 @@ int svc_main(int ui_fd, int host_fd, const char *codeplug_path)
     }
     tx_force_end("session_ended", "Radio closed");
     link_stop();
+    if (S.dir_seen) pthread_join(S.dir_thread, NULL);
     if (S.sp) munmap(S.sp, sizeof(sdr_spectrum));
     if (S.sp_fd >= 0) close(S.sp_fd);
     /* EchoLink's OFF to the addressing server: a second to finish, so the station is not left logged in */

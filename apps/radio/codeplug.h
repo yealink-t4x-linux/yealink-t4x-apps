@@ -135,6 +135,8 @@ struct codeplug {
     int has_ysf;                  /* a YSF section to write */
     int has_ds;                   /* a D-STAR section to write */
     int has_sdr;                  /* an SDR section to write */
+    char sdr_directory[240];      /* modes.sdr.directory: the public receiver list's address; "" with sdr_directory_set: none */
+    int sdr_directory_set;
     char ds_message[24];          /* modes.dstar.message: the slow data's text, 20 characters */
     char ds_suffix[8];            /* modes.dstar.suffix: MY's four-character suffix */
     struct cp_el_contact el_contacts[CP_CONTACTS];
