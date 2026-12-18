@@ -29,16 +29,12 @@ typedef struct uber_ui {
     long long last_draw;
     int sp_seen;            /* the spectrum serial the last draw included */
 
-    spectrum sp;
-    uint32_t wf_px[SPEC_ROWS][800];   /* rendered waterfall rows, no overlay */
-    int wf_serial;                    /* the spectrum serial in wf_px */
-    int wf_w;                         /* the width they were rendered for */
-    int wf_bins;
-    long long wf_center, wf_span;     /* and the view */
+    sdr_spectrum sp;
+    sdr_waterfall wf;       /* the rendered rows (lib/sdr) */
 
     audio au;
-    net_state ns;
-    uber_net *net;
+    sdr_state ns;
+    sdr_session *net;
     uber_instance current;
     int net_wanted;
 
@@ -48,16 +44,7 @@ typedef struct uber_ui {
     int sel, top;
     int selected;
 
-    long long freq;
-    char mode[8];
-    int bwlow, bwhigh;
-    int filter;
-    int step;
-    int band;
-
-    long long center;
-    long long span;
-    double bin_hz;
+    sdr_tuner t;            /* frequency, mode, filter, step, band and view (lib/sdr) */
 
     int volume;
     int muted;

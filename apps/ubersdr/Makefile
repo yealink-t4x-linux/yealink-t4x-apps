@@ -1,8 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 APP = ubersdr
-SRC = main.c ui.c bands.c instances.c http.c ws.c net.c spectrum.c audio.c
+SRC = main.c ui.c instances.c audio.c
 CFLAGS = -O2 -pthread
 LDLIBS = -pthread -lz
+# the receiver, the spectrum store, the waterfall and the tuner, shared with
+# the Radio app (lib/sdr)
+include ../../lib/sdr/sdr.mk
 include $(T48_SDK)/share/t48/app.mk
 
 # https:// and wss:// on the phone, with the SDK's mbedTLS; the simulator's

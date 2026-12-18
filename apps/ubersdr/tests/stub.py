@@ -634,7 +634,11 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="UberSDR simulator stub")
     parser.add_argument("--host", default=HOST)
     parser.add_argument("--port", type=int, default=PORT)
+    parser.add_argument("--log", help="where the messages go (default tests/messages.log)")
     args = parser.parse_args(argv)
+    if args.log:
+        global MESSAGES_LOG
+        MESSAGES_LOG = Path(args.log)
 
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)

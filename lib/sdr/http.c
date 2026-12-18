@@ -26,7 +26,7 @@
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
-#include "app.h"
+#include "sdr.h"
 
 #ifdef UBER_TLS
 #include <mbedtls/ctr_drbg.h>
@@ -48,12 +48,13 @@
 static char agent[64] = UBER_UA;
 
 /* http.c's own, for net.c: the session's name in the receiver's log. */
-void http_ua(const char *ua);
 
 void http_ua(const char *ua)
 {
     if (ua && *ua) snprintf(agent, sizeof agent, "%s", ua);
 }
+
+const char *http_agent(void) { return agent; }
 
 typedef struct http_url {
     char scheme;                /* 'h' http, 's' https, 'f' file */

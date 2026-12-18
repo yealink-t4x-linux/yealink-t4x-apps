@@ -1,6 +1,10 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
  *
- * net: one UberSDR session, in one thread. It asks /connection whether the
+ * ubersdr: one UberSDR session, in one thread: the sdr_ubersdr service
+ * (sdr.h). Moved here from the UberSDR app's net.c, with its sound now
+ * decoded here (Opus, from the app's audio.c) and handed to the caller's
+ * sink rather than written to the phone's sound ring.
+ * It asks /connection whether the
  * receiver will have us, opens the audio and control socket and the spectrum
  * socket, then polls both and the command pipe until something closes or the
  * UI stops it. Commands from the UI are queued and wake the poll through the
@@ -21,14 +25,10 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
-#include "app.h"
+#include <opus/opus.h>
+#include "sdr.h"
+#include "ubersdr.h"
 
-/* http.c: /connection's status as well as its body, so a 403's own reason
- * reaches the screen rather than a bare code. */
-int http_post_json_status(const char *url, const char *json, int *status,
-                          char **body, size_t *len, char *err, size_t errn);
-/* http.c: the name every request carries, as app.h fixes it. */
-void http_ua(const char *ua);
 
 #define CONNECT_PAUSE_MS 3000
 #define POLL_MS 200
@@ -45,7 +45,15 @@ typedef struct cmd {
     int muted;
 } cmd;
 
-struct uber_net {
+/* the sound: a 21-byte little-endian header, then an Opus packet */
+#define AUDIO_HEADER 21
+#define MAX_FRAME 5760          /* samples a channel: 120 ms at 48 kHz */
+#define NO_READING (-900.0f)    /* below this is the -999 no-reading sentinel */
+
+typedef struct sdr_session uber_net;
+
+struct sdr_session {
+    struct sdr_session_head head;
     pthread_t thread;
     pthread_mutex_t lock;
     int stop;
@@ -53,12 +61,17 @@ struct uber_net {
     int muted;
     cmd q[CMD_MAX];
     int qhead, qtail;
-    uber_instance inst;
+    sdr_address inst;
     char password[128];
-    net_params p;
-    spectrum *sp;
-    audio *au;
-    net_state *st;
+    sdr_params p;
+    sdr_spectrum *sp;
+    sdr_sink sink;
+    sdr_state *st;
+    /* the sound, on the session's thread only */
+    OpusDecoder *dec;
+    int dec_ch;
+    int16_t pcm[MAX_FRAME * 2];
+    int16_t mono[MAX_FRAME];
 };
 
 /* ---------- time, random, encoding ---------- */
@@ -208,7 +221,7 @@ static int json_bool(const char *json, const char *key)
 /* ---------- the state, under its lock ---------- */
 
 /* -1 leaves a field as it was; status and error may be NULL. */
-static void st_set(net_state *st, int connecting, int connected, int refused,
+static void st_set(sdr_state *st, int connecting, int connected, int refused,
                    int audio_ok, int spec_ok, const char *status, const char *error)
 {
     pthread_mutex_lock(&st->lock);
@@ -337,23 +350,87 @@ static void audio_json(uber_net *n, const char *json)
     }
 }
 
+static uint32_t rd32(const unsigned char *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static float rdf32(const unsigned char *p)
+{
+    uint32_t u = rd32(p);
+    float f;
+    memcpy(&f, &u, sizeof f);
+    return f;
+}
+
+/* The decoder follows the header's channel count, at the rate the sink wants. */
+static OpusDecoder *decoder(uber_net *n, int channels)
+{
+    int err = 0;
+    if (n->dec && n->dec_ch == channels) return n->dec;
+    if (n->dec) {
+        opus_decoder_destroy(n->dec);
+        n->dec = NULL;
+        n->dec_ch = 0;
+    }
+    n->dec = opus_decoder_create(n->sink.rate, channels, &err);
+    if (!n->dec || err != OPUS_OK) {
+        n->dec = NULL;
+        return NULL;
+    }
+    n->dec_ch = channels;
+    return n->dec;
+}
+
+/* One binary frame from the audio socket: the header's channel count, power
+ * and noise in dBFS (the timestamp and source rate are not needed: the
+ * packet says what it is), then Opus. The level goes to the sink first; the
+ * sound, mixed to mono, after. -999 in either is the receiver having no
+ * reading. */
+static void audio_frame(uber_net *n, const unsigned char *data, size_t len)
+{
+    int channels, got, i;
+    float power, noise;
+    OpusDecoder *dec;
+
+    if (!data || len <= AUDIO_HEADER) return;
+    channels = data[12];
+    power = rdf32(data + 13);
+    noise = rdf32(data + 17);
+    if (channels != 1 && channels != 2) return;
+    if (n->sink.level) n->sink.level(n->sink.ctx, power > NO_READING && noise > NO_READING, power, noise);
+    if (!n->sink.pcm) return;
+    dec = decoder(n, channels);
+    if (!dec) return;
+    got = opus_decode(dec, data + AUDIO_HEADER, (opus_int32)(len - AUDIO_HEADER), n->pcm, MAX_FRAME, 0);
+    if (got <= 0) return;
+    if (channels == 2) {
+        for (i = 0; i < got; i++)
+            n->mono[i] = (int16_t)(((int)n->pcm[2 * i] + n->pcm[2 * i + 1]) / 2);
+    } else {
+        memcpy(n->mono, n->pcm, (size_t)got * sizeof n->mono[0]);
+    }
+    n->sink.pcm(n->sink.ctx, n->mono, got);
+}
+
 static void audio_cb(void *ctx, int binary, const unsigned char *data, size_t len)
 {
     uber_net *n = ctx;
-    if (binary) audio_frame(n->au, data, len);
+    if (binary) audio_frame(n, data, len);
     else audio_json(n, (const char *)data);
 }
 
 static void spec_cb(void *ctx, int binary, const unsigned char *data, size_t len)
 {
     uber_net *n = ctx;
-    if (binary) spectrum_frame(n->sp, data, len);
+    if (binary) ubersdr_spectrum_frame(n->sp, data, len);
     else error_text(n, (const char *)data);
 }
 
 /* ---------- the address ---------- */
 
-static int base_url(const uber_instance *inst, char *out, size_t n)
+static int base_url(const sdr_address *inst, char *out, size_t n)
 {
     const char *u = inst->url;
     while (*u == ' ' || *u == '\t') u++;
@@ -389,7 +466,7 @@ static int run_session(uber_net *n)
     int status = 0;
     char *answer = NULL;
     size_t alen = 0;
-    net_params p;
+    sdr_params p;
 
     st_set(n->st, 1, 0, 0, 0, 0, "Connecting", "");
     pthread_mutex_lock(&n->lock);
@@ -452,12 +529,12 @@ static int run_session(uber_net *n)
              "%s/ws/user-spectrum?user_session_id=%s&mode=binary8&frequency=%lld%s%s",
              wsbase, uuid, p.center, bin, query);
 
-    uber_ws *audio = ws_open(audio_url, UBER_UA, n->password, err, sizeof err);
+    uber_ws *audio = ws_open(audio_url, http_agent(), n->password, err, sizeof err);
     if (!audio) {
         st_set(n->st, 0, 0, 0, 0, 0, "Audio socket failed", err);
         return 1;
     }
-    uber_ws *spec = ws_open(spec_url, UBER_UA, n->password, err, sizeof err);
+    uber_ws *spec = ws_open(spec_url, http_agent(), n->password, err, sizeof err);
     if (!spec) {
         ws_close(audio);
         st_set(n->st, 0, 0, 0, 0, 0, "Spectrum socket failed", err);
@@ -558,10 +635,10 @@ static void *run(void *arg)
     return NULL;
 }
 
-/* ---------- what the rest of the app calls ---------- */
+/* ---------- the service's calls ---------- */
 
-uber_net *net_start(const uber_instance *inst, const char *password, const net_params *p,
-                    spectrum *sp, audio *au, net_state *st)
+static uber_net *net_start(const sdr_address *inst, const char *password, const sdr_params *p,
+                           sdr_spectrum *sp, const sdr_sink *sink, sdr_state *st)
 {
     uber_net *n = calloc(1, sizeof *n);
     if (!n) return NULL;
@@ -576,8 +653,11 @@ uber_net *net_start(const uber_instance *inst, const char *password, const net_p
             break;
         }
     }
+    n->head.svc = &sdr_ubersdr;
     n->sp = sp;
-    n->au = au;
+    if (sink) n->sink = *sink;
+    if (n->sink.rate != 8000 && n->sink.rate != 12000 && n->sink.rate != 16000 && n->sink.rate != 24000 && n->sink.rate != 48000)
+        n->sink.rate = 16000;
     n->st = st;
     if (pipe(n->pipefd) < 0) {
         pthread_mutex_destroy(&n->lock);
@@ -589,7 +669,6 @@ uber_net *net_start(const uber_instance *inst, const char *password, const net_p
         fcntl(n->pipefd[i], F_SETFL, fl | O_NONBLOCK);
         fcntl(n->pipefd[i], F_SETFD, FD_CLOEXEC);
     }
-    http_ua(UBER_UA);
     if (pthread_create(&n->thread, NULL, run, n) != 0) {
         close(n->pipefd[0]);
         close(n->pipefd[1]);
@@ -600,7 +679,7 @@ uber_net *net_start(const uber_instance *inst, const char *password, const net_p
     return n;
 }
 
-void net_stop(uber_net *n)
+static void net_stop(uber_net *n)
 {
     if (!n) return;
     pthread_mutex_lock(&n->lock);
@@ -610,11 +689,12 @@ void net_stop(uber_net *n)
     pthread_join(n->thread, NULL);
     close(n->pipefd[0]);
     close(n->pipefd[1]);
+    if (n->dec) opus_decoder_destroy(n->dec);
     pthread_mutex_destroy(&n->lock);
     free(n);
 }
 
-int net_tune(uber_net *n, long long frequency, const char *mode, int low, int high)
+static int net_tune(uber_net *n, long long frequency, const char *mode, int low, int high)
 {
     if (!n || frequency <= 0 || !mode || !*mode) return -1;
     if (strlen(mode) >= sizeof n->p.mode) return -1;
@@ -637,7 +717,7 @@ int net_tune(uber_net *n, long long frequency, const char *mode, int low, int hi
     return r;
 }
 
-int net_zoom(uber_net *n, long long center, double bin_hz)
+static int net_zoom(uber_net *n, long long center, double bin_hz)
 {
     if (!n || center <= 0 || bin_hz < 0) return -1;
     cmd c = {0};
@@ -653,7 +733,7 @@ int net_zoom(uber_net *n, long long center, double bin_hz)
     return r;
 }
 
-int net_pan(uber_net *n, long long center)
+static int net_pan(uber_net *n, long long center)
 {
     if (!n || center <= 0) return -1;
     cmd c = {0};
@@ -667,7 +747,7 @@ int net_pan(uber_net *n, long long center)
     return r;
 }
 
-int net_mute(uber_net *n, int muted)
+static int net_mute(uber_net *n, int muted)
 {
     if (!n) return -1;
     cmd c = {0};
@@ -680,3 +760,7 @@ int net_mute(uber_net *n, int muted)
     if (r == 0) wake(n);
     return r;
 }
+
+const sdr_service sdr_ubersdr = {
+    "ubersdr", "UberSDR", net_start, net_stop, net_tune, net_zoom, net_pan, net_mute,
+};

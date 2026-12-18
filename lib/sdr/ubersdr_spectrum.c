@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
  *
- * ubersdr: the spectrum data layer. It reads what /ws/user-spectrum sends and
- * keeps it in the ring in app.h for the UI to draw, independent of any screen.
+ * ubersdr_spectrum: UberSDR's spectrum socket. It reads what
+ * /ws/user-spectrum sends and keeps it in the store (sdr.h) for a waterfall
+ * to draw, independent of any screen. Moved here from the UberSDR app.
  *
  * Two kinds of frame arrive. The first is the config: a gzip-compressed JSON
  * object, or the same object as plain text, carrying binCount, binBandwidth
@@ -16,9 +17,8 @@
  * the current bins; deltas change them in place; either way one row a frame
  * goes into the ring. A bin count change starts the ring again.
  *
- * The current bins are in this file rather than in the struct, which is
- * fixed: the app has one spectrum, and the other fields are shared with the
- * UI. Everything is changed under s->lock, and a frame with a fault changes
+ * The current bins are the store's working row (s->cur), the service's
+ * alone. Everything is changed under s->lock, and a frame with a fault changes
  * nothing but s->error, so a bad frame never leaves a half-written row.
  */
 #include <limits.h>
@@ -29,16 +29,13 @@
 #include <string.h>
 #include <zlib.h>
 
-#include "app.h"
+#include "sdr.h"
+#include "ubersdr.h"
 
 #define CONFIG_MAX (64 * 1024)
 
-/* the bins the next row will hold; guarded by s->lock */
-static uint8_t spec_bins[SPEC_MAX_BINS];
-static int spec_bins_valid;
-static int spec_bins_count;
 
-static void set_error(spectrum *s, const char *msg)     /* lock held */
+static void set_error(sdr_spectrum *s, const char *msg)     /* lock held */
 {
     snprintf(s->error, sizeof s->error, "%s", msg);
 }
@@ -67,23 +64,23 @@ static uint8_t db_byte(float db)
 }
 
 /* one row from the current bins; lock held, s->bins already valid */
-static void push_row(spectrum *s)
+static void push_row(sdr_spectrum *s)
 {
     int n = s->bins;
     if (n <= 0) return;
-    if (n > SPEC_MAX_BINS) n = SPEC_MAX_BINS;
+    if (n > SDR_MAX_BINS) n = SDR_MAX_BINS;
     {
         /* radiod sends FFT order: the positive half then the negative half.
          * The screen wants low to high, so rotate by half the bins. */
         int half = n / 2;
         for (int i = 0; i < n; i++)
-            s->rows[s->head][i] = spec_bins[(i + half) % n];
+            s->rows[s->head][i] = s->cur[(i + half) % n];
     }
     s->row_center[s->head] = s->center_hz;
     s->row_span[s->head] = s->span_hz;
     s->row_bins[s->head] = n;
-    s->head = (s->head + 1) % SPEC_ROWS;
-    if (s->have < SPEC_ROWS) s->have++;
+    s->head = (s->head + 1) % SDR_ROWS;
+    if (s->have < SDR_ROWS) s->have++;
     s->serial++;
 }
 
@@ -161,8 +158,8 @@ static int config_parse(const char *t, const char *e, int *bins, double *bin_hz,
         snprintf(err, errn, "config: no bin count");
         return 2;
     }
-    if (v > SPEC_MAX_BINS) {
-        n = SPEC_MAX_BINS;
+    if (v > SDR_MAX_BINS) {
+        n = SDR_MAX_BINS;
         capped = 1;
     } else {
         n = (int)llround(v);
@@ -190,22 +187,22 @@ static int config_parse(const char *t, const char *e, int *bins, double *bin_hz,
             *span = 0;
         }
     }
-    if (capped) snprintf(err, errn, "config: %d bins, capped", SPEC_MAX_BINS);
+    if (capped) snprintf(err, errn, "config: %d bins, capped", SDR_MAX_BINS);
     else err[0] = 0;
     *bins = n;
     *bin_hz = bw;
     return 0;
 }
 
-static void config_apply(spectrum *s, int bins, double bin_hz, long long center,
+static void config_apply(sdr_spectrum *s, int bins, double bin_hz, long long center,
                          long long span, const char *warn)
 {
     pthread_mutex_lock(&s->lock);
     if (s->bins != bins) {
         /* a new width needs a fresh full frame before deltas make sense; the
          * rows already in the ring remember their own width and are rescaled */
-        spec_bins_valid = 0;
-        spec_bins_count = 0;
+        s->cur_valid = 0;
+        s->cur_count = 0;
     }
     s->bins = bins;
     s->bin_hz = bin_hz;
@@ -217,7 +214,7 @@ static void config_apply(spectrum *s, int bins, double bin_hz, long long center,
     pthread_mutex_unlock(&s->lock);
 }
 
-static void config_message(spectrum *s, const char *t, size_t len)
+static void config_message(sdr_spectrum *s, const char *t, size_t len)
 {
     char err[64];
     int bins;
@@ -236,7 +233,7 @@ static void config_message(spectrum *s, const char *t, size_t len)
     config_apply(s, bins, bin_hz, center, span, err);
 }
 
-static void spec_frame(spectrum *s, const uint8_t *d, size_t len)
+static void spec_frame(sdr_spectrum *s, const uint8_t *d, size_t len)
 {
     char err[64] = "", warn[64] = "";
     const uint8_t *p = d + 22;
@@ -280,9 +277,9 @@ static void spec_frame(spectrum *s, const uint8_t *d, size_t len)
             snprintf(err, sizeof err, "empty frame");
             goto bad;
         }
-        cap = n > SPEC_MAX_BINS ? SPEC_MAX_BINS : n;
-        if (n > SPEC_MAX_BINS)
-            snprintf(warn, sizeof warn, "frame over %d bins", SPEC_MAX_BINS);
+        cap = n > SDR_MAX_BINS ? SDR_MAX_BINS : n;
+        if (n > SDR_MAX_BINS)
+            snprintf(warn, sizeof warn, "frame over %d bins", SDR_MAX_BINS);
         if (view == 0) {
             /* no config yet: take the width from the frame */
             view = (int)cap;
@@ -290,16 +287,16 @@ static void spec_frame(spectrum *s, const uint8_t *d, size_t len)
         } else if (n != (size_t)view && !warn[0]) {
             snprintf(warn, sizeof warn, "frame has %d bins, %d expected", (int)n, view);
         }
-        if (!spec_bins_valid || spec_bins_count != view) {
-            memset(spec_bins, 0, sizeof spec_bins);
-            spec_bins_valid = 1;
-            spec_bins_count = view;
+        if (!s->cur_valid || s->cur_count != view) {
+            memset(s->cur, 0, sizeof s->cur);
+            s->cur_valid = 1;
+            s->cur_count = view;
         }
         cap = (size_t)view < cap ? (size_t)view : cap;
         if (flags == 1) {
-            for (i = 0; i < cap; i++) spec_bins[i] = db_byte(rd_f32(p + i * 4));
+            for (i = 0; i < cap; i++) s->cur[i] = db_byte(rd_f32(p + i * 4));
         } else {
-            memcpy(spec_bins, p, cap);
+            memcpy(s->cur, p, cap);
         }
         push_row(s);
     } else if (flags == 2 || flags == 4) {
@@ -314,7 +311,7 @@ static void spec_frame(spectrum *s, const uint8_t *d, size_t len)
             snprintf(err, sizeof err, "delta overruns the frame");
             goto bad;
         }
-        if (view <= 0 || !spec_bins_valid || spec_bins_count != view) {
+        if (view <= 0 || !s->cur_valid || s->cur_count != view) {
             snprintf(err, sizeof err, "delta before a full frame");
             goto bad;
         }
@@ -328,7 +325,7 @@ static void spec_frame(spectrum *s, const uint8_t *d, size_t len)
         for (i = 0; i < (size_t)count; i++) {
             unsigned idx = rd16(p + 2 + i * step);
             const uint8_t *v = p + 2 + i * step + 2;
-            spec_bins[idx] = flags == 2 ? db_byte(rd_f32(v)) : v[0];
+            s->cur[idx] = flags == 2 ? db_byte(rd_f32(v)) : v[0];
         }
         push_row(s);
     } else {
@@ -346,26 +343,7 @@ bad:
     pthread_mutex_unlock(&s->lock);
 }
 
-void spectrum_init(spectrum *s)
-{
-    if (!s) return;
-    (void)pthread_mutex_init(&s->lock, NULL);
-    s->bins = 0;
-    s->bin_hz = 0.0;
-    s->center_hz = 0;
-    s->span_hz = 0;
-    s->head = 0;
-    s->have = 0;
-    s->serial = 0;
-    s->config_ok = 0;
-    s->error[0] = 0;
-    memset(s->rows, 0, sizeof s->rows);
-    spec_bins_valid = 0;
-    spec_bins_count = 0;
-    memset(spec_bins, 0, sizeof spec_bins);
-}
-
-void spectrum_frame(spectrum *s, const unsigned char *data, size_t len)
+void ubersdr_spectrum_frame(sdr_spectrum *s, const unsigned char *data, size_t len)
 {
     if (!s || !data || !len) return;
 
