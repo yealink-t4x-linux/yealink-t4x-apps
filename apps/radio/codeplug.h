@@ -5,7 +5,7 @@
  * zones. Format version 2; version 1, which Radio 0.1.0 wrote, is read and
  * written back as version 2.
  *
- * DMR, YSF, M17, EchoLink and AllStarLink, each over a network, are used so far. Everything else in the
+ * DMR, YSF, D-STAR, M17, EchoLink and AllStarLink, each over a network, are used so far. Everything else in the
  * file is kept and written back as it came: other modes' sections, zones, DMR
  * receive groups, channels that need a radio, and any key the app does not
  * know on a record it does. So a code plug made by a newer app or a website loses
@@ -35,7 +35,8 @@ struct cp_server {
     int port;
     char password[64];
     char options[128];            /* login options: sent to a DMR master as RPTO */
-    char designator[16];          /* m17-net: the reflector's name, as M17-XYZ, for calls to ALL (codeplug.c) */
+    char designator[16];          /* m17-net: the reflector's name, as M17-XYZ, for calls to ALL (codeplug.c); dstar-net: its callsign, as XLX123 */
+    int ds_dcs;                   /* dstar-net: "protocol": "dcs", not DExtra */
     int rtp_port, peer_port;      /* echolink-net, for testing: our UDP port and the node's; 0 is EchoLink's 5198 */
     int plain_login;              /* echolink-net: "login": "plain", the old login that sends the password as it is */
     char proxy_host[64];          /* echolink-net: an EchoLink proxy to go through, or "" */
@@ -79,7 +80,7 @@ struct cp_as_contact {
     char *extra;
 };
 
-/* a channel reached through a server: DMR, YSF, M17, EchoLink or AllStarLink (mode), the only kinds this app can use yet */
+/* a channel reached through a server: DMR, YSF, D-STAR, M17, EchoLink or AllStarLink (mode), the only kinds this app can use yet */
 struct cp_memory {
     char id[CP_ID];
     int number;
@@ -90,9 +91,9 @@ struct cp_memory {
     int kind;                     /* CP_GROUP, CP_PRIVATE */
     uint32_t dmr_id;
     int slot;
-    /* M17, EchoLink's node, AllStarLink's node number */
+    /* M17, EchoLink's node, AllStarLink's node number, D-STAR's UR */
     char callsign[16];            /* the destination, from the contact */
-    char module;                  /* the reflector module, A to Z */
+    char module;                  /* the reflector module, A to Z: M17, D-STAR */
     int can;                      /* channel access number, 0 to 15 */
     int dg_id;                    /* YSF: the DG-ID sent, 0 to 99 */
     char *extra;
@@ -126,6 +127,9 @@ struct codeplug {
     int nm17_contacts;
     int has_m17;                  /* an M17 section to write: the file had one, or the default */
     int has_ysf;                  /* a YSF section to write */
+    int has_ds;                   /* a D-STAR section to write */
+    char ds_message[24];          /* modes.dstar.message: the slow data's text, 20 characters */
+    char ds_suffix[8];            /* modes.dstar.suffix: MY's four-character suffix */
     struct cp_el_contact el_contacts[CP_CONTACTS];
     int nel_contacts;
     int has_el;                   /* an EchoLink section to write */
@@ -147,6 +151,7 @@ struct codeplug {
     char *dmr_section;            /* the whole DMR section, when its version is newer than this app knows */
     char *m17_extra, *m17_contacts_raw, *m17_channels, *m17_section;   /* as for DMR */
     char *ysf_extra, *ysf_channels, *ysf_section;                      /* as for DMR */
+    char *ds_extra, *ds_channels, *ds_section;                         /* as for DMR */
     char *el_extra, *el_contacts_raw, *el_channels, *el_section;       /* as for DMR */
     char *as_extra, *as_contacts_raw, *as_channels, *as_section;       /* as for DMR */
     char *modes;                  /* the other modes' sections, "fm":{...},... */

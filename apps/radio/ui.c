@@ -133,6 +133,7 @@ static void req_set_callsign(const char *call)
 }
 static int m17(void) { return !strcmp(U.mode, "m17"); }
 static int ysf(void) { return !strcmp(U.mode, "ysf"); }
+static int ds(void) { return !strcmp(U.mode, "dstar"); }
 static int el(void) { return !strcmp(U.mode, "echolink"); }
 static int as(void) { return !strcmp(U.mode, "allstar"); }
 static int node_mode(void) { return el() || as(); }     /* a node, connected to: EchoLink, AllStarLink */
@@ -435,10 +436,10 @@ static const t48_font *F(int big_face, int small_face)
     return faces[f];
 }
 
-static const char *mode_label(void) { return m17() ? "M17 over IP" : ysf() ? "YSF over IP" : el() ? "EchoLink" : as() ? "AllStarLink" : "DMR over IP"; }
-static const char *mode_short(void) { return m17() ? "M17" : ysf() ? "YSF" : el() ? "EchoLink" : as() ? "AllStar" : "DMR"; }
+static const char *mode_label(void) { return m17() ? "M17 over IP" : ysf() ? "YSF over IP" : ds() ? "D-STAR over IP" : el() ? "EchoLink" : as() ? "AllStarLink" : "DMR over IP"; }
+static const char *mode_short(void) { return m17() ? "M17" : ysf() ? "YSF" : ds() ? "D-STAR" : el() ? "EchoLink" : as() ? "AllStar" : "DMR"; }
 /* the third key: what a call goes to. YSF has no destination: a reflector is a room, so it is the servers */
-static const char *contact_word(void) { return m17() ? "Module" : ysf() ? "Reflector" : node_mode() ? "Node" : "Talkgroup"; }
+static const char *contact_word(void) { return m17() || ds() ? "Module" : ysf() ? "Reflector" : node_mode() ? "Node" : "Talkgroup"; }
 /* YSF's line: every call is to ALL, with the DG-ID if one is set */
 static void ysf_line(char *b, size_t n) { if (U.dg_id) snprintf(b, n, "To ALL  -  DG-ID %d", U.dg_id); else snprintf(b, n, "To ALL"); }
 
@@ -570,6 +571,7 @@ static void draw_main_idle(void)
     if (m17()) snprintf(what, sizeof what, "M17 over IP  -  Module %s", U.module);
     else if (el()) snprintf(what, sizeof what, "EchoLink  -  %s", U.callsign[0] ? U.callsign : "no node");
     else if (ysf()) snprintf(what, sizeof what, "YSF over IP  -  %s", U.server_name);
+    else if (ds()) snprintf(what, sizeof what, "D-STAR over IP  -  Module %s", U.module);
     else if (as()) snprintf(what, sizeof what, "AllStarLink  -  %s%s", U.callsign[0] ? "node " : "", U.callsign[0] ? U.callsign : "no node");
     else snprintf(what, sizeof what, "%s", U.selected ? mode_label() : "");
     header(word, what, t->head, t->on_head, t->on_head_dim, !strcmp(U.link, "up") ? T48_UI_GO : T48_UI_LIT, 0);
@@ -598,6 +600,7 @@ static void draw_main_idle(void)
         t48_text_fit(s, m, y, s->w / 2, &t48_font_big, t->text, U.contact_name[0] && U.modified ? U.contact_name : U.has_memory ? U.mem_name : U.contact_name);
         if (m17()) snprintf(b, sizeof b, "To %s  -  Module %s  -  CAN %d", U.callsign, U.module, U.can);
         else if (ysf()) ysf_line(b, sizeof b);
+        else if (ds()) snprintf(b, sizeof b, "To %s  -  Module %s", U.callsign, U.module);
         else if (node_mode()) snprintf(b, sizeof b, "Node %s", U.callsign);
         else snprintf(b, sizeof b, "%s %u  -  Slot %d", !strcmp(U.kind, "private") ? "Private call" : "Talkgroup", U.dmr_id, U.slot);
         t48_text(s, m, y + t48_font_big.height + 6, F(T48_FACE_NORMAL, T48_FACE_SMALL), t->dim, b);
@@ -605,11 +608,12 @@ static void draw_main_idle(void)
         if (m17()) snprintf(b, sizeof b, "Memory %d%s  -  To %s  -  Module %s", U.mem_number, U.modified ? "*" : "", U.callsign, U.module);
         else if (node_mode()) snprintf(b, sizeof b, "Memory %d%s  -  Node %s", U.mem_number, U.modified ? "*" : "", U.callsign);
         else if (ysf()) { char l[32]; ysf_line(l, sizeof l); snprintf(b, sizeof b, "Memory %d%s  -  %s", U.mem_number, U.modified ? "*" : "", l); }
+        else if (ds()) snprintf(b, sizeof b, "Memory %d%s  -  To %s  -  Module %s", U.mem_number, U.modified ? "*" : "", U.callsign, U.module);
         else snprintf(b, sizeof b, "Memory %d%s  -  %s %u  -  Slot %d", U.mem_number, U.modified ? "*" : "", !strcmp(U.kind, "private") ? "Private" : "TG",
                  U.dmr_id, U.slot);
         t48_text_fit(s, m, y, s->w - 2 * m, fs, t->dim, b);
         y += fs->height + 2;
-        t48_text_fit(s, m, y, s->w * 2 / 3, &t48_font_head, t->text, ysf() ? (U.has_memory ? U.mem_name : U.server_name) : U.modified ? U.contact_name : U.mem_name);
+        t48_text_fit(s, m, y, s->w * 2 / 3, &t48_font_head, t->text, ysf() || ds() ? (U.has_memory ? U.mem_name : U.server_name) : U.modified ? U.contact_name : U.mem_name);
     }
     /* can it talk? */
     int ty = big ? y + 12 : y + 4;
@@ -708,6 +712,7 @@ static void draw_main_tx(void)
     y += (big ? t48_font_big.height : t48_font_head.height) + 8;
     if (m17()) snprintf(b, sizeof b, "To %s  -  Module %s%s", U.callsign, U.module, U.can ? "  -  CAN set" : "");
     else if (ysf()) ysf_line(b, sizeof b);
+    else if (ds()) snprintf(b, sizeof b, "To %s  -  Module %s", U.callsign, U.module);
     else if (node_mode()) snprintf(b, sizeof b, "Node %s", U.callsign);
     else snprintf(b, sizeof b, "%s %u  -  Slot %d", !strcmp(U.kind, "private") ? "Private call" : "Talkgroup", U.dmr_id, U.slot);
     t48_text(s, m, y, fs, t->text, b);
@@ -808,8 +813,8 @@ static void draw_lastheard(void)
         t48_text(s, cx[0], y, fs, t->dim, "Time");
         t48_text(s, cx[1], y, fs, t->dim, "Caller");
         t48_text(s, cx[2], y, fs, t->dim, "Name");
-        t48_text(s, cx[3], y, fs, t->dim, by_call() || ysf() ? "To" : "Talkgroup");
-        t48_text(s, cx[4], y, fs, t->dim, m17() ? "CAN" : ysf() ? "DG-ID" : node_mode() ? "Codec" : "Slot");
+        t48_text(s, cx[3], y, fs, t->dim, by_call() || ysf() || ds() ? "To" : "Talkgroup");
+        t48_text(s, cx[4], y, fs, t->dim, m17() ? "CAN" : ysf() ? "DG-ID" : ds() ? "Module" : node_mode() ? "Codec" : "Slot");
         t48_text_right(s, s->w - m, y, fs, t->dim, "Length");
         y += fs->height + 6;
     }
@@ -832,6 +837,7 @@ static void draw_lastheard(void)
             if (!strncmp(d1, "Slot ", 5)) d1 += 5;
             else if (!strncmp(d1, "CAN ", 4)) d1 += 4;
             else if (!strncmp(d1, "DG-ID ", 6)) d1 += 6;
+            else if (!strncmp(d1, "Module ", 7)) d1 += 7;
             t48_text(s, cx[4], ty, fn, ink.text, d1);
         } else {
             t48_text_fit(s, cx[2], ty, s->w - cx[2] - 60, fn, ink.text, k->destination);
@@ -917,11 +923,12 @@ static void menu_rows(void)
     else if (el()) snprintf(r->sub, sizeof r->sub, "GSM, in software");
     else if (as()) snprintf(r->sub, sizeof r->sub, "G.711: none needed");
     else if (ysf() && !strcmp(U.vocoder, "ready")) snprintf(r->sub, sizeof r->sub, "Ready: AMBE+2, as DMR");
+    else if (ds() && !strcmp(U.vocoder, "ready")) snprintf(r->sub, sizeof r->sub, "Ready: at D-STAR's rate");
     else snprintf(r->sub, sizeof r->sub, "%s", !strcmp(U.vocoder, "ready") ? "Ready" : !strcmp(U.vocoder, "starting") ? "Starting" : "None found: plug in a DVstick");
     /* a memory changed on the fly (a talkgroup, a module): written over it only when asked */
     if (U.has_memory && U.modified) {
         r = &U.rows[U.nrows++]; memset(r, 0, sizeof *r); snprintf(r->title, sizeof r->title, "Save to memory %d", U.mem_number); r->value = 7;
-        snprintf(r->sub, sizeof r->sub, "Keep this %s in %s", m17() ? "module and destination" : ysf() ? "reflector" : node_mode() ? "node" : "talkgroup and slot", U.mem_name);
+        snprintf(r->sub, sizeof r->sub, "Keep this %s in %s", m17() ? "module and destination" : ysf() ? "reflector" : ds() ? "module" : node_mode() ? "node" : "talkgroup and slot", U.mem_name);
     }
 }
 
@@ -945,6 +952,13 @@ static void draw_module(void)
     module_rows();
     snprintf(what, sizeof what, "%s: OK connects on it", U.server_name);
     list_screen("Module", what, 0);
+    if (ds()) {   /* UR comes with the channel: no contacts to choose */
+        static const char *L1[] = {"Connect"};
+        static const int A1[] = {A_USE};
+        buttons(L1, A1, 1);
+        softkeys("", "", "Connect", "<x");
+        return;
+    }
     static const char *L[] = {"Contact", "Connect"};
     static const int A[] = {A_CONTACT, A_USE};
     buttons(L, A, 2);
@@ -1075,7 +1089,7 @@ static void go(enum screen sc)
 
 static void reply_to(struct call *k)
 {
-    if (k && ysf()) {   /* a reflector has one room: a reply is just talking */
+    if (k && (ysf() || ds())) {   /* a reflector module is one room: a reply is just talking */
         toast("Hold Mute to talk");
         U.sc = SC_MAIN;
         return;
@@ -1143,7 +1157,7 @@ static void act(int a)
     switch (a) {
     case A_MEMORY: go(SC_MEMORIES); break;
     case A_MODE: go(SC_SETUPS); break;
-    case A_TALKGROUP: go(m17() ? SC_MODULE : ysf() ? SC_SERVERS : SC_TALKGROUP); break;
+    case A_TALKGROUP: go(m17() || ds() ? SC_MODULE : ysf() ? SC_SERVERS : SC_TALKGROUP); break;
     case A_MODULE: go(SC_MODULE); break;
     case A_CONTACT: go(SC_TALKGROUP); break;
     case A_LASTHEARD: go(SC_LASTHEARD); break;
@@ -1244,7 +1258,7 @@ static int key(int code, int down)
         U.last_digit = 0;
         if (code == T48_KEY_LEFT && U.sel > 0) { U.sel--; return 0; }
         if (code == T48_KEY_RIGHT && U.sel + 1 < U.nrows) { U.sel++; return 0; }
-        if (soft == 0) { go(SC_TALKGROUP); return 0; }
+        if (soft == 0 && !ds()) { go(SC_TALKGROUP); return 0; }
     }
     if (U.sc == SC_TALKGROUP && !by_call()) {
         if (code >= '0' && code <= '9') {

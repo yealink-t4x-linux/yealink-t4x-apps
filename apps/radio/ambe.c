@@ -30,6 +30,8 @@
 #define F_RESET 0x33
 #define F_READY 0x39
 #define F_CHANNEL0 0x40
+/* RATEP for D-STAR: AMBE 2400 with FEC to 3600, as DVSI's manual and every D-STAR dongle have it */
+static const unsigned char RATEP_DSTAR[12] = {0x01, 0x30, 0x07, 0x63, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x48};
 #define RATE_DMR 33              /* AMBE+2, 2450 bit/s speech with FEC to 3600: DMR's */
 
 #define CONTROL_MS 1500          /* an answer to a control packet */
@@ -147,7 +149,8 @@ static void configure(struct ambe *a, long long now)
     } else {
         for (int ch = 0; ch < a->channels; ch++) {
             if (a->channels > 1) f[n++] = (unsigned char)(F_CHANNEL0 + ch);
-            f[n++] = F_RATET; f[n++] = RATE_DMR;
+            if (a->dstar) { f[n++] = F_RATEP; memcpy(f + n, RATEP_DSTAR, sizeof RATEP_DSTAR); n += (int)sizeof RATEP_DSTAR; }
+            else { f[n++] = F_RATET; f[n++] = RATE_DMR; }
             f[n++] = F_INIT; f[n++] = 3;   /* encoder and decoder */
         }
     }

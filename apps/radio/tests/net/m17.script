@@ -68,6 +68,7 @@ wait 500
 shot build/t48-m17-modes.png
 key up
 key up
+key up
 key ok
 waitlog radio: setup DMR over IP
 waitlog radio: link up

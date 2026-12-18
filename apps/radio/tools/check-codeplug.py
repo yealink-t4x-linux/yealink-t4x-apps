@@ -20,7 +20,7 @@ def validator():
     try:
         from jsonschema import Draft202012Validator
         from referencing import Registry, Resource
-        docs = [json.load(open(os.path.join(SCHEMA, n))) for n in ("codeplug-2.json", "dmr-1.json", "ysf-1.json", "m17-1.json", "echolink-1.json", "allstar-1.json")]
+        docs = [json.load(open(os.path.join(SCHEMA, n))) for n in ("codeplug-2.json", "dmr-1.json", "ysf-1.json", "dstar-1.json", "m17-1.json", "echolink-1.json", "allstar-1.json")]
         reg = Registry().with_resources([(d["$id"], Resource.from_contents(d)) for d in docs])
         return Draft202012Validator(docs[0], registry=reg)
     except (ImportError, TypeError):
@@ -81,6 +81,18 @@ def references(cp):
         call = (cp.get("station") or {}).get("callsign", "")
         if not 1 <= len(call or "") <= 10:
             out.append("station.callsign: %r does not fit YSF's ten characters" % call)
+    ds = modes.get("dstar") or {}
+    if ds.get("version") == 1:
+        kinds = {s.get("id"): s.get("module") for s in cp.get("servers") or [] if isinstance(s, dict)}
+        for ch in ds.get("channels") or []:
+            if isinstance(ch, dict) and ch.get("server") in kinds and kinds[ch["server"]] != "dstar-net":
+                out.append("modes.dstar channel %r: server %r is not a D-STAR reflector (dstar-net)" % (ch.get("id"), ch["server"]))
+        call = (cp.get("station") or {}).get("callsign", "")
+        if not 1 <= len(call or "") <= 7:
+            out.append("station.callsign: %r does not fit D-STAR's seven characters (the eighth is the module)" % call)
+        for s in cp.get("servers") or []:
+            if isinstance(s, dict) and s.get("module") == "dstar-net" and not s.get("designator"):
+                out.append("server %r: a D-STAR reflector needs its callsign in designator, as XLX123" % s.get("id"))
     el = modes.get("echolink") or {}
     if el.get("version") == 1:
         contacts = [c.get("id") for c in el.get("contacts") or [] if isinstance(c, dict)]

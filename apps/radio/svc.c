@@ -8,6 +8,9 @@
  *   - YSF over IP: the YSF reflector client (ysf.c, module "ysf-net") is
  *     the device, the same AMBE chip at the same rate the codec (V/D mode 2
  *     carries DMR's AMBE+2, repacked), and System Fusion (here) the mode;
+ *   - D-STAR over IP: the DExtra or DCS reflector client (dstar.c, module
+ *     "dstar-net") is the device, the AMBE chip at D-STAR's rate the codec,
+ *     and D-STAR (here) the mode;
  *   - M17 over IP: the reflector client (m17.c, module "m17-net") is the
  *     device, Codec2 3200 in software the codec, and M17 (here) the mode;
  *   - EchoLink: the EchoLink client (echolink.c, module "echolink-net") is
@@ -44,6 +47,7 @@
 #include "codec2.h"
 #include "codeplug.h"
 #include "dmr.h"
+#include "dstar.h"
 #include "echolink.h"
 #include "gsm.h"
 #include "ipc.h"
@@ -63,12 +67,13 @@
 #define CH_DEC ambe_dec_channel(&S.ambe)
 
 enum { P_IDLE, P_RX, P_KEYING, P_TX, P_ERROR };
-enum { SETUP_NONE, SETUP_DMR, SETUP_YSF, SETUP_M17, SETUP_EL, SETUP_AS, SETUPS };
+enum { SETUP_NONE, SETUP_DMR, SETUP_YSF, SETUP_DS, SETUP_M17, SETUP_EL, SETUP_AS, SETUPS };
 /* each setup: its device (and the module that speaks to its servers) and its mode */
 static const struct { const char *device, *server_module, *mode, *label; } setups[] = {
     {NULL, NULL, NULL, NULL},
     {"dmr-net", "mmdvm-net", "dmr", "DMR over IP"},
     {"ysf-net", "ysf-net", "ysf", "YSF over IP"},
+    {"dstar-net", "dstar-net", "dstar", "D-STAR over IP"},
     {"m17-net", "m17-net", "m17", "M17 over IP"},
     {"echolink-net", "echolink-net", "echolink", "EchoLink"},
     {"allstar-net", "allstar-net", "allstar", "AllStarLink"},
@@ -106,6 +111,8 @@ static struct {
     struct net net;
     struct m17net m17;
     struct ysfnet ysf;
+    struct dsnet ds;
+    struct ds_slow_rx ds_text;    /* D-STAR: the message of the call being heard */
     struct elnet el;
     struct asnet as;
     enum net_link link;
@@ -143,6 +150,7 @@ static struct {
         uint32_t stream;
         long long t0;             /* the frame clock: one frame each 20 ms from here */
         uint8_t q[YSF_VOICE][DMR_AMBE];   /* DMR: a burst's three frames; YSF: a frame's five */
+        int ds_seq;               /* D-STAR: the frames sent */
         int ysf_count;            /* YSF: the network's frame count, and the frame number */
         uint8_t frag[4][4];
         struct dmr_lc lc;
@@ -223,7 +231,8 @@ static int is_el(void) { return S.selected == SETUP_EL; }
 static int is_dmr(void) { return S.selected == SETUP_DMR; }
 static int is_as(void) { return S.selected == SETUP_AS; }
 static int is_ysf(void) { return S.selected == SETUP_YSF; }
-static int uses_ambe(void) { return is_dmr() || is_ysf(); }   /* the AMBE chip is the codec */
+static int is_ds(void) { return S.selected == SETUP_DS; }
+static int uses_ambe(void) { return is_dmr() || is_ysf() || is_ds(); }   /* the AMBE chip is the codec */
 
 /* an AllStarLink node as the owner knows it: the contact's name, else "Node N" */
 static void as_name(const char *node, char *buf, size_t n)
@@ -317,6 +326,27 @@ static void write_form(struct jw *w)
         jw_obj(w);
         jw_kstr(w, "id", "can"); jw_kstr(w, "label", "CAN"); jw_kstr(w, "role", "setting"); jw_kstr(w, "type", "integer");
         jw_kint(w, "min", 0); jw_kint(w, "max", 15); jw_kint(w, "value", S.m17_can);
+        jw_obj_end(w);
+        jw_arr_end(w);
+        goto functions;
+    }
+    if (is_ds()) {
+        /* UR, from the channel; the reflector module, which is part of the connection */
+        char mod[2] = {S.m17_module, 0};
+        jw_obj(w);
+        jw_kstr(w, "id", "contact"); jw_kstr(w, "label", "UR");
+        jw_kstr(w, "role", "destination"); jw_kstr(w, "type", "contact");
+        jw_key(w, "kinds"); jw_arr(w); jw_str(w, "callsign"); jw_arr_end(w);
+        jw_key(w, "value"); jw_obj(w);
+        jw_kstr(w, "kind", "callsign"); jw_kstr(w, "callsign", S.dst_call); jw_kstr(w, "name", S.dst_call);
+        jw_obj_end(w);
+        jw_obj_end(w);
+        jw_obj(w);
+        jw_kstr(w, "id", "module"); jw_kstr(w, "label", "Module"); jw_kstr(w, "role", "channel"); jw_kstr(w, "type", "choice");
+        jw_key(w, "options"); jw_arr(w);
+        for (char c = 'A'; c <= 'Z'; c++) { char o[2] = {c, 0}; jw_str(w, o); }
+        jw_arr_end(w);
+        jw_kstr(w, "value", mod);
         jw_obj_end(w);
         jw_arr_end(w);
         goto functions;
@@ -495,6 +525,27 @@ static void write_ysf_call(struct jw *w)
     jw_arr_end(w);
 }
 
+/* D-STAR: MY and its suffix, the message the slow data carried, UR */
+static void write_ds_call(struct jw *w)
+{
+    char b[64];
+    jw_key(w, "items"); jw_arr(w);
+    jw_obj(w); jw_kstr(w, "role", "source"); jw_kstr(w, "label", "Caller"); jw_kstr(w, "value", S.rx.src_call); jw_obj_end(w);
+    char text[DS_TEXT + 1];
+    ds_trim(text, S.ds_text.text, DS_TEXT);
+    if (S.ds_text.parts == 15 && text[0]) snprintf(b, sizeof b, "%s", text);
+    else if (S.rx.via[0]) snprintf(b, sizeof b, "Via %s", S.rx.via);
+    else snprintf(b, sizeof b, "D-STAR");
+    jw_obj(w); jw_kstr(w, "role", "source_detail"); jw_kstr(w, "label", "Message"); jw_kstr(w, "value", b); jw_obj_end(w);
+    jw_obj(w); jw_kstr(w, "role", "destination"); jw_kstr(w, "label", "UR"); jw_kstr(w, "value", S.rx.dst_call); jw_obj_end(w);
+    snprintf(b, sizeof b, "Call to %s", S.rx.dst_call);
+    jw_obj(w); jw_kstr(w, "role", "summary"); jw_kstr(w, "label", "Call"); jw_kstr(w, "value", b); jw_obj_end(w);
+    jw_obj(w); jw_kstr(w, "role", "detail"); jw_kstr(w, "label", "Mode"); jw_kstr(w, "value", "D-STAR"); jw_obj_end(w);
+    snprintf(b, sizeof b, "Module %c", S.m17_module);
+    jw_obj(w); jw_kstr(w, "role", "detail"); jw_kstr(w, "label", "Module"); jw_kstr(w, "value", b); jw_obj_end(w);
+    jw_arr_end(w);
+}
+
 /* EchoLink: the node is who is heard; a conference or link passes on others, whom it does not name */
 static void write_el_call(struct jw *w)
 {
@@ -559,6 +610,7 @@ static void write_call(struct jw *w, const char *state)
     jw_kstr(w, "time", b);
     if (is_m17()) { write_m17_call(w); jw_obj_end(w); return; }
     if (is_ysf()) { write_ysf_call(w); jw_obj_end(w); return; }
+    if (is_ds()) { write_ds_call(w); jw_obj_end(w); return; }
     if (is_el()) { write_el_call(w); jw_obj_end(w); return; }
     if (is_as()) { write_as_call(w); jw_obj_end(w); return; }
     contact_name(CP_PRIVATE, S.rx.src, src, sizeof src);
@@ -788,10 +840,28 @@ static void ysf_connect(struct cp_server *s)
     ysfnet_start(&S.ysf, &c, now_us());
 }
 
+static void ds_connect(struct cp_server *s)
+{
+    struct dsnet_cfg c;
+    memset(&c, 0, sizeof c);
+    snprintf(c.host, sizeof c.host, "%s", s->host);
+    c.port = s->port;
+    c.proto = s->ds_dcs ? DS_DCS : DS_DEXTRA;
+    snprintf(c.callsign, sizeof c.callsign, "%s", S.cp.callsign);
+    c.module = 'D';   /* ours, as a dongle's */
+    snprintf(c.reflector, sizeof c.reflector, "%s", s->designator[0] ? s->designator : s->ds_dcs ? "DCS000" : "XRF000");
+    c.refl_module = S.m17_module;
+    snprintf(c.text, sizeof c.text, "%s", S.cp.ds_message);
+    logf_("connecting to %s (%s:%d) as %s, %s %s module %c", s->name, s->host, s->port, c.callsign, s->ds_dcs ? "DCS" : "DExtra",
+          c.reflector, c.refl_module);
+    dsnet_start(&S.ds, &c, now_us());
+}
+
 static void link_stop(void)
 {
     net_stop(&S.net);
     ysfnet_stop(&S.ysf);
+    dsnet_stop(&S.ds);
     m17net_stop(&S.m17);
     elnet_stop(&S.el);
     asnet_stop(&S.as);
@@ -806,16 +876,18 @@ static void net_connect(void)
         /* the others' links down, then this one's */
         net_stop(&S.net);
         if (!is_ysf()) ysfnet_stop(&S.ysf);
+        if (!is_ds()) dsnet_stop(&S.ds);
         if (!is_m17()) m17net_stop(&S.m17);
         if (!is_el()) elnet_stop(&S.el);
         if (!is_as()) asnet_stop(&S.as);
         if (is_ysf()) ysf_connect(s);
+        else if (is_ds()) ds_connect(s);
         else if (is_m17()) m17_connect(s);
         else if (is_el()) el_connect(s);
         else as_connect(s);
         return;
     }
-    if (s) { ysfnet_stop(&S.ysf); m17net_stop(&S.m17); elnet_stop(&S.el); asnet_stop(&S.as); }
+    if (s) { ysfnet_stop(&S.ysf); dsnet_stop(&S.ds); m17net_stop(&S.m17); elnet_stop(&S.el); asnet_stop(&S.as); }
     if (!s) {
         link_stop();
         snprintf(S.link_code, sizeof S.link_code, "unreachable");
@@ -940,6 +1012,71 @@ static void on_ysf_packet(void *ctx, const struct ysf_packet *k)
         S.rx.noted = 1;
         logf_("call %d: %s, not heard", S.rx.id, f.dt == YSF_DT_VW ? "Voice Wide (full rate)" : f.dt == YSF_DT_VD1 ? "V/D mode 1" : "data");
     }
+}
+
+/* A D-STAR frame from the reflector: a call is a stream, from its header
+ * (DExtra's own packet, or in each of DCS's) to its last frame or a gap. Its
+ * frames go to the vocoder, at D-STAR's rate; the slow data's message is read
+ * as it comes. A stream whose header was missed is still heard, its caller unknown. */
+/* the caller, UR and RPT1 from a header */
+static void ds_names(const struct ds_frame *f)
+{
+    char my[9], sfx[5];
+    ds_trim(my, f->header.my, 8);
+    ds_trim(sfx, f->header.sfx, 4);
+    if (sfx[0]) snprintf(S.rx.src_call, sizeof S.rx.src_call, "%s/%s", my, sfx);
+    else snprintf(S.rx.src_call, sizeof S.rx.src_call, "%s", my);
+    ds_trim(S.rx.dst_call, f->header.ur, 8);
+    ds_trim(S.rx.via, f->header.rpt1, 8);
+    /* a callsign and its module, as N0TST B: the padding between them goes */
+    char *w = S.rx.via;
+    for (const char *r = S.rx.via; *r; r++) if (*r != ' ' || (w > S.rx.via && w[-1] != ' ')) *w++ = *r;
+    *w = 0;
+}
+
+static void ds_call_start(const struct ds_frame *f, long long now)
+{
+    memset(&S.rx, 0, sizeof S.rx);
+    ds_slow_reset(&S.ds_text);
+    S.rx.active = 1;
+    S.rx.id = ++S.next_call_id;
+    S.rx.stream = f->stream;
+    if (f->is_header) ds_names(f);
+    else { snprintf(S.rx.src_call, sizeof S.rx.src_call, "?"); snprintf(S.rx.dst_call, sizeof S.rx.dst_call, "CQCQCQ"); }
+    S.rx.start = S.rx.last = now;
+    play_flush();
+    send_call("start");
+    logf_("call %d: %s to %s via %s, D-STAR", S.rx.id, S.rx.src_call, S.rx.dst_call, S.rx.via[0] ? S.rx.via : "?");
+    S.status_dirty = 1;
+}
+
+static void on_ds_frame(void *ctx, const struct ds_frame *f)
+{
+    (void)ctx;
+    long long now = now_us();
+    if (S.ptt == P_KEYING || S.ptt == P_TX || S.paused) return;
+    if (S.rx.active && f->stream != S.rx.stream) {
+        if (now - S.rx.last < CALL_GAP_MS * 1000LL) return;   /* another while the call goes on: keep the call */
+        rx_end();
+    }
+    if (!S.rx.active) {
+        if (f->last) return;   /* the end of a call we never heard */
+        ds_call_start(f, now);
+    } else if (f->is_header && !strcmp(S.rx.src_call, "?")) {
+        ds_names(f);   /* a header after all: the caller named */
+        send_call("update");
+    }
+    S.rx.last = now;
+    if (!f->voice) return;   /* DExtra's header alone */
+    if (f->last) { rx_end(); return; }
+    if (f->text[0] && S.ds_text.parts != 15) {   /* DCS carries the message whole in each packet */
+        snprintf(S.ds_text.text, sizeof S.ds_text.text, "%-20.20s", f->text);
+        S.ds_text.parts = 15;
+        send_call("update");
+    }
+    if (ds_slow_add(&S.ds_text, f->seq, f->slow)) send_call("update");
+    S.rx.audio = 1;
+    if (S.ambe.state == AMBE_READY) ambe_decode(&S.ambe, CH_DEC, f->ambe);
 }
 
 /* An M17 stream packet from the reflector: a call is the packets with one
@@ -1205,12 +1342,22 @@ static void ysf_send(int fi, int end)
     S.tx.ysf_count++;
 }
 
+/* D-STAR: a voice frame, its slow data the message in turn */
+static void ds_send(const uint8_t *ambe, int last)
+{
+    uint8_t slow[DS_SLOW];
+    ds_slow_put(S.tx.ds_seq % DS_SUPER, S.cp.ds_message, slow);
+    dsnet_send_voice(&S.ds, (uint16_t)S.tx.stream, S.tx.ds_seq % DS_SUPER, last, ambe, slow);
+    S.tx.ds_seq++;
+}
+
 static void tx_terminate(void)
 {
     if (is_m17()) { m17_send_last(); return; }
     if (is_el()) { el_send_last(); return; }
     if (is_as()) { asnet_unkey(&S.as, now_us()); return; }   /* RADIO_UNKEY */
     if (is_ysf()) { ysf_send(YSF_FI_TERM, 1); return; }
+    if (is_ds()) { ds_send(ds_end_ambe, 1); return; }
     uint8_t b[DMR_BURST];
     dmr_make_lc_burst(b, &S.tx.lc, DMR_DT_TERMINATOR, 1);
     tx_send(HB_FT_DATA_SYNC, DMR_DT_TERMINATOR, b);
@@ -1241,6 +1388,11 @@ static void tx_begin(long long now)
         tx_send(HB_FT_DATA_SYNC, DMR_DT_VOICE_HEADER, b);
     } else if (is_ysf()) {
         ysf_send(YSF_FI_HEADER, 0);
+    } else if (is_ds()) {
+        struct ds_header h;
+        S.tx.stream = (S.tx.stream & 0xFFFF) ? S.tx.stream & 0xFFFF : 1;
+        dsnet_tx_header(&S.ds, S.dst_call, S.cp.ds_suffix, &h);
+        dsnet_send_header(&S.ds, (uint16_t)S.tx.stream, &h);
     }
     int tone = !strcmp(S.cp.tx_audio, "tone");
     cap_start(tone);
@@ -1258,6 +1410,7 @@ static void tx_begin(long long now)
     else if (is_el()) logf_("keying: %s to %s", S.cp.callsign, S.dst_call);
     else if (is_as()) logf_("keying: %s to node %s", S.cp.callsign, S.dst_call);
     else if (is_ysf()) logf_("keying: %s to ALL, DG-ID %d, YSF", S.cp.callsign, S.ysf_dg);
+    else if (is_ds()) logf_("keying: %s to %s, module %c, D-STAR", S.cp.callsign, S.dst_call, S.m17_module);
     else logf_("keying: %u to %s%u slot %d", S.cp.dmr_id, S.kind == CP_PRIVATE ? "private " : "TG ", S.dmr_id, S.slot);
 }
 
@@ -1267,7 +1420,7 @@ static void tx_release(void)
     if (S.ptt != P_KEYING && S.ptt != P_TX) return;
     if (S.ptt == P_KEYING) {   /* nothing has gone yet but the header (DMR) */
         tx_stop_audio();
-        if (is_dmr() || is_ysf()) tx_terminate();
+        if (is_dmr() || is_ysf() || is_ds()) tx_terminate();
         S.ptt = P_RX;
         S.status_dirty = 1;
         return;
@@ -1299,7 +1452,7 @@ static void tx_force_end(const char *code, const char *text)
 {
     if (S.ptt != P_KEYING && S.ptt != P_TX) return;
     tx_stop_audio();
-    if (S.link == NET_UP && (is_dmr() || is_ysf() || S.ptt == P_TX)) tx_terminate();
+    if (S.link == NET_UP && (is_dmr() || is_ysf() || is_ds() || S.ptt == P_TX)) tx_terminate();
     S.ptt = S.selected ? P_RX : P_IDLE;
     S.tx.ending = 0;
     S.need_release = 1;
@@ -1384,6 +1537,12 @@ static void on_bits(void *ctx, int ch, const uint8_t *bits)
     (void)ctx;
     if (ch != CH_ENC || (S.ptt != P_KEYING && S.ptt != P_TX)) return;
     S.tx.pending--;
+    if (is_ds()) {   /* each frame as it comes, 20 ms apart */
+        ds_send(bits, 0);
+        S.tx.bursts++;
+        tx_confirmed();
+        return;
+    }
     memcpy(S.tx.q[S.tx.qn++], bits, DMR_AMBE);
     if (is_ysf()) {
         if (S.tx.qn == YSF_VOICE) {   /* five to a frame */
@@ -1411,7 +1570,7 @@ static void on_ambe_state(void *ctx, enum ambe_state st, const char *why)
 {
     (void)ctx;
     logf_("vocoder %s (%s)", ambe_state_name(st), why ? why : "");
-    if (st == AMBE_READY) logf_("vocoder %s %s, %d channels", S.ambe.product, S.ambe.version, S.ambe.channels);
+    if (st == AMBE_READY) logf_("vocoder %s %s, %d channels, %s", S.ambe.product, S.ambe.version, S.ambe.channels, S.ambe.dstar ? "D-STAR" : "AMBE+2");
     if (st == AMBE_FAILED) {
         if (S.ptt == P_KEYING || S.ptt == P_TX) tx_force_end("vocoder_missing", "Vocoder missing");
         codec_close(3000);
@@ -1440,6 +1599,7 @@ static void codec_net(struct cp_device *d, long long now)
         return;
     }
     S.ambe_fd = fd;
+    S.ambe.dstar = is_ds();
     ambe_start_net(&S.ambe, fd);
     logf_("vocoder: AMBEserver %s:%s", d->host, port);
     S.status_dirty = 1;
@@ -1466,7 +1626,7 @@ static void codec_want(long long now)
 
 static int setup_of_mode(const char *mode)
 {
-    return !strcmp(mode, "m17") ? SETUP_M17 : !strcmp(mode, "dmr") ? SETUP_DMR : !strcmp(mode, "ysf") ? SETUP_YSF : !strcmp(mode, "echolink") ? SETUP_EL
+    return !strcmp(mode, "m17") ? SETUP_M17 : !strcmp(mode, "dmr") ? SETUP_DMR : !strcmp(mode, "ysf") ? SETUP_YSF : !strcmp(mode, "dstar") ? SETUP_DS : !strcmp(mode, "echolink") ? SETUP_EL
          : !strcmp(mode, "allstar") ? SETUP_AS : SETUP_NONE;
 }
 
@@ -1488,7 +1648,7 @@ static void apply_memory(struct cp_memory *m)
     S.kind = m->kind;
     S.dmr_id = m->dmr_id;
     S.slot = m->slot == 2 ? 2 : 1;
-    int module_changed = (is_m17() && S.m17_module != m->module) || ((is_el() || is_as()) && strcmp(S.dst_call, m->callsign));
+    int module_changed = ((is_m17() || is_ds()) && S.m17_module != m->module) || ((is_el() || is_as()) && strcmp(S.dst_call, m->callsign));
     snprintf(S.dst_call, sizeof S.dst_call, "%s", m->callsign);
     S.m17_module = m->module;
     S.m17_can = m->can;
@@ -1543,7 +1703,7 @@ static void select_setup(int setup, struct cp_memory *want)
     S.m17_module = 'A';
     selecting = 1;
     if (m) apply_memory(m);
-    else { S.memory = 0; S.kind = CP_GROUP; S.dmr_id = 9; S.slot = 2; snprintf(S.dst_call, sizeof S.dst_call, "%s", setup == SETUP_EL || setup == SETUP_AS ? "" : "ALL"); S.m17_can = 0; S.ysf_dg = 0; }
+    else { S.memory = 0; S.kind = CP_GROUP; S.dmr_id = 9; S.slot = 2; snprintf(S.dst_call, sizeof S.dst_call, "%s", setup == SETUP_EL || setup == SETUP_AS ? "" : setup == SETUP_DS ? "CQCQCQ" : "ALL"); S.m17_can = 0; S.ysf_dg = 0; }
     selecting = 0;
     S.revision++;
     S.port_next = 0;
@@ -1660,14 +1820,15 @@ static void list_items(long long seq, const char *src, int offset, int count)
             jw_obj_end(&w);
         }
     } else if (!strcmp(src, "modules")) {
-        static const char *m[14][4] = {{"mmdvm-net", "MMDVM network", "device", "0.1.0"}, {"ambe", "AMBE vocoder", "device", "0.1.0"},
+        static const char *m[16][4] = {{"mmdvm-net", "MMDVM network", "device", "0.1.0"}, {"ambe", "AMBE vocoder", "device", "0.1.0"},
                                       {"dmr", "DMR", "mode", "0.1.0"}, {"m17-net", "M17 reflector", "device", "0.3.0"},
                                       {"codec2", "Codec2 3200, in software", "codec", "0.3.0"}, {"m17", "M17", "mode", "0.3.0"},
                                       {"echolink-net", "EchoLink", "device", "0.4.0"}, {"gsm", "GSM 06.10, in software", "codec", "0.4.0"},
                                       {"echolink", "EchoLink", "mode", "0.4.0"}, {"allstar-net", "AllStarLink, as an app", "device", "0.5.0"},
                                       {"g711", "G.711", "codec", "0.5.0"}, {"allstar", "AllStarLink", "mode", "0.5.0"},
-                                      {"ysf-net", "YSF reflector", "device", "0.6.0"}, {"ysf", "System Fusion, V/D mode 2", "mode", "0.6.0"}};
-        total = 14;
+                                      {"ysf-net", "YSF reflector", "device", "0.6.0"}, {"ysf", "System Fusion, V/D mode 2", "mode", "0.6.0"},
+                                      {"dstar-net", "D-STAR reflector, DExtra or DCS", "device", "0.7.0"}, {"dstar", "D-STAR", "mode", "0.7.0"}};
+        total = 16;
         for (int i = offset; i < total && i < offset + count; i++) {
             jw_obj(&w);
             jw_kstr(&w, "name", m[i][0]); jw_kstr(&w, "label", m[i][1]); jw_kstr(&w, "role", m[i][2]);
@@ -1708,6 +1869,7 @@ static void list_items(long long seq, const char *src, int offset, int count)
             char d[64];
             if (!strcmp(m->mode, "m17")) snprintf(d, sizeof d, "To %s, module %c%s", m->callsign, m->module, m->can ? ", CAN set" : "");
             else if (!strcmp(m->mode, "echolink") || !strcmp(m->mode, "allstar")) snprintf(d, sizeof d, "Node %s", m->callsign);
+            else if (!strcmp(m->mode, "dstar")) { if (strcmp(m->callsign, "CQCQCQ")) snprintf(d, sizeof d, "To %s, module %c", m->callsign, m->module); else snprintf(d, sizeof d, "Module %c", m->module); }
             else if (!strcmp(m->mode, "ysf")) { if (m->dg_id) snprintf(d, sizeof d, "To ALL, DG-ID %d", m->dg_id); else snprintf(d, sizeof d, "To ALL"); }
             else snprintf(d, sizeof d, "%s %u, slot %d", m->kind == CP_PRIVATE ? "Private" : "TG", m->dmr_id, m->slot);
             jw_obj(&w);
@@ -1716,6 +1878,8 @@ static void list_items(long long seq, const char *src, int offset, int count)
             jw_kbool(&w, "active", m->number == S.memory);
             jw_obj_end(&w);
         }
+    } else if (!strcmp(src, "contacts") && (is_ysf() || is_ds())) {
+        total = 0;   /* none: ALL, or UR from the channel */
     } else if (!strcmp(src, "contacts") && is_m17()) {
         total = S.cp.nm17_contacts;
         for (int i = offset; i < total && i < offset + count; i++) {
@@ -1931,7 +2095,7 @@ static void ui_message(char *line, size_t len)
                 S.modified = 1;
                 if (!S.paused) net_connect();   /* another node: another call */
             }
-        } else if (is_m17() && !strcmp(field, "module")) {
+        } else if ((is_m17() || is_ds()) && !strcmp(field, "module")) {
             char mod[4] = "";
             if (!t48_json_str(v, e, mod, sizeof mod) || mod[0] < 'A' || mod[0] > 'Z' || mod[1]) { nak(seq, "invalid_value", "A to Z"); return; }
             ack(seq);
@@ -1983,6 +2147,7 @@ static void ui_message(char *line, size_t len)
             snprintf(m->server, sizeof m->server, "%s", is_dmr() ? "" : S.server);
             if (is_m17()) S.cp.has_m17 = 1;
             if (is_ysf()) S.cp.has_ysf = 1;
+            if (is_ds()) S.cp.has_ds = 1;
             if (is_el()) S.cp.has_el = 1;
             if (is_as()) S.cp.has_as = 1;
             if (!jr_str(line, e, "name", m->name, sizeof m->name)) snprintf(m->name, sizeof m->name, "Memory %lld", number);
@@ -2053,6 +2218,7 @@ static void host_message(char *line, size_t len)
         S.port_pending = 0;
         if (jr_bool_or(line, e, "ok", 0) && fd >= 0) {
             S.ambe_fd = fd;
+            S.ambe.dstar = is_ds();
             ambe_start(&S.ambe, fd);
             logf_("vocoder port open");
         } else {
@@ -2096,6 +2262,9 @@ int svc_main(int ui_fd, int host_fd, const char *codeplug_path)
     net_init(&S.net);
     S.net.on_link = on_link;
     S.net.on_dmrd = on_dmrd;
+    dsnet_init(&S.ds);
+    S.ds.on_link = on_link;
+    S.ds.on_frame = on_ds_frame;
     ysfnet_init(&S.ysf);
     S.ysf.on_link = on_link;
     S.ysf.on_packet = on_ysf_packet;
@@ -2116,12 +2285,13 @@ int svc_main(int ui_fd, int host_fd, const char *codeplug_path)
     volume_tell();
 
     for (;;) {
-        struct pollfd p[7 + ELNET_FDS + ASNET_FDS];
-        int n = 0, ni = -1, yi = -1, mi = -1, ai = -1, wi = -1, ei, en, si, sn;
+        struct pollfd p[8 + ELNET_FDS + ASNET_FDS];
+        int n = 0, ni = -1, yi = -1, di = -1, mi = -1, ai = -1, wi = -1, ei, en, si, sn;
         p[n++] = (struct pollfd){S.ui.fd, POLLIN, 0};
         p[n++] = (struct pollfd){S.host.fd, POLLIN, 0};
         if (net_fd(&S.net) >= 0) { ni = n; p[n++] = (struct pollfd){net_fd(&S.net), POLLIN, 0}; }
         if (ysfnet_fd(&S.ysf) >= 0) { yi = n; p[n++] = (struct pollfd){ysfnet_fd(&S.ysf), POLLIN, 0}; }
+        if (dsnet_fd(&S.ds) >= 0) { di = n; p[n++] = (struct pollfd){dsnet_fd(&S.ds), POLLIN, 0}; }
         if (m17net_fd(&S.m17) >= 0) { mi = n; p[n++] = (struct pollfd){m17net_fd(&S.m17), POLLIN, 0}; }
         if (S.ambe_fd >= 0) { ai = n; p[n++] = (struct pollfd){S.ambe_fd, POLLIN, 0}; }
         if (S.cp_watch >= 0) { wi = n; p[n++] = (struct pollfd){S.cp_watch, POLLIN, 0}; }
@@ -2149,6 +2319,7 @@ int svc_main(int ui_fd, int host_fd, const char *codeplug_path)
         }
         if (ni >= 0 && (p[ni].revents & (POLLIN | POLLERR))) net_read(&S.net, now);
         if (yi >= 0 && (p[yi].revents & (POLLIN | POLLERR))) ysfnet_read(&S.ysf, now);
+        if (di >= 0 && (p[di].revents & (POLLIN | POLLERR))) dsnet_read(&S.ds, now);
         if (mi >= 0 && (p[mi].revents & (POLLIN | POLLERR))) m17net_read(&S.m17, now);
         if (en) elnet_events(&S.el, p + ei, en, now);
         if (sn) asnet_events(&S.as, p + si, sn, now);
@@ -2157,6 +2328,7 @@ int svc_main(int ui_fd, int host_fd, const char *codeplug_path)
         }
         net_tick(&S.net, now);
         ysfnet_tick(&S.ysf, now);
+        dsnet_tick(&S.ds, now);
         m17net_tick(&S.m17, now);
         elnet_tick(&S.el, now);
         asnet_tick(&S.as, now);

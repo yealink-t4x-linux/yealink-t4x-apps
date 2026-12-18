@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:yealink-t48s:radio:dstar:1",
+  "title": "Radio code plug, D-STAR section version 1",
+  "description": "modes.dstar in a code plug of format version 2: D-STAR through a reflector, over DExtra or DCS (the server's protocol). MY is station.callsign, up to 7 characters. Keys not described here are allowed and must be kept. See README.md beside this file.",
+  "type": "object",
+  "required": ["version"],
+  "properties": {
+    "version": { "const": 1, "description": "This section's own version. A newer one is kept whole and not used." },
+    "message": { "type": "string", "maxLength": 20, "description": "The text message sent in the slow data, and in DCS's packets." },
+    "suffix": { "type": "string", "maxLength": 4, "description": "MY's suffix, as T48." },
+    "channels": {
+      "type": "array",
+      "description": "The app uses channels that go through a server (module dstar-net) to a reflector module, up to 100 channels of every mode together; the rest are kept, and their numbers and ids stay taken.",
+      "items": { "$ref": "#/$defs/channel" }
+    }
+  },
+  "$defs": {
+    "channel": {
+      "allOf": [{ "$ref": "urn:yealink-t48s:radio:codeplug:2#/$defs/channel_base" }],
+      "type": "object",
+      "required": ["reflector_module"],
+      "properties": {
+        "reflector_module": { "type": "string", "pattern": "^[A-Z]$", "description": "The reflector's module. Part of the connection, so changing channel connects again." },
+        "ur": { "type": "string", "maxLength": 8, "default": "CQCQCQ", "description": "UR, who the call is for. CQCQCQ on a reflector." }
+      }
+    }
+  }
+}

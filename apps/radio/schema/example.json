@@ -6,6 +6,7 @@
   "devices": [
     { "id": "dmr-net", "name": "DMR network", "module": "mmdvm-net", "server": "xlx" },
     { "id": "ysf-net", "name": "YSF network", "module": "ysf-net", "server": "ysf-ref" },
+    { "id": "dstar-net", "name": "D-STAR network", "module": "dstar-net", "server": "xlx-dstar" },
     { "id": "m17-net", "name": "M17 network", "module": "m17-net", "server": "m17-ref" },
     { "id": "echolink-net", "name": "EchoLink", "module": "echolink-net", "server": "echolink" },
     { "id": "allstar-net", "name": "AllStarLink", "module": "allstar-net", "server": "allstar" },
@@ -15,6 +16,8 @@
     { "id": "xlx", "name": "XLX reflector", "module": "mmdvm-net", "host": "xlx.example.org", "port": 62030, "password": "passw0rd" },
     { "id": "master", "name": "DMR master", "module": "mmdvm-net", "host": "master.example.net", "port": 62031, "password": "passw0rd", "options": "TS2=2350;" },
     { "id": "ysf-ref", "name": "YSF reflector", "module": "ysf-net", "host": "ysf.example.org", "port": 42000 },
+    { "id": "xlx-dstar", "name": "XLX reflector, D-STAR", "module": "dstar-net", "host": "xlx.example.org", "port": 30001, "designator": "XLX123", "protocol": "dextra" },
+    { "id": "dcs-ref", "name": "DCS reflector", "module": "dstar-net", "host": "dcs.example.org", "designator": "DCS001", "protocol": "dcs" },
     { "id": "m17-ref", "name": "M17 reflector", "module": "m17-net", "host": "m17.example.org", "port": 17000, "designator": "M17-XYZ" },
     { "id": "echolink", "name": "EchoLink", "module": "echolink-net", "host": "servers.echolink.org", "port": 5200, "password": "passw0rd" },
     { "id": "allstar", "name": "AllStarLink", "module": "allstar-net", "host": "api.allstarlink.org", "password": "passw0rd" }
@@ -43,6 +46,15 @@
       "channels": [
         { "id": "ysf", "number": 13, "name": "YSF reflector", "server": "ysf-ref" },
         { "id": "ysf-dg", "number": 14, "name": "YSF, DG-ID 20", "server": "ysf-ref", "dg_id": 20 }
+      ]
+    },
+    "dstar": {
+      "version": 1,
+      "message": "Yealink T48S radio",
+      "suffix": "T48",
+      "channels": [
+        { "id": "xlx-c", "number": 15, "name": "XLX123 C", "server": "xlx-dstar", "reflector_module": "C" },
+        { "id": "dcs-a", "number": 16, "name": "DCS001 A", "server": "dcs-ref", "reflector_module": "A" }
       ]
     },
     "m17": {

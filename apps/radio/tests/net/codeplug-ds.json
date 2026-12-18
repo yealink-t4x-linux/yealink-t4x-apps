@@ -1,0 +1,35 @@
+{
+  "format": "radio-codeplug",
+  "version": 2,
+  "station": { "callsign": "N0CALL" },
+  "settings": { "tx_timeout": 180, "tx_audio": "tone", "channel": "ds-c" },
+  "devices": [
+    { "id": "dmr-net", "name": "DMR network", "module": "mmdvm-net", "server": "test" },
+    { "id": "dstar-net", "name": "D-STAR network", "module": "dstar-net", "server": "xlx-dextra" },
+    { "id": "codec", "name": "Vocoder", "module": "ambe", "connection": { "type": "usb", "vid": 1027, "pid": 24597 } }
+  ],
+  "servers": [
+    { "id": "test", "name": "Test master", "module": "mmdvm-net", "host": "127.0.0.1", "port": @PORT@, "password": "passw0rd" },
+    { "id": "xlx-dextra", "name": "Test XLX", "module": "dstar-net", "host": "127.0.0.1", "port": @DSXPORT@, "designator": "XLX000", "protocol": "dextra" },
+    { "id": "xlx-dcs", "name": "Test XLX, DCS", "module": "dstar-net", "host": "127.0.0.1", "port": @DSDPORT@, "designator": "XLX000", "protocol": "dcs" }
+  ],
+  "modes": {
+    "dmr": {
+      "version": 1,
+      "radio_id": 1234567,
+      "contacts": [ { "id": "tg-parrot", "name": "Parrot", "call": "group", "number": 9990 } ],
+      "channels": [ { "id": "parrot", "number": 1, "name": "Parrot", "server": "test", "slot": 2, "contact": "tg-parrot" } ]
+    },
+    "dstar": {
+      "version": 1,
+      "message": "T48 Radio test",
+      "suffix": "T48",
+      "channels": [
+        { "id": "ds-c", "number": 31, "name": "XLX000 C", "server": "xlx-dextra", "reflector_module": "C" },
+        { "id": "ds-parrot", "number": 32, "name": "XLX000 parrot", "server": "xlx-dextra", "reflector_module": "Z" },
+        { "id": "ds-dcs", "number": 33, "name": "XLX000 C over DCS", "server": "xlx-dcs", "reflector_module": "C" },
+        { "id": "ds-dcs-parrot", "number": 34, "name": "DCS parrot", "server": "xlx-dcs", "reflector_module": "Z" }
+      ]
+    }
+  }
+}

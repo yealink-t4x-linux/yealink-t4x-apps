@@ -3,7 +3,9 @@
  * serial port, as in a DVstick 30 or 33. Non-blocking: feed it what the port
  * says with ambe_read() and call ambe_tick() now and then; results come back
  * through callbacks. Channel data is the 72-bit AMBE+2 frame of DMR (rate 33,
- * with FEC), as it is carried in a DMR voice burst.
+ * with FEC), as it is carried in a DMR voice burst (and, repacked, in YSF);
+ * or, with dstar set before starting, D-STAR's 72-bit AMBE (2400 bit/s with
+ * FEC to 3600), set with RATEP as DVSI's manual gives it.
  *
  * The chip answers every packet in the order it was sent, one channel at a
  * time, so a frame sent for encoding or decoding comes back as one result.
@@ -34,6 +36,7 @@ struct ambe {
     enum ambe_state state;
     int channels;                  /* 3 for an AMBE-3003, 1 for an AMBE-3000 */
     int net;                       /* an AMBEserver over UDP, not a serial port */
+    int dstar;                     /* D-STAR's rate, not DMR's: set before starting */
     long long last_tx;             /* when a packet last went: an idle AMBEserver is asked something */
     char product[24], version[64];
     long long deadline_us;         /* the answer to the last control packet is due */

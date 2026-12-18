@@ -453,6 +453,44 @@ static void test_ysf(void)
     free(cp);
 }
 
+static const char DS[] =
+    "{ \"format\": \"radio-codeplug\", \"version\": 2,\n"
+    "  \"station\": { \"callsign\": \"N0CALL\" },\n"
+    "  \"servers\": [ { \"id\": \"xlx\", \"module\": \"dstar-net\", \"host\": \"xlx.example.org\", \"designator\": \"XLX123\" },\n"
+    "                 { \"id\": \"dcs\", \"module\": \"dstar-net\", \"host\": \"dcs.example.org\", \"designator\": \"DCS001\" } ],\n"
+    "  \"modes\": { \"dstar\": { \"version\": 1, \"message\": \"Hello there\", \"suffix\": \"T48\", \"note\": \"kept\",\n"
+    "    \"channels\": [ { \"id\": \"d1\", \"number\": 51, \"name\": \"XLX C\", \"server\": \"xlx\", \"reflector_module\": \"C\" },\n"
+    "                    { \"id\": \"d2\", \"number\": 52, \"name\": \"DCS A\", \"server\": \"dcs\", \"reflector_module\": \"A\", \"ur\": \"n0abc\" },\n"
+    "                    { \"id\": \"d3\", \"number\": 53, \"name\": \"No module\", \"server\": \"xlx\" } ] } } }\n";
+
+static void test_dstar(void)
+{
+    struct codeplug *cp = calloc(1, sizeof *cp);
+    char err[128] = "";
+    put("ds.json", DS);
+    CHECK(cp_load(cp, path("ds.json"), err, sizeof err) == 0, "a D-STAR section loads: %s", err);
+    const struct cp_memory *m = cp_memory_number(cp, 51), *m2 = cp_memory_number(cp, 52);
+    CHECK(m && !strcmp(m->mode, "dstar") && m->module == 'C' && !strcmp(m->callsign, "CQCQCQ"), "channel 51: module C, UR CQCQCQ");
+    CHECK(m2 && m2->module == 'A' && !strcmp(m2->callsign, "N0ABC"), "channel 52: UR upper case");
+    CHECK(!cp_memory_number(cp, 53) && cp_number_taken(cp, 53), "a channel with no module: kept, not used");
+    CHECK(!cp->servers[0].ds_dcs && cp->servers[0].port == 30001, "XLX: DExtra on 30001 by default");
+    CHECK(cp->servers[1].ds_dcs && cp->servers[1].port == 30051, "DCS001: DCS on 30051 by default");
+    CHECK(!strcmp(cp->ds_message, "Hello there") && !strcmp(cp->ds_suffix, "T48"), "the message and suffix");
+    CHECK(cp_save(cp, path("ds.json")) == 0, "saved");
+    const char *out = get("ds.json");
+    const char *kept[] = {"\"dstar\":{\"version\":1,\"message\":\"Hello there\",\"suffix\":\"T48\"",
+                          "\"id\":\"d1\",\"number\":51,\"name\":\"XLX C\",\"server\":\"xlx\",\"reflector_module\":\"C\"}",
+                          "\"reflector_module\":\"A\",\"ur\":\"N0ABC\"", "\"id\": \"d3\"", "\"note\":\"kept\"",
+                          "\"designator\":\"XLX123\",\"protocol\":\"dextra\"", "\"designator\":\"DCS001\",\"protocol\":\"dcs\"", NULL};
+    for (const char **q = kept; *q; q++) CHECK(strstr(out, *q) != NULL, "kept on save: %s", *q);
+    put("ds9.json", "{ \"format\": \"radio-codeplug\", \"version\": 2, \"modes\": { \"dstar\": { \"version\": 9,"
+                    " \"channels\": [ { \"id\": \"x\", \"number\": 4 } ] } } }");
+    CHECK(cp_load(cp, path("ds9.json"), err, sizeof err) == 0 && cp->nmemories == 0 && cp_number_taken(cp, 4) &&
+          !strcmp(cp->note, "D-STAR is from a newer Radio: not shown"), "a newer D-STAR section: kept, not used");
+    cp_free(cp);
+    free(cp);
+}
+
 int main(void)
 {
     snprintf(dir, sizeof dir, "/tmp/test_codeplug.XXXXXX");
@@ -464,6 +502,7 @@ int main(void)
     test_echolink();
     test_allstar();
     test_ysf();
+    test_dstar();
     char cmd[300];
     snprintf(cmd, sizeof cmd, "rm -rf %s", dir);
     if (system(cmd)) { /* a temporary folder left behind */ }
