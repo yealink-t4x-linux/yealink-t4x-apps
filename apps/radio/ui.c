@@ -134,6 +134,7 @@ static void send_obj(struct jw *w)
 #define SEND() do { jw_obj_end(&w_); send_obj(&w_); } while (0)
 
 static void req_list_refresh(const char *src) { REQ("list"); jw_kstr(&w_, "source", src); jw_kint(&w_, "offset", 0); jw_kint(&w_, "count", LISTMAX); jw_kbool(&w_, "refresh", 1); SEND(); }
+static void req_list_from(const char *src, int offset) { REQ("list"); jw_kstr(&w_, "source", src); jw_kint(&w_, "offset", offset); jw_kint(&w_, "count", LISTMAX - offset); SEND(); }
 static void req_list(const char *src) { REQ("list"); jw_kstr(&w_, "source", src); jw_kint(&w_, "offset", 0); jw_kint(&w_, "count", LISTMAX); SEND(); }
 static void req_ptt(const char *st) { REQ("ptt"); jw_kstr(&w_, "state", st); SEND(); }
 static void req_recall(int n) { REQ("recall"); jw_kint(&w_, "number", n); SEND(); }
@@ -364,8 +365,12 @@ static void read_items(const char *m, const char *e)
         if (dev[0]) req_select(dev, mode);
         if (U.sc != SC_SETUPS) return;
     }
+    /* an answer that did not hold every item goes on from where it stopped */
+    int offset = (int)jr_int_or(m, e, "offset", 0), total = (int)jr_int_or(m, e, "total", 0);
     int keep_sel = U.nrows > 0;
-    U.nrows = 0;
+    if (offset == 0 || offset != U.nrows) U.nrows = 0;
+    else keep_sel = 1;
+    int before = U.nrows;
     for (const char *v = t48_json_first(t48_json_get(m, e, "items"), e); v && U.nrows < LISTMAX; v = t48_json_next(v, e)) {
         struct row *r = &U.rows[U.nrows++];
         memset(r, 0, sizeof *r);
@@ -421,6 +426,7 @@ static void read_items(const char *m, const char *e)
         }
     }
     if (U.sel >= U.nrows) U.sel = U.nrows ? U.nrows - 1 : 0;
+    if (U.nrows > before && U.nrows < total && U.nrows < LISTMAX) req_list_from(src, U.nrows);
 }
 
 static void draw(void);

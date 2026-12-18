@@ -277,6 +277,16 @@ static int server_fits(int setup, const struct cp_server *s)
     return !strcmp(s->module, setups[setup].server_module);
 }
 
+/* a setup can be chosen: a server for it in the code plug, or for an SDR
+ * receiver a public list to choose one from */
+static int setup_available(int setup)
+{
+    for (int k = 0; k < S.cp.nservers; k++) if (server_fits(setup, &S.cp.servers[k])) return 1;
+    if (setup == SETUP_SDR && (!S.cp.sdr_directory_set || S.cp.sdr_directory[0]))
+        for (int i = 0; sdr_service_at(i); i++) if (sdr_service_at(i)->list) return 1;
+    return 0;
+}
+
 /* an AllStarLink node as the owner knows it: the contact's name, else "Node N" */
 static void as_name(const char *node, char *buf, size_t n)
 {
@@ -2120,6 +2130,11 @@ static int busy_tx(long long seq)
 
 static const char *line_now, *line_end;   /* the request being answered, for its other members */
 
+/* A list is answered in one message: items go in while there is room for
+ * another and the end, and "total" says how many there are, so a UI asks
+ * again from where the answer stopped. */
+#define ROOM(w) ((w).n + 900 < (w).cap)
+
 static void list_items(long long seq, const char *src, int offset, int count)
 {
     struct jw w;
@@ -2133,9 +2148,8 @@ static void list_items(long long seq, const char *src, int offset, int count)
         struct cp_memory *last = cp_memory_number(&S.cp, S.cp.memory);
         int pref = last ? setup_of_mode(last->mode) : SETUP_DMR;
         total = SETUPS - 1;
-        for (int i = offset; i < total && i < offset + count; i++) {
-            int setup = i + 1, avail = 0;
-            for (int k = 0; k < S.cp.nservers; k++) avail |= server_fits(setup, &S.cp.servers[k]);
+        for (int i = offset; i < total && i < offset + count && ROOM(w); i++) {
+            int setup = i + 1, avail = setup_available(setup);
             jw_obj(&w);
             jw_kstr(&w, "device", setups[setup].device); jw_kstr(&w, "mode", setups[setup].mode); jw_kstr(&w, "label", setups[setup].label);
             jw_kbool(&w, "available", avail);
@@ -2155,7 +2169,7 @@ static void list_items(long long seq, const char *src, int offset, int count)
                                       {"dstar-net", "D-STAR reflector, DExtra or DCS", "device", "0.7.0"}, {"dstar", "D-STAR", "mode", "0.7.0"},
                                       {"ubersdr", "UberSDR receiver", "device", "0.8.0"}, {"sdr", "SDR receiver, receive only", "mode", "0.8.0"}};
         total = 18;
-        for (int i = offset; i < total && i < offset + count; i++) {
+        for (int i = offset; i < total && i < offset + count && ROOM(w); i++) {
             jw_obj(&w);
             jw_kstr(&w, "name", m[i][0]); jw_kstr(&w, "label", m[i][1]); jw_kstr(&w, "role", m[i][2]);
             jw_kstr(&w, "version", m[i][3]);
@@ -2173,7 +2187,7 @@ static void list_items(long long seq, const char *src, int offset, int count)
         pthread_mutex_lock(&S.dir.lock);
         int nd = S.dir_busy ? 0 : S.dir.n;
         total = nc + nd;
-        for (int i = offset; i < total && i < offset + count; i++) {
+        for (int i = offset; i < total && i < offset + count && ROOM(w); i++) {
             char id[CP_ID], detail[160];
             const char *name, *host = "";
             int port = 0, avail = 1, nfree = -1;
@@ -2217,7 +2231,7 @@ static void list_items(long long seq, const char *src, int offset, int count)
         total = 0;
         for (int i = 0; i < S.cp.nservers; i++)
             if (!S.selected || server_fits(S.selected, &S.cp.servers[i])) shown[total++] = i;
-        for (int i = offset; i < total && i < offset + count; i++) {
+        for (int i = offset; i < total && i < offset + count && ROOM(w); i++) {
             struct cp_server *s = &S.cp.servers[shown[i]];
             int active = !strcmp(s->id, S.server);
             jw_obj(&w);
@@ -2237,7 +2251,7 @@ static void list_items(long long seq, const char *src, int offset, int count)
         /* the setup's own: one of the other mode is recalled by its number */
         static struct cp_memory sorted[CP_MEMORIES];
         total = setup_memories(S.selected ? S.selected : SETUP_DMR, sorted);
-        for (int i = offset; i < total && i < offset + count; i++) {
+        for (int i = offset; i < total && i < offset + count && ROOM(w); i++) {
             struct cp_memory *m = &sorted[i];
             char d[64];
             if (!strcmp(m->mode, "m17")) snprintf(d, sizeof d, "To %s, module %c%s", m->callsign, m->module, m->can ? ", CAN set" : "");
@@ -2263,7 +2277,7 @@ static void list_items(long long seq, const char *src, int offset, int count)
         total = 0;   /* none: ALL, or UR from the channel */
     } else if (!strcmp(src, "contacts") && is_m17()) {
         total = S.cp.nm17_contacts;
-        for (int i = offset; i < total && i < offset + count; i++) {
+        for (int i = offset; i < total && i < offset + count && ROOM(w); i++) {
             struct cp_m17_contact *c = &S.cp.m17_contacts[i];
             jw_obj(&w);
             jw_kstr(&w, "id", c->id); jw_kstr(&w, "name", c->name);
@@ -2272,7 +2286,7 @@ static void list_items(long long seq, const char *src, int offset, int count)
         }
     } else if (!strcmp(src, "contacts") && is_as()) {
         total = S.cp.nas_contacts;
-        for (int i = offset; i < total && i < offset + count; i++) {
+        for (int i = offset; i < total && i < offset + count && ROOM(w); i++) {
             struct cp_as_contact *c = &S.cp.as_contacts[i];
             jw_obj(&w);
             jw_kstr(&w, "id", c->id); jw_kstr(&w, "name", c->name);
@@ -2282,7 +2296,7 @@ static void list_items(long long seq, const char *src, int offset, int count)
         }
     } else if (!strcmp(src, "contacts") && is_el()) {
         total = S.cp.nel_contacts;
-        for (int i = offset; i < total && i < offset + count; i++) {
+        for (int i = offset; i < total && i < offset + count && ROOM(w); i++) {
             struct cp_el_contact *c = &S.cp.el_contacts[i];
             jw_obj(&w);
             jw_kstr(&w, "id", c->id); jw_kstr(&w, "name", c->name);
@@ -2308,7 +2322,7 @@ static void list_items(long long seq, const char *src, int offset, int count)
             }
             if (here || !used) shown[total++] = i;
         }
-        for (int i = offset; i < total && i < offset + count; i++) {
+        for (int i = offset; i < total && i < offset + count && ROOM(w); i++) {
             struct cp_contact *c = &S.cp.contacts[shown[i]];
             jw_obj(&w);
             jw_kstr(&w, "id", c->id); jw_kstr(&w, "name", c->name);
@@ -2395,8 +2409,7 @@ static void ui_message(char *line, size_t len)
         if (busy_tx(seq)) return;
         int setup = setup_of_mode(mode);
         if (!setup || strcmp(dev, setups[setup].device)) { nak(seq, "not_found", "No such setup"); return; }
-        int avail = 0;
-        for (int k = 0; k < S.cp.nservers; k++) avail |= server_fits(setup, &S.cp.servers[k]);
+        int avail = setup_available(setup);
         if (!avail) { nak(seq, "not_configured", "No server for it in the code plug"); return; }
         ack(seq);
         if (S.selected != setup) select_setup(setup, NULL);
