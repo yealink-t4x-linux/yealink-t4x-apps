@@ -25,22 +25,28 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <sys/mman.h>
+#include <unistd.h>
 #include "ipc.h"
 #include "jw.h"
+#include "sdr.h"
 #include "ui.h"
 
 #define T_CLOCK 0                  /* timers */
 #define T_HEARTBEAT 1
 #define T_TOAST 2
 #define T_DRAW 3                   /* draws are put together: one picture for a burst of messages */
+#define T_SDR 4                    /* an SDR receiver: new spectrum rows, a tuning key held */
 #define HEARTBEAT_MS 200
 #define CALLS 50
 #define LISTMAX 100
 #define VOLUME_MAX 15        /* the phone's own volume steps (T48_VOLUME_MAX) */
 
-enum screen { SC_MAIN, SC_SERVERS, SC_MEMORIES, SC_LASTHEARD, SC_TALKGROUP, SC_MENU, SC_SETUPS, SC_MODULE };
+enum screen { SC_MAIN, SC_SERVERS, SC_MEMORIES, SC_LASTHEARD, SC_TALKGROUP, SC_MENU, SC_SETUPS, SC_MODULE, SC_WATERFALL, SC_BANDS, SC_FREQ };
 enum action { A_NONE, A_MEMORY, A_MODE, A_TALKGROUP, A_LASTHEARD, A_MENU, A_REPLY, A_BACK, A_USE, A_SET, A_KIND, A_MODULE, A_CONTACT,
-              A_CLEAR, A_SERVERS, A_ROW };
+              A_CLEAR, A_SERVERS, A_WATERFALL, A_ROW };
+/* an SDR receiver's own, apart from the rows' numbers */
+enum { A_SDR = 100000, A_SDR_SAVE, A_SDR_FREQ };
 
 struct call {
     int id, active;
@@ -99,6 +105,19 @@ static struct {
     int flipping, draw_pending, lamps;
     struct { int x, y, w, h, act; } hits[16];
     int nhits;
+    /* an SDR receiver (lib/sdr): the tuner as the service says, the store it fills, the waterfall drawn from it */
+    sdr_tuner t;
+    int has_spectrum;
+    int sig_have, sig_power, sig_noise;
+    sdr_spectrum *sp;
+    sdr_waterfall *wf;
+    int sp_asked, sp_seen;
+    int dragging, drag_x, drag_moved;
+    long long drag_center;
+    int hold_key, hold_n;
+    long long hold_next;
+    t48_kbd kbd;
+    int soft_page;
 } U;
 
 static const t48_theme *th(void) { return t48_theme_now(); }
@@ -134,12 +153,19 @@ static void req_set_callsign(const char *call)
 static int m17(void) { return !strcmp(U.mode, "m17"); }
 static int ysf(void) { return !strcmp(U.mode, "ysf"); }
 static int ds(void) { return !strcmp(U.mode, "dstar"); }
+static int sdr(void) { return !strcmp(U.mode, "sdr"); }
 static int el(void) { return !strcmp(U.mode, "echolink"); }
 static int as(void) { return !strcmp(U.mode, "allstar"); }
 static int node_mode(void) { return el() || as(); }     /* a node, connected to: EchoLink, AllStarLink */
 static int by_call(void) { return m17() || node_mode(); }   /* a destination chosen from callsign contacts */
 static void req_set_module(const char *mod) { REQ("set"); jw_kint(&w_, "revision", U.revision); jw_kstr(&w_, "field", "module"); jw_kstr(&w_, "value", mod); SEND(); }
 static void req_save(void) { REQ("save"); jw_kint(&w_, "revision", U.revision); SEND(); }
+/* an SDR receiver's tuner: one change, as lib/sdr's rules make it */
+static void req_tune_ll(const char *k, long long v) { REQ("tune"); jw_kint(&w_, k, v); SEND(); }
+static void req_tune_str(const char *k, const char *v) { REQ("tune"); jw_kstr(&w_, k, v); SEND(); }
+static void req_zoom(double f) { char b_[128]; snprintf(b_, sizeof b_, "{\"type\":\"tune\",\"seq\":%d,\"zoom\":%g}\n", ++U.seq, f); ipc_send(&U.svc, b_, strlen(b_), -1); }
+static void req_pan(int dx, int width, long long from) { REQ("tune"); jw_kint(&w_, "pan_px", dx); jw_kint(&w_, "width", width); jw_kint(&w_, "from", from); SEND(); }
+static void req_save_new(void) { REQ("save"); jw_kint(&w_, "revision", U.revision); jw_kint(&w_, "number", -1); SEND(); }
 static void req_set_contact(const char *kind, unsigned id, int slot)
 {
     {
@@ -223,6 +249,7 @@ static void read_form(const char *f, const char *e)
             U.dg_id = (int)jr_int_or(v, e, "value", 0);
         }
     }
+    U.has_spectrum = jr_bool_or(t48_json_get(f, e, "capabilities"), e, "spectrum", 0);
     const char *tx = t48_json_get(f, e, "tx");
     U.tx_allowed = jr_bool_or(tx, e, "allowed", 0);
     U.tx_code[0] = U.tx_text[0] = 0;
@@ -250,6 +277,10 @@ static void read_status(const char *st, const char *e)
     U.volume = (int)jr_int_or(a, e, "volume", U.volume);
     jr_str(st, e, "vocoder", U.vocoder, sizeof U.vocoder);
     U.tx_timeout = (int)jr_int_or(st, e, "tx_timeout", 180);
+    const char *sig = t48_json_get(st, e, "signal");
+    U.sig_have = sig != NULL;
+    U.sig_power = (int)jr_int_or(sig, e, "power_db", 0);
+    U.sig_noise = (int)jr_int_or(sig, e, "noise_db", 0);
     U.tx_db = (int)jr_int_or(st, e, "tx_level_db", -90);
     if (U.tx_db >= U.tx_db_hold || t48_now_ms() - U.tx_db_hold_ms > 1500) { U.tx_db_hold = U.tx_db; U.tx_db_hold_ms = t48_now_ms(); }
     int tx = !strcmp(U.ptt, "tx") || !strcmp(U.ptt, "keying");
@@ -410,6 +441,8 @@ static void svc_message(char *m, size_t len)
         const char *c = t48_json_get(m, e, "call");
         if (c && !jr_is_null(c, e)) read_call(c, e);
         if (!U.selected) req_list("setups");
+        t48_timer(T_SDR, sdr() ? 50 : 0, sdr());
+        if (sdr() && U.has_spectrum && !U.sp && !U.sp_asked) { REQ("spectrum"); jw_kstr(&w_, "state", "on"); SEND(); U.sp_asked = 1; }
     } else if (!strcmp(type, "form")) {
         read_form(m, e);
     } else if (!strcmp(type, "status")) {
@@ -419,6 +452,26 @@ static void svc_message(char *m, size_t len)
         read_call(m, e);
     } else if (!strcmp(type, "items")) {
         read_items(m, e);
+    } else if (!strcmp(type, "tuner")) {
+        U.t.freq = jr_int_or(m, e, "frequency", U.t.freq);
+        jr_str(m, e, "demod", U.t.mode, sizeof U.t.mode);
+        U.t.filter = (int)jr_int_or(m, e, "filter", U.t.filter);
+        U.t.bwlow = (int)jr_int_or(m, e, "bw_low", U.t.bwlow);
+        U.t.bwhigh = (int)jr_int_or(m, e, "bw_high", U.t.bwhigh);
+        U.t.step = (int)jr_int_or(m, e, "step", U.t.step);
+        U.t.band = (int)jr_int_or(m, e, "band", U.t.band);
+        U.t.center = jr_int_or(m, e, "center", U.t.center);
+        U.t.span = jr_int_or(m, e, "span", U.t.span);
+    } else if (!strcmp(type, "spectrum")) {
+        /* the store of spectrum rows: shared memory the service fills */
+        int fd = ipc_take_fd(&U.svc);
+        long long size = jr_int_or(m, e, "size", 0);
+        if (fd >= 0 && size == (long long)sizeof(sdr_spectrum) && !U.sp) {
+            void *p = mmap(NULL, sizeof(sdr_spectrum), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+            if (p != MAP_FAILED) U.sp = p;
+        }
+        if (fd >= 0) close(fd);
+        if (U.sp && !U.wf) { U.wf = malloc(sizeof *U.wf); if (U.wf) sdr_waterfall_init(U.wf); }
     } else if (!strcmp(type, "nak")) {
         char text[64] = "";
         jr_str(m, e, "text", text, sizeof text);
@@ -437,10 +490,10 @@ static const t48_font *F(int big_face, int small_face)
     return faces[f];
 }
 
-static const char *mode_label(void) { return m17() ? "M17 over IP" : ysf() ? "YSF over IP" : ds() ? "D-STAR over IP" : el() ? "EchoLink" : as() ? "AllStarLink" : "DMR over IP"; }
-static const char *mode_short(void) { return m17() ? "M17" : ysf() ? "YSF" : ds() ? "D-STAR" : el() ? "EchoLink" : as() ? "AllStar" : "DMR"; }
+static const char *mode_label(void) { return sdr() ? "SDR receiver" : m17() ? "M17 over IP" : ysf() ? "YSF over IP" : ds() ? "D-STAR over IP" : el() ? "EchoLink" : as() ? "AllStarLink" : "DMR over IP"; }
+static const char *mode_short(void) { return sdr() ? "SDR" : m17() ? "M17" : ysf() ? "YSF" : ds() ? "D-STAR" : el() ? "EchoLink" : as() ? "AllStar" : "DMR"; }
 /* the third key: what a call goes to. YSF has no destination: a reflector is a room, so it is the servers */
-static const char *contact_word(void) { return m17() || ds() ? "Module" : ysf() ? "Reflector" : node_mode() ? "Node" : "Talkgroup"; }
+static const char *contact_word(void) { return sdr() ? "Band" : m17() || ds() ? "Module" : ysf() ? "Reflector" : node_mode() ? "Node" : "Talkgroup"; }
 /* YSF's line: every call is to ALL, with the DG-ID if one is set */
 static void ysf_line(char *b, size_t n) { if (U.dg_id) snprintf(b, n, "To ALL  -  DG-ID %d", U.dg_id); else snprintf(b, n, "To ALL"); }
 
@@ -560,8 +613,11 @@ static void callsign(int cx, int y, const char *text, uint32_t ink, uint32_t gro
 
 /* ---------- screens ---------- */
 
+static void draw_main_sdr(void);
+
 static void draw_main_idle(void)
 {
+    if (sdr()) { draw_main_sdr(); return; }
     t48_surface *s = U.s;
     const t48_theme *t = th();
     int lamp, big = U.big, m = big ? 24 : 8;
@@ -756,6 +812,346 @@ static void draw_main_tx(void)
     softkeys("", "", "", "");
 }
 
+/* ---------- an SDR receiver ---------- */
+
+/* The receiver's screens, as the UberSDR app has them: the same waterfall
+ * (lib/sdr's, drawn from the store the service fills), the same tuning rules
+ * (lib/sdr's, applied by the service), the same keys and touches. */
+
+#define HOLD_DELAY_MS 400
+#define HOLD_MIN_MS 40
+
+/* the S-meter: signal over noise, 0 to 40 dB, as the UberSDR app draws it */
+static void sdr_smeter(int x, int y, int w, int h)
+{
+    const t48_theme *t = th();
+    t48_fill(U.s, x, y, w, h, t->line);
+    if (U.sig_have) {
+        int snr = U.sig_power - U.sig_noise;
+        if (snr < 0) snr = 0;
+        if (snr > 40) snr = 40;
+        t48_fill(U.s, x, y, w * snr / 40, h, snr > 10 ? t->good : t->bad);
+    }
+}
+
+/* the waterfall with its scale above it and the passband over it; 0 if there is nothing yet */
+static int sdr_wf_area(int x, int y, int w, int scale_h, int h)
+{
+    const t48_theme *t = th();
+    long long span = U.t.span > 0 ? U.t.span : SDR_TOP_HZ;
+    int ok = 0;
+    sdr_waterfall_scale(U.s, x, y, w, scale_h, U.t.center, span);
+    y += scale_h;
+    if (!U.sp || !U.wf || !sdr_waterfall_draw(U.wf, U.sp, U.s, x, y, w, h, U.t.center, U.t.span, &ok)) {
+        t48_fill(U.s, x, y, w, h, t->bg);
+        t48_text_centre(U.s, x + w / 2, y + h / 2 - 8, &t48_font_normal, t->dim,
+                        !U.has_spectrum ? "No spectrum from this receiver" : ok ? "Waiting for spectrum" : strcmp(U.link, "up") ? "Connecting..." : "Waiting for spectrum");
+        return 0;
+    }
+    sdr_waterfall_passband(U.s, x, y, w, h, U.t.center, span, U.t.freq, U.t.bwlow, U.t.bwhigh);
+    if (U.sp) U.sp_seen = U.sp->serial;
+    return 1;
+}
+
+static const char *sdr_mode_label(void) { return sdr_modes[sdr_mode_index(U.t.mode)].label; }
+
+static void draw_main_sdr(void)
+{
+    t48_surface *s = U.s;
+    const t48_theme *t = th();
+    int lamp, big = U.big, m = big ? 24 : 8;
+    const char *lw = link_word(&lamp);
+    const char *word = !strcmp(U.link, "up") ? "Listening" : !strcmp(U.link, "connecting") ? "Connecting" : "No link";
+    char what[64], f[24], bw[16], b[96];
+    snprintf(what, sizeof what, "SDR receiver  -  %s", U.server_name);
+    header(word, what, t->head, t->on_head, t->on_head_dim, !strcmp(U.link, "up") ? T48_UI_GO : T48_UI_LIT, 0);
+    int y = t48_ui_head_h() + (big ? 16 : 4);
+    const t48_font *fs = F(T48_FACE_SMALL, T48_FACE_SMALL), *fb = F(T48_FACE_BOLD, T48_FACE_BOLD);
+    sdr_fmt_freq(f, sizeof f, U.t.freq);
+    sdr_fmt_width(bw, sizeof bw, U.t.bwhigh - U.t.bwlow);
+    if (big) {
+        /* the receiver, as a server row */
+        int rh = 56;
+        t48_ui_ink ink;
+        t48_ui_row(s, 24, y, s->w - 48, rh, 0, &ink);
+        int x = t48_text(s, m + 18, y + (rh - fs->height) / 2, fs, ink.dim, "Receiver");
+        t48_text_fit(s, x + 34, y + (rh - fb->height) / 2, s->w / 2, fb, ink.text, U.server_name);
+        int tw = row_tag_width(lw);
+        row_tag(s->w - m - 44 - tw, y, rh, lw, lamp, ink.text);
+        t48_ui_chevron(s, s->w - m - 22, y + rh / 2, 7, 1, 2, ink.text);
+        hit(24, y, s->w - 48, rh, A_SERVERS);
+        y += rh + 10;
+        if (U.has_memory) snprintf(b, sizeof b, "Memory %d%s  -  %s", U.mem_number, U.modified ? ", changed" : "", U.mem_name);
+        else snprintf(b, sizeof b, "No memory");
+        t48_text(s, m, y, fs, t->dim, b);
+        int fw = t48_text(s, m, y + fs->height + 2, &t48_font_big, t->text, f);
+        t48_text(s, fw + 8, y + fs->height + 2 + t48_font_big.height - 26, F(T48_FACE_NORMAL, T48_FACE_SMALL), t->dim, "MHz");
+        hit(m, y + fs->height, fw - m, t48_font_big.height, A_SDR_FREQ);
+        t48_text_right(s, s->w - m, y, fb, t->text, sdr_mode_label());
+        snprintf(b, sizeof b, "%s  Step %s", bw, sdr_step_labels[U.t.step]);
+        t48_text_right(s, s->w - m, y + fb->height + 4, fs, t->dim, b);
+        sdr_smeter(s->w - m - 150, y + fb->height + fs->height + 14, 150, 8);
+        y += fs->height + t48_font_big.height + 14;
+        sdr_wf_area(m, y, s->w - 2 * m, 18, s->h - 24 - 64 - 14 - y - 18);
+        hit(m, y, s->w - 2 * m, s->h - 24 - 64 - 14 - y, A_WATERFALL);
+        const char *L[] = {"Memory", "Mode", "Band", "Waterfall", "Menu"};
+        static const int A[] = {A_MEMORY, A_MODE, A_TALKGROUP, A_WATERFALL, A_MENU};
+        buttons(L, A, 5);
+    } else {
+        if (U.has_memory) snprintf(b, sizeof b, "Memory %d%s  -  %s", U.mem_number, U.modified ? "*" : "", U.mem_name);
+        else snprintf(b, sizeof b, "%s", U.server_name);
+        t48_text_fit(s, m, y, s->w - 2 * m, fs, t->dim, b);
+        y += fs->height;
+        int fw = t48_text(s, m, y, &t48_font_head, t->text, f);
+        t48_text(s, fw + 6, y + t48_font_head.height - 14, &t48_font_small, t->faint, "MHz");
+        snprintf(b, sizeof b, "%s %s", sdr_mode_label(), bw);
+        t48_text_right(s, s->w - m, y, fb, t->text, b);
+        sdr_smeter(s->w - m - 70, y + fb->height + 4, 70, 5);
+        y += t48_font_head.height + 4;
+        sdr_wf_area(m, y, s->w - 2 * m, 14, s->h - T48_UI_BAR_H - 4 - y - 14);
+        softkeys("Memory", "Mode", "Band", "Menu");
+    }
+}
+
+/* the waterfall screen: the UberSDR app's receiver screen, laid out alike */
+typedef struct sdr_layout {
+    int x, w, status_y, status_h, scale_y, scale_h, wf_y, wf_h, band_y, band_h, ctrl_y, ctrl_h, footer_y, footer_h;
+} sdr_layout;
+
+static sdr_layout sdr_place(void)
+{
+    sdr_layout l;
+    int small = !U.big, bar = small ? T48_UI_BAR_H : 0;
+    l.status_h = small ? 30 : 54;
+    l.scale_h = small ? 14 : 18;
+    l.band_h = small ? 0 : 36;
+    l.ctrl_h = small ? 0 : 44;
+    l.footer_h = 22;
+    l.x = small ? 8 : 16;
+    l.w = U.s->w - 2 * l.x;
+    l.status_y = t48_ui_head_h();
+    l.scale_y = l.status_y + l.status_h;
+    l.wf_y = l.scale_y + l.scale_h;
+    l.wf_h = U.s->h - bar - l.footer_h - l.band_h - l.ctrl_h - l.wf_y - (small ? 12 : 14);
+    if (l.wf_h < 40) l.wf_h = 40;
+    l.band_y = l.wf_y + l.wf_h + 4;
+    l.ctrl_y = l.band_y + l.band_h + 4;
+    l.footer_y = U.s->h - bar - l.footer_h;
+    return l;
+}
+
+/* the control row: the modes, BW, Step, zoom out and in, Save */
+enum { C_MODE0 = 0, C_BW = 16, C_STEP, C_ZOOMOUT, C_ZOOMIN, C_SAVE };
+typedef struct sdr_ctl { int act, x, w; } sdr_ctl;
+static int sdr_ctls(const sdr_layout *l, sdr_ctl *r)
+{
+    int n = 0, x = l->x, gap = 4;
+    for (int i = 0; i < sdr_mode_count; i++) { r[n++] = (sdr_ctl){C_MODE0 + i, x, 64}; x += 64 + gap; }
+    r[n++] = (sdr_ctl){C_BW, x, 84}; x += 84 + gap;
+    r[n++] = (sdr_ctl){C_STEP, x, 86}; x += 86 + gap;
+    r[n++] = (sdr_ctl){C_ZOOMOUT, x, 40}; x += 40 + gap;
+    r[n++] = (sdr_ctl){C_ZOOMIN, x, 40}; x += 40 + gap;
+    r[n++] = (sdr_ctl){C_SAVE, x, l->x + l->w - x};
+    return n;
+}
+
+static void draw_sdr_waterfall(void)
+{
+    t48_surface *s = U.s;
+    const t48_theme *t = th();
+    sdr_layout l = sdr_place();
+    char f[24], bw[16], b[96];
+    int mi = sdr_mode_index(U.t.mode), small = !U.big;
+    header("Waterfall", U.server_name, t->head, t->on_head, t->on_head_dim, 0, 1);
+    sdr_fmt_freq(f, sizeof f, U.t.freq);
+    sdr_fmt_width(bw, sizeof bw, U.t.bwhigh - U.t.bwlow);
+    int fw = t48_text(s, l.x, l.status_y + (small ? 0 : 2), small ? &t48_font_head : &t48_font_big, t->text, f);
+    t48_text(s, l.x + fw + 6, l.status_y + (small ? 12 : 22), &t48_font_small, t->faint, "MHz");
+    if (!small) {
+        t48_text_right(s, l.x + l.w, l.status_y + 2, &t48_font_bold, t->dim, sdr_modes[mi].label);
+        t48_text_right(s, l.x + l.w, l.status_y + 24, &t48_font_small, t->faint, bw);
+        sdr_smeter(l.x + l.w - 130, l.status_y + 42, 118, 8);
+    } else {
+        sdr_smeter(l.x + l.w - 70, l.status_y + 24, 66, 5);
+    }
+    sdr_wf_area(l.x, l.scale_y, l.w, l.scale_h, l.wf_h);
+    if (!small) {
+        int bw2 = l.w / sdr_band_count;
+        for (int i = 0; i < sdr_band_count; i++)
+            t48_ui_btn(s, l.x + i * bw2, l.band_y, bw2 - 4, l.band_h, sdr_bands[i].name, i == U.t.band ? T48_UI_FIRST : T48_UI_PLAIN);
+        sdr_ctl r[16];
+        int n = sdr_ctls(&l, r);
+        for (int i = 0; i < n; i++) {
+            if (r[i].act < C_BW) { t48_ui_btn(s, r[i].x, l.ctrl_y, r[i].w, l.ctrl_h, sdr_modes[r[i].act].label, r[i].act == mi ? T48_UI_FIRST : T48_UI_PLAIN); continue; }
+            if (r[i].act == C_BW) snprintf(b, sizeof b, "BW %s", bw);
+            else if (r[i].act == C_STEP) snprintf(b, sizeof b, "Step %s", sdr_step_labels[U.t.step]);
+            else snprintf(b, sizeof b, "%s", r[i].act == C_ZOOMOUT ? "-" : r[i].act == C_ZOOMIN ? "+" : U.has_memory ? "Save" : "Save new");
+            t48_ui_btn(s, r[i].x, l.ctrl_y, r[i].w, l.ctrl_h, b, T48_UI_PLAIN);
+        }
+        t48_text_centre(s, s->w / 2, l.footer_y + 4, &t48_font_small, t->dim,
+                        t48_has_touch() ? "Tap to tune, drag to pan, tap the frequency for kHz. Arrows tune; hold to scroll." : "Arrows tune, hold to scroll. Up/Down zoom. OK: kHz. X: back.");
+    } else {
+        snprintf(b, sizeof b, "%s  %s  %s  Step %s", U.t.band >= 0 ? sdr_bands[U.t.band].name : "Free", sdr_modes[mi].label, bw, sdr_step_labels[U.t.step]);
+        t48_text_centre(s, s->w / 2, l.footer_y + 3, &t48_font_small, t->dim, b);
+        if (U.soft_page == 0) softkeys("Mode", "Filter", "Band", "More");
+        else {
+            char st[16];
+            snprintf(st, sizeof st, "Step %s", sdr_step_labels[U.t.step]);
+            softkeys(st, "Save", "Zoom", "Back");
+        }
+    }
+}
+
+static void sdr_bands_rows(void)
+{
+    U.nrows = 0;
+    for (int i = 0; i < sdr_band_count && U.nrows < LISTMAX; i++) {
+        struct row *r = &U.rows[U.nrows++];
+        char lo[16], hi[16];
+        memset(r, 0, sizeof *r);
+        r->value = i;
+        snprintf(r->title, sizeof r->title, "%s", sdr_bands[i].name);
+        sdr_fmt_mhz(lo, sizeof lo, sdr_bands[i].low);
+        sdr_fmt_mhz(hi, sizeof hi, sdr_bands[i].high);
+        snprintf(r->sub, sizeof r->sub, "%s to %s MHz  -  %s", lo, hi, sdr_modes[sdr_mode_index(sdr_bands[i].mode)].label);
+        if (i == U.t.band) { snprintf(r->right, sizeof r->right, "Now"); r->lamp = T48_UI_GO; }
+    }
+}
+
+static void sdr_open_kbd(void)
+{
+    char text[16];
+    snprintf(text, sizeof text, "%lld", U.t.freq / 1000);
+    t48_kbd_open(&U.kbd, "Frequency, kHz", text, 5, T48_KBD_DIGITS);
+}
+
+/* the frequency keyboard's answer; 1 when it has closed */
+static int sdr_kbd(int r, int back_to)
+{
+    if (r == T48_KBD_DONE) {
+        long long khz = strtoll(t48_kbd_text(&U.kbd), NULL, 10);
+        if (khz < 0) khz = 0;
+        if (khz > 30000) khz = 30000;
+        /* a typed frequency is a "go to": in the middle of a view that can resolve it */
+        req_tune_ll("go", khz * 1000);
+    }
+    if (r == T48_KBD_DONE || r == T48_KBD_CANCEL) { U.sc = (enum screen)back_to; return 1; }
+    return 0;
+}
+static int kbd_from = SC_MAIN;
+
+static void sdr_step_next(void) { req_tune_str("step", "next"); }
+
+/* a tuning key pressed: once now, then faster the longer it is held, as the UberSDR app does */
+static void sdr_tune_key(int code, int down)
+{
+    if (down) {
+        long long st = sdr_steps[U.t.step];
+        req_tune_ll("by", code == T48_KEY_LEFT ? -st : st);
+        U.hold_key = code;
+        U.hold_next = t48_now_ms() + HOLD_DELAY_MS;
+        U.hold_n = 0;
+    } else if (U.hold_key == code) {
+        U.hold_key = 0;
+    }
+}
+
+static void sdr_hold_tick(void)
+{
+    long long now, step;
+    int n, iv;
+    if (!U.hold_key) return;
+    if (!sdr() || (U.sc != SC_MAIN && U.sc != SC_WATERFALL)) { U.hold_key = 0; return; }
+    now = t48_now_ms();
+    if (now < U.hold_next) return;
+    n = U.hold_n++;
+    step = sdr_steps[U.t.step];
+    if (n >= 12) step *= 4;
+    else if (n >= 6) step *= 2;
+    req_tune_ll("by", U.hold_key == T48_KEY_LEFT ? -step : step);
+    iv = 160 - n * 8;
+    if (iv < HOLD_MIN_MS) iv = HOLD_MIN_MS;
+    U.hold_next = now + iv;
+}
+
+static void sdr_save(void)
+{
+    if (U.has_memory) { req_save(); toast("Saved to the memory"); }
+    else { req_save_new(); toast("Saved as a new memory"); }
+}
+
+/* the waterfall screen's touches, by its layout, as the UberSDR app's */
+static void sdr_touch(int state, int x, int y)
+{
+    sdr_layout l = sdr_place();
+    if (state == T48_TOUCH_DOWN) {
+        if (y < t48_ui_head_h()) { if (x < 130) U.sc = SC_MAIN; return; }
+        if (y >= l.status_y && y < l.status_y + l.status_h) { kbd_from = SC_WATERFALL; sdr_open_kbd(); U.sc = SC_FREQ; return; }
+        if (y >= l.wf_y && y < l.wf_y + l.wf_h) {
+            U.dragging = 1; U.drag_x = x; U.drag_moved = 0; U.drag_center = U.t.center;
+            return;
+        }
+        if (l.band_h && y >= l.band_y && y < l.band_y + l.band_h) {
+            int bw = l.w / sdr_band_count, i = (x - l.x) / bw;
+            if (i >= 0 && i < sdr_band_count) req_tune_ll("band", i);
+            return;
+        }
+        if (l.ctrl_h && y >= l.ctrl_y && y < l.ctrl_y + l.ctrl_h) {
+            sdr_ctl r[16];
+            int n = sdr_ctls(&l, r);
+            for (int i = 0; i < n; i++) {
+                if (x < r[i].x || x >= r[i].x + r[i].w) continue;
+                if (r[i].act < C_BW) req_tune_str("demod", sdr_modes[r[i].act].key);
+                else if (r[i].act == C_BW) req_tune_str("filter", "next");
+                else if (r[i].act == C_STEP) sdr_step_next();
+                else if (r[i].act == C_ZOOMIN) req_zoom(0.5);
+                else if (r[i].act == C_ZOOMOUT) req_zoom(2.0);
+                else if (r[i].act == C_SAVE) sdr_save();
+                return;
+            }
+        }
+    } else if (state == T48_TOUCH_MOVE && U.dragging) {
+        if (x > U.drag_x + 8 || x < U.drag_x - 8) U.drag_moved = 1;
+    } else if (state == T48_TOUCH_UP && U.dragging) {
+        int dx = x - U.drag_x;
+        U.dragging = 0;
+        if (U.drag_moved) {
+            req_pan(dx, l.w, U.drag_center);
+        } else {
+            long long span = U.t.span > 0 ? U.t.span : 200000;
+            long long low = U.t.center - span / 2;
+            req_tune_ll("to", low + (long long)(x - l.x) * span / l.w);
+        }
+    }
+}
+
+/* the waterfall screen's keys, as the UberSDR app's receiver screen's; 1: handled */
+static int sdr_wf_key(int code, int down, int soft)
+{
+    if (code == T48_KEY_LEFT || code == T48_KEY_RIGHT) { sdr_tune_key(code, down); return 1; }
+    if (!down) return 1;
+    if (soft >= 0) {
+        if (U.soft_page == 0) {
+            if (soft == 0) req_tune_str("demod", "next");
+            else if (soft == 1) req_tune_str("filter", "next");
+            else if (soft == 2) req_tune_str("band", "next");
+            else U.soft_page = 1;
+        } else {
+            if (soft == 0) sdr_step_next();
+            else if (soft == 1) sdr_save();
+            else if (soft == 2) { REQ("tune"); jw_kbool(&w_, "zoom_cycle", 1); SEND(); }
+            else U.soft_page = 0;
+        }
+        return 1;
+    }
+    if (code == T48_KEY_UP) req_zoom(0.5);
+    else if (code == T48_KEY_DOWN) req_zoom(2.0);
+    else if (code == T48_KEY_OK) { kbd_from = SC_WATERFALL; sdr_open_kbd(); U.sc = SC_FREQ; }
+    else if (code == '#') sdr_step_next();
+    else if (code == T48_KEY_BACK) { U.soft_page = 0; U.sc = SC_MAIN; }
+    return 1;
+}
+
 static void list_screen(const char *title, const char *what, int lamp_col)
 {
     t48_surface *s = U.s;
@@ -927,11 +1323,12 @@ static void menu_rows(void)
     else if (as()) snprintf(r->sub, sizeof r->sub, "G.711: none needed");
     else if (ysf() && !strcmp(U.vocoder, "ready")) snprintf(r->sub, sizeof r->sub, "Ready: AMBE+2, as DMR");
     else if (ds() && !strcmp(U.vocoder, "ready")) snprintf(r->sub, sizeof r->sub, "Ready: at D-STAR's rate");
+    else if (sdr()) snprintf(r->sub, sizeof r->sub, "None needed: the receiver demodulates");
     else snprintf(r->sub, sizeof r->sub, "%s", !strcmp(U.vocoder, "ready") ? "Ready" : !strcmp(U.vocoder, "starting") ? "Starting" : "None found: plug in a DVstick");
     /* a memory changed on the fly (a talkgroup, a module): written over it only when asked */
     if (U.has_memory && U.modified) {
         r = &U.rows[U.nrows++]; memset(r, 0, sizeof *r); snprintf(r->title, sizeof r->title, "Save to memory %d", U.mem_number); r->value = 7;
-        snprintf(r->sub, sizeof r->sub, "Keep this %s in %s", m17() ? "module and destination" : ysf() ? "reflector" : ds() ? "module" : node_mode() ? "node" : "talkgroup and slot", U.mem_name);
+        snprintf(r->sub, sizeof r->sub, "Keep this %s in %s", sdr() ? "frequency and mode" : m17() ? "module and destination" : ysf() ? "reflector" : ds() ? "module" : node_mode() ? "node" : "talkgroup and slot", U.mem_name);
     }
 }
 
@@ -1057,6 +1454,16 @@ static void draw(void)
         draw_module();
     } else if (U.sc == SC_MENU) {
         draw_menu();
+    } else if (U.sc == SC_WATERFALL) {
+        draw_sdr_waterfall();
+    } else if (U.sc == SC_BANDS) {
+        list_screen("Bands", "Where to tune", 0);
+        static const char *L[] = {"Tune"};
+        static const int A[] = {A_USE};
+        buttons(L, A, 1);
+        softkeys("Tune", "", "", "<x");
+    } else if (U.sc == SC_FREQ) {
+        t48_kbd_draw(&U.kbd, s);
     }
     toast_draw();
     if (U.flipping) U.s = t48_flip();
@@ -1088,6 +1495,8 @@ static void go(enum screen sc)
         for (int i = 0; i < U.nrows; i++) if (U.module[0] == U.rows[i].id[0]) U.sel = i;
     }
     if (sc == SC_SETUPS) req_list("setups");
+    if (sc == SC_BANDS) { sdr_bands_rows(); for (int i = 0; i < U.nrows; i++) if (U.rows[i].value == U.t.band) U.sel = i; }
+    U.soft_page = 0;
 }
 
 static void reply_to(struct call *k)
@@ -1143,6 +1552,7 @@ static void use_row(int i)
         go(SC_MAIN);
         break;
     case SC_LASTHEARD: break;
+    case SC_BANDS: req_tune_ll("band", r->value); go(SC_MAIN); break;
     case SC_MENU:
         if (r->value == 1) { U.tx_enabled = !U.tx_enabled; save_conf(); req_tx_enable(U.tx_enabled); }
         else if (r->value == 3) go(SC_SERVERS);
@@ -1157,10 +1567,12 @@ static void use_row(int i)
 
 static void act(int a)
 {
+    if (a == A_SDR_FREQ) { kbd_from = SC_MAIN; sdr_open_kbd(); U.sc = SC_FREQ; return; }
     switch (a) {
     case A_MEMORY: go(SC_MEMORIES); break;
     case A_MODE: go(SC_SETUPS); break;
-    case A_TALKGROUP: go(m17() || ds() ? SC_MODULE : ysf() ? SC_SERVERS : SC_TALKGROUP); break;
+    case A_WATERFALL: go(SC_WATERFALL); break;
+    case A_TALKGROUP: go(sdr() ? SC_BANDS : m17() || ds() ? SC_MODULE : ysf() ? SC_SERVERS : SC_TALKGROUP); break;
     case A_MODULE: go(SC_MODULE); break;
     case A_CONTACT: go(SC_TALKGROUP); break;
     case A_LASTHEARD: go(SC_LASTHEARD); break;
@@ -1217,10 +1629,14 @@ static int key(int code, int down)
         toast(b);
         return 0;
     }
+    int soft = code >= T48_KEY_SOFT1 && code <= T48_KEY_SOFT4 ? code - T48_KEY_SOFT1 : -1;
+    /* an SDR receiver: the frequency keyboard, the waterfall screen, and tuning on the main screen */
+    if (U.sc == SC_FREQ) { sdr_kbd(t48_kbd_key(&U.kbd, code, down), kbd_from); return 0; }
+    if (U.sc == SC_WATERFALL && sdr_wf_key(code, down, soft)) return 0;
+    if (U.sc == SC_MAIN && sdr() && !U.entry[0] && (code == T48_KEY_LEFT || code == T48_KEY_RIGHT)) { sdr_tune_key(code, down); return 0; }
     if (!down) return 0;
     if (transmitting()) return 0;   /* nothing else while talking */
 
-    int soft = code >= T48_KEY_SOFT1 && code <= T48_KEY_SOFT4 ? code - T48_KEY_SOFT1 : -1;
     if (U.sc == SC_MAIN) {
         if (code >= '0' && code <= '9') {
             size_t n = strlen(U.entry);
@@ -1236,7 +1652,9 @@ static int key(int code, int down)
         if (soft >= 0) { act(sk[soft]); return 0; }
         if (code == T48_KEY_UP) req_step(-1);
         else if (code == T48_KEY_DOWN) req_step(1);
+        else if (code == '#' && sdr()) sdr_step_next();
         else if (code == T48_KEY_RIGHT) go(SC_SERVERS);
+        else if (code == T48_KEY_OK && sdr()) go(SC_WATERFALL);   /* into the receiver; the memories are a soft key away */
         else if (code == T48_KEY_OK && active_call()) reply_to(active_call());
         else if (code == T48_KEY_OK) go(SC_MEMORIES);
         else if (code == T48_KEY_BACK) return 1;
@@ -1338,6 +1756,8 @@ int ui_event(const t48_event *ev)
         return r;
     }
     case T48_EV_TOUCH:
+        if (U.sc == SC_FREQ) { sdr_kbd(t48_kbd_touch(&U.kbd, ev->state, ev->x, ev->y), kbd_from); redraw(); return 0; }
+        if (U.sc == SC_WATERFALL) { sdr_touch(ev->state, ev->x, ev->y); redraw(); return 0; }
         if (ev->state == T48_TOUCH_UP && !transmitting()) {
             if (U.draw_pending) { U.draw_pending = 0; t48_timer(T_DRAW, 0, 0); draw(); }   /* touch what is meant to be there */
             for (int i = 0; i < U.nhits; i++)
@@ -1351,6 +1771,13 @@ int ui_event(const t48_event *ev)
     case T48_EV_TIMER:
         if (ev->id == T_HEARTBEAT && U.ptt_held) req_ptt("hold");
         if (ev->id == T_TOAST) U.toast[0] = 0;
+        if (ev->id == T_SDR) {
+            /* a key held, the keyboard's cursor, new spectrum rows on screen */
+            sdr_hold_tick();
+            if (U.sc == SC_FREQ && t48_kbd_tick(&U.kbd) == T48_KBD_REDRAW) redraw();
+            if (U.sp && U.sp->serial != U.sp_seen && (U.sc == SC_MAIN || U.sc == SC_WATERFALL)) redraw();
+            return 0;
+        }
         if (ev->id == T_DRAW) { U.draw_pending = 0; draw(); }
         else if (ev->id != T_HEARTBEAT) redraw();
         return 0;

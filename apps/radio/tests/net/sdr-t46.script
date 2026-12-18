@@ -1,0 +1,40 @@
+# model: t46s
+# codeplug: sdr
+# T46S, an SDR receiver: the same screens on 480x272 with soft keys. OK opens the waterfall, whose soft
+# keys are the UberSDR app's: Mode, Filter, Band, More (Step, Save, Zoom, Back).
+waitframe 8000
+expect app
+waitlog radio: setup SDR receiver
+wait 3000
+run grep -q "radio: link up" build/sim.log
+shot build/t46-sdr-idle.png
+key right
+wait 500
+run sh -c "grep -q '\"type\":\"tune\",\"frequency\":7074100' $SDRLOG"
+key ok
+wait 2000
+shot build/t46-sdr-waterfall.png
+# Mode: USB to LSB; Band: the first, 160 m
+key soft1
+wait 500
+run sh -c "grep -q '\"mode\":\"lsb\"' $SDRLOG"
+key soft3
+wait 1500
+run sh -c "grep -q '\"type\":\"tune\",\"frequency\":1840000' $SDRLOG"
+shot build/t46-sdr-160m.png
+# More: Step, Save, Zoom, Back
+key soft4
+wait 300
+shot build/t46-sdr-more.png
+key soft3
+wait 500
+key soft4
+key x
+wait 300
+# the band soft key on the main screen: the band list
+key soft3
+wait 500
+shot build/t46-sdr-bands.png
+key x
+key x
+waitscreen launcher 3000

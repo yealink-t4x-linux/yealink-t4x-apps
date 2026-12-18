@@ -5,7 +5,10 @@ CFLAGS = -pthread
 LDLIBS = -lpthread
 # the code plug's schemas go in the app's folder, beside the program (schema/README.md)
 # and Codec2's licence (LGPL-2.1) and libgsm's, from their releases (below)
-EXTRA = schema/codeplug-2.json schema/dmr-1.json schema/ysf-1.json schema/dstar-1.json schema/m17-1.json schema/echolink-1.json schema/allstar-1.json $(O)/LICENSE.codec2 $(O)/LICENSE.gsm
+EXTRA = schema/codeplug-2.json schema/dmr-1.json schema/ysf-1.json schema/dstar-1.json schema/sdr-1.json schema/m17-1.json schema/echolink-1.json schema/allstar-1.json $(O)/LICENSE.codec2 $(O)/LICENSE.gsm
+# an SDR receiver: the session, the spectrum store, the waterfall and the
+# tuner, shared with the UberSDR app (lib/sdr)
+include ../../lib/sdr/sdr.mk
 include $(T48_SDK)/share/t48/app.mk
 
 # Codec2 3200 for M17 voice, from its release, built here as a static library
@@ -122,8 +125,9 @@ $(O)/arm/$(APP)/$(APP): CFLAGS += $(C2_INC) $(GSM_INC)
 $(O)/arm/$(APP)/$(APP): LDLIBS += $(O)/c2-arm/libcodec2.a $(O)/gsm-arm/libgsm.a
 # AllStarLink's token over https, with the SDK's mbedTLS, on the phone; the
 # simulator's build has http:// only, for the test API, so it needs nothing the PC may not have
-$(O)/arm/$(APP)/$(APP): CFLAGS += -DAS_TLS
-$(O)/arm/$(APP)/$(APP): LDLIBS += -lmbedtls -lmbedx509 -lmbedcrypto
+$(O)/arm/$(APP)/$(APP): CFLAGS += -DAS_TLS -DUBER_TLS
+$(O)/arm/$(APP)/$(APP): LDLIBS += -lmbedtls -lmbedx509 -lmbedcrypto -lopus -lz
+$(O)/host/$(APP)/$(APP): LDLIBS += -lopus -lz
 $(O)/host/$(APP)/$(APP): $(O)/c2-host/libcodec2.a $(O)/gsm-host/libgsm.a $(O)/LICENSE.codec2 $(O)/LICENSE.gsm
 $(O)/host/$(APP)/$(APP): CFLAGS += $(C2_INC) $(GSM_INC)
 $(O)/host/$(APP)/$(APP): LDLIBS += $(O)/c2-host/libcodec2.a $(O)/gsm-host/libgsm.a
@@ -239,7 +243,8 @@ check-schema:
 	@sed 's/@PORT@/62031/; s/@YSFPORT@/42000/' tests/net/codeplug-ysf.json > $(O)/codeplug-ysf.json
 	@sed 's/@PORT@/62031/; s/@YSFPORT@/42000/; s/@AMBEPORT@/2460/' tests/net/codeplug-amb.json > $(O)/codeplug-amb.json
 	@sed 's/@PORT@/62031/; s/@DSXPORT@/30001/; s/@DSDPORT@/30051/' tests/net/codeplug-ds.json > $(O)/codeplug-ds.json
-	@python3 tools/check-codeplug.py schema/example.json $(O)/codeplug-m17.json $(O)/codeplug-el.json $(O)/codeplug-el-proxy.json $(O)/codeplug-as.json $(O)/codeplug-ysf.json $(O)/codeplug-amb.json $(O)/codeplug-ds.json; r=$$?; if [ $$r = 2 ]; then echo "check-schema: no jsonschema 4.18 or later, skipped"; elif [ $$r != 0 ]; then exit 1; fi
+	@sed 's/@PORT@/62031/; s/@SDRPORT@/8073/' tests/net/codeplug-sdr.json > $(O)/codeplug-sdr.json
+	@python3 tools/check-codeplug.py schema/example.json $(O)/codeplug-m17.json $(O)/codeplug-el.json $(O)/codeplug-el-proxy.json $(O)/codeplug-as.json $(O)/codeplug-ysf.json $(O)/codeplug-amb.json $(O)/codeplug-ds.json $(O)/codeplug-sdr.json; r=$$?; if [ $$r = 2 ]; then echo "check-schema: no jsonschema 4.18 or later, skipped"; elif [ $$r != 0 ]; then exit 1; fi
 
 check: test-dmr test-ysf test-dstar test-m17 test-echolink test-allstar test-codeplug check-schema check-net
 check-net: $(O)/host/$(APP)/$(APP) $(O)/host/tools/dmrmaster $(O)/host/tools/ysfrefl $(O)/host/tools/dsrefl $(O)/host/tools/m17refl $(O)/host/tools/elnode $(O)/host/tools/asnode

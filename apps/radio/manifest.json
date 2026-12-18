@@ -1,7 +1,7 @@
 {
   "id": "radio",
   "name": "Radio",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "A radio control head: DMR over IP to a DMR master, with a DVstick AMBE vocoder on the USB socket, M17 over IP to an M17 reflector, with Codec2 in software, EchoLink, with GSM in software, and AllStarLink as an app. Mute is PTT",
   "api": 8,
   "exec": "radio",

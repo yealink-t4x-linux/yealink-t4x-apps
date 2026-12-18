@@ -8,13 +8,14 @@ The Radio app keeps its configuration in one JSON file, the code plug: `codeplug
 | [`dmr-1.json`](dmr-1.json) | `modes.dmr`, DMR section version 1: the radio id, contacts and channels (`$id` `urn:yealink-t48s:radio:dmr:1`) |
 | [`ysf-1.json`](ysf-1.json) | `modes.ysf`, YSF section version 1: channels to a YSF reflector, with a DG-ID (`$id` `urn:yealink-t48s:radio:ysf:1`) |
 | [`dstar-1.json`](dstar-1.json) | `modes.dstar`, D-STAR section version 1: the message and suffix sent, and channels to a reflector module (`$id` `urn:yealink-t48s:radio:dstar:1`) |
+| [`sdr-1.json`](sdr-1.json) | `modes.sdr`, SDR section version 1: channels on a receiver, each a frequency, demodulator, filter and view (`$id` `urn:yealink-t48s:radio:sdr:1`) |
 | [`m17-1.json`](m17-1.json) | `modes.m17`, M17 section version 1: contacts by callsign, and channels to a reflector module (`$id` `urn:yealink-t48s:radio:m17:1`) |
 | [`echolink-1.json`](echolink-1.json) | `modes.echolink`, EchoLink section version 1: the operator's name and location, nodes by callsign, and channels to a node (`$id` `urn:yealink-t48s:radio:echolink:1`) |
 | [`allstar-1.json`](allstar-1.json) | `modes.allstar`, AllStarLink section version 1: nodes by number, and channels to a node (`$id` `urn:yealink-t48s:radio:allstar:1`) |
 | [`example.json`](example.json) | A code plug that passes all five |
 | [`../tools/check-codeplug.py`](../tools/check-codeplug.py) | Checks files against the schemas, and what a schema cannot say |
 
-**Bundled with the app:** the schema files are installed beside the program, as `/data/apps/radio/codeplug-2.json`, `dmr-1.json`, `ysf-1.json`, `dstar-1.json`, `m17-1.json`, `echolink-1.json` and `allstar-1.json`, so a phone always carries the schemas for the format its app writes.
+**Bundled with the app:** the schema files are installed beside the program, as `/data/apps/radio/codeplug-2.json`, `dmr-1.json`, `ysf-1.json`, `dstar-1.json`, `sdr-1.json`, `m17-1.json`, `echolink-1.json` and `allstar-1.json`, so a phone always carries the schemas for the format its app writes.
 
 ## Getting the File On and Off the Phone
 
@@ -40,7 +41,7 @@ On the phone's web setup page: Apps, Radio, Code plug, then Download or Upload. 
 
 ## What the App Uses Today
 
-Radio 0.7.0 uses DMR, YSF, D-STAR, M17, EchoLink and AllStarLink, each over a network. Everything else is kept.
+Radio 0.8.0 uses DMR, YSF, D-STAR, M17, EchoLink and AllStarLink, each over a network, and SDR receivers. Everything else is kept.
 
 | Where | Used | Limits |
 |---|---|---|
@@ -50,13 +51,14 @@ Radio 0.7.0 uses DMR, YSF, D-STAR, M17, EchoLink and AllStarLink, each over a ne
 | `settings.channel` | the channel last used, by id | written by the app |
 | `settings.volume` | the app's own volume: the volume keys and the menu change it | 0 to 15, default 12; written by the app |
 | `devices` | the network devices (`dmr-net` with module `mmdvm-net`, `m17-net` with module `m17-net`, each with its active `server`) and the vocoder (`ambe`): a DVstick found by USB `vid` and `pid`, or with `"type": "udp"` an AMBEserver at `host` and `port` (2460 if missing), such as AMBEserverPP, which carries the same packets over the network | first 8 |
-| `servers` | `mmdvm-net`: a DMR master or XLX reflector speaking the MMDVM homebrew protocol. `options` is sent at login (RPTO). `ysf-net`: a YSF reflector (port 42000 if missing). `dstar-net`: a D-STAR reflector, its callsign (as `XLX123`, `XRF123` or `DCS001`) in `designator`, reached by `protocol` `dextra` (port 30001 if missing) or `dcs` (30051), `dcs` if missing and the designator starts DCS. `m17-net`: an M17 reflector (port 17000 if missing), with an optional `designator`. `echolink-net`: an EchoLink addressing server, as `servers.echolink.org` (port 5200 if missing), with the station's EchoLink `password`, sent as an MD5 answer to the server's challenge (`login: plain` for the old login, which sends it as it is); optionally an EchoLink proxy, `proxy_host`, `proxy_port` (8100) and `proxy_password` (`PUBLIC`); `rtp_port` and `peer_rtp_port` are for testing only. `allstar-net`: AllStarLink as an app; with `auth: app` (the default) the station's AllStarLink portal callsign (`station.callsign`) and `password` get a one-time token from `api.allstarlink.org` for each call, over HTTPS checked against the phone's CA list; with `auth: iax`, a fixed IAX user the node has given you (`iax_user`, default `allstar-public`) and its secret as `password`; `token_url` is for testing only | first 16; host and password 63 bytes, options 127 |
+| `servers` | `mmdvm-net`: a DMR master or XLX reflector speaking the MMDVM homebrew protocol. `options` is sent at login (RPTO). `ysf-net`: a YSF reflector (port 42000 if missing). `ubersdr`: an UberSDR receiver at `url`, with a `password` only if it asks for one. `dstar-net`: a D-STAR reflector, its callsign (as `XLX123`, `XRF123` or `DCS001`) in `designator`, reached by `protocol` `dextra` (port 30001 if missing) or `dcs` (30051), `dcs` if missing and the designator starts DCS. `m17-net`: an M17 reflector (port 17000 if missing), with an optional `designator`. `echolink-net`: an EchoLink addressing server, as `servers.echolink.org` (port 5200 if missing), with the station's EchoLink `password`, sent as an MD5 answer to the server's challenge (`login: plain` for the old login, which sends it as it is); optionally an EchoLink proxy, `proxy_host`, `proxy_port` (8100) and `proxy_password` (`PUBLIC`); `rtp_port` and `peer_rtp_port` are for testing only. `allstar-net`: AllStarLink as an app; with `auth: app` (the default) the station's AllStarLink portal callsign (`station.callsign`) and `password` get a one-time token from `api.allstarlink.org` for each call, over HTTPS checked against the phone's CA list; with `auth: iax`, a fixed IAX user the node has given you (`iax_user`, default `allstar-public`) and its secret as `password`; `token_url` is for testing only | first 16; host and password 63 bytes, options 127 |
 | `modes.dmr.radio_id` | the station's DMR id, sent at login | 7 digits, or 9 with a hotspot suffix |
 | `modes.dmr.contacts` | talkgroups (`call: group`) and people (`call: private`) | first 256 with an id of their own |
 | `modes.dmr.channels` | channels with a `server` (or none: the active one), a `slot` and a `contact` | up to 100 of every mode |
 | `modes.ysf.channels` | channels with a `server` (or none: the active one) and a `dg_id` (0 to 99, 0 if missing); every call is to ALL | up to 100 of every mode |
 | `modes.dstar.message`, `.suffix` | the text message in the slow data (and in DCS's packets); MY's suffix | 20 and 4 characters |
 | `modes.dstar.channels` | channels with a `server` (or none: the active one), a `reflector_module` (A to Z) and `ur` (CQCQCQ if missing) | up to 100 of every mode |
+| `modes.sdr.channels` | channels with a `server` (or none: the active one), a `frequency` (0 to 30 MHz), a `demod` (`usb`, `lsb`, `cwu`, `cwl`, `am`), a `bandwidth` (Hz, the nearest of the demodulator's filters) and a `span` (the waterfall's width, Hz) | up to 100 of every mode |
 | `modes.m17.contacts` | callsigns to talk to; `ALL` (or `@ALL`) is everyone; `#` first, as in `#PARROT`, is a service | first 256 with an id and a callsign; one M17 cannot carry refuses the file |
 | `modes.m17.channels` | channels with a `server` (or none: the active one), a `reflector_module` (A to Z), a `can` (0 to 15, 0 if missing) and a `contact` | up to 100 of every mode |
 | `modes.echolink.name`, `.location` | the operator's name, sent to each node with the callsign; where the station is, told to the addressing server | name 39 bytes, location 30 ASCII characters |
@@ -71,7 +73,7 @@ Ids are up to 23 bytes, names 39; the app cuts longer ones short when it reads t
 
 **Calls heard** are named from the DMR contacts. A caller with no contact is shown by the id the network sent, unchanged. There is no DMR ID database yet.
 
-**Choosing a channel with a `server`** logs in to that server if it is not the active one. **Choosing a channel of another mode** changes the setup: DMR, YSF, D-STAR, M17, EchoLink or AllStarLink.
+**Choosing a channel with a `server`** logs in to that server if it is not the active one. **Choosing a channel of another mode** changes the setup: DMR, YSF, D-STAR, M17, EchoLink, AllStarLink or an SDR receiver.
 
 **M17 calls heard** are named from the M17 contacts by callsign; any other caller is shown by the callsign received. **A call to `ALL`** goes to the BROADCAST address, or, when the server has a `designator` such as `M17-XYZ`, to `M17-XYZ C` for module C: older reflectors pass on only a stream addressed to their module, and newer ones make it BROADCAST. The reflector module is part of the connection, so a channel on another module connects again. On the phone the module can also be changed while on a channel, as a talkgroup can in DMR: that changes the channel until it is saved to it (Menu, Save to memory), which writes its `reflector_module`.
 
@@ -85,6 +87,8 @@ Ids are up to 23 bytes, names 39; the app cuts longer ones short when it reads t
 
 **D-STAR** links to a reflector module as a dongle would (our callsign with module D), over DExtra or DCS, and sends UR (CQCQCQ), RPT1 us and RPT2 the reflector and its module, with the message in the slow data. The vocoder runs at D-STAR's rate while D-STAR is chosen. Calls heard are named by MY and its suffix, with the message they carry.
 
+**An SDR receiver** is listened to, never transmitted on. The receiver demodulates; Radio plays its sound and draws its waterfall with the same code as the UberSDR app (lib/sdr in this repository), tuned the same way: the arrows by the step, a band, a mode, a filter, a zoom, a tap on the waterfall. Saving keeps the frequency, demodulator, filter and view in the memory, or in a new one.
+
 **XLX reflectors** usually listen on port 62030. A group call to 4001 to 4026 links modules A to Z, 4000 unlinks, and talkgroup 9 is the linked module.
 
 ## Checking a File
@@ -94,4 +98,4 @@ pip install jsonschema
 python3 apps/radio/tools/check-codeplug.py codeplug.json
 ```
 
-It prints `good`, or each problem with where it is. A website can use the schema files directly with any JSON Schema 2020-12 validator: load all seven, as `codeplug-2.json` refers to the mode schemas (`dmr-1.json`, `ysf-1.json`, `dstar-1.json`, `m17-1.json`, `echolink-1.json`, `allstar-1.json`) by their `$id`.
+It prints `good`, or each problem with where it is. A website can use the schema files directly with any JSON Schema 2020-12 validator: load all eight, as `codeplug-2.json` refers to the mode schemas (`dmr-1.json`, `ysf-1.json`, `dstar-1.json`, `sdr-1.json`, `m17-1.json`, `echolink-1.json`, `allstar-1.json`) by their `$id`.

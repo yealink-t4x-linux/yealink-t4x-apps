@@ -11,6 +11,12 @@
  *   - D-STAR over IP: the DExtra or DCS reflector client (dstar.c, module
  *     "dstar-net") is the device, the AMBE chip at D-STAR's rate the codec,
  *     and D-STAR (here) the mode;
+ *   - an SDR receiver: a session with an SDR service (lib/sdr: UberSDR so
+ *     far, module "ubersdr") is the device, receive only. The service
+ *     demodulates; its sound comes here as samples, its spectrum goes into
+ *     a store in shared memory that the UI maps and draws with the same
+ *     waterfall code as the UberSDR app. The tuner (frequency, demodulator,
+ *     filter, step, band, view) is lib/sdr's, moved by "tune" requests;
  *   - M17 over IP: the reflector client (m17.c, module "m17-net") is the
  *     device, Codec2 3200 in software the codec, and M17 (here) the mode;
  *   - EchoLink: the EchoLink client (echolink.c, module "echolink-net") is
@@ -32,6 +38,8 @@
 #include <fcntl.h>
 #include <math.h>
 #include <netdb.h>
+#include <pthread.h>
+#include <sys/mman.h>
 #include <poll.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -48,6 +56,7 @@
 #include "codeplug.h"
 #include "dmr.h"
 #include "dstar.h"
+#include "sdr.h"
 #include "echolink.h"
 #include "gsm.h"
 #include "ipc.h"
@@ -67,7 +76,7 @@
 #define CH_DEC ambe_dec_channel(&S.ambe)
 
 enum { P_IDLE, P_RX, P_KEYING, P_TX, P_ERROR };
-enum { SETUP_NONE, SETUP_DMR, SETUP_YSF, SETUP_DS, SETUP_M17, SETUP_EL, SETUP_AS, SETUPS };
+enum { SETUP_NONE, SETUP_DMR, SETUP_YSF, SETUP_DS, SETUP_M17, SETUP_EL, SETUP_AS, SETUP_SDR, SETUPS };
 /* each setup: its device (and the module that speaks to its servers) and its mode */
 static const struct { const char *device, *server_module, *mode, *label; } setups[] = {
     {NULL, NULL, NULL, NULL},
@@ -77,6 +86,7 @@ static const struct { const char *device, *server_module, *mode, *label; } setup
     {"m17-net", "m17-net", "m17", "M17 over IP"},
     {"echolink-net", "echolink-net", "echolink", "EchoLink"},
     {"allstar-net", "allstar-net", "allstar", "AllStarLink"},
+    {"sdr", "sdr", "sdr", "SDR receiver"},   /* servers: any whose module is an SDR service (server_fits) */
 };
 static const char *ptt_names[] = {"idle", "rx", "keying", "tx", "error"};
 static const char *route_names[] = {"speaker", "handset", "headset"};
@@ -112,6 +122,20 @@ static struct {
     struct m17net m17;
     struct ysfnet ysf;
     struct dsnet ds;
+    /* an SDR receiver */
+    sdr_tuner sdr_t;
+    sdr_session *sdr;
+    sdr_state sdr_st;
+    sdr_spectrum *sp;             /* in shared memory (sp_fd), which the UI maps */
+    int sp_fd;
+    int sdr_pipe[2];              /* the session's thread says sound is waiting */
+    pthread_mutex_t sdr_lock;     /* the sound and level below, written on that thread */
+    int16_t sdr_pcm[8000];        /* a second at 8 kHz */
+    int sdr_pcm_n;
+    int sdr_have;
+    float sdr_power, sdr_noise;
+    int sdr_up;                   /* the session's link as last told: NET_* */
+    long long sdr_retry_at, sdr_level_at;
     struct ds_slow_rx ds_text;    /* D-STAR: the message of the call being heard */
     struct elnet el;
     struct asnet as;
@@ -233,6 +257,14 @@ static int is_as(void) { return S.selected == SETUP_AS; }
 static int is_ysf(void) { return S.selected == SETUP_YSF; }
 static int is_ds(void) { return S.selected == SETUP_DS; }
 static int uses_ambe(void) { return is_dmr() || is_ysf() || is_ds(); }   /* the AMBE chip is the codec */
+static int is_sdr(void) { return S.selected == SETUP_SDR; }
+
+/* a server the setup's device can speak to: for an SDR receiver, any of an SDR service */
+static int server_fits(int setup, const struct cp_server *s)
+{
+    if (setup == SETUP_SDR) return sdr_service_find(s->module) != NULL;
+    return !strcmp(s->module, setups[setup].server_module);
+}
 
 /* an AllStarLink node as the owner knows it: the contact's name, else "Node N" */
 static void as_name(const char *node, char *buf, size_t n)
@@ -268,6 +300,7 @@ static void contact_name(int kind, uint32_t id, char *buf, size_t n)
 static const char *tx_refusal(const char **text)
 {
     if (!S.selected) { *text = "No radio"; return "device_lost"; }
+    if (is_sdr()) { *text = "Receive only"; return "receive_only"; }
     if (!S.tx_enabled) { *text = "TX disabled"; return "tx_disabled"; }
     if (uses_ambe() && S.ambe.state != AMBE_READY) { *text = "Vocoder missing"; return "vocoder_missing"; }
     if (is_m17() && !S.c2enc) { *text = "Vocoder missing"; return "vocoder_missing"; }
@@ -328,6 +361,23 @@ static void write_form(struct jw *w)
         jw_kint(w, "min", 0); jw_kint(w, "max", 15); jw_kint(w, "value", S.m17_can);
         jw_obj_end(w);
         jw_arr_end(w);
+        goto functions;
+    }
+    if (is_sdr()) {
+        /* the receiver's tuning: in the form for a UI that shows it; changed with "tune" */
+        jw_obj(w);
+        jw_kstr(w, "id", "frequency"); jw_kstr(w, "label", "Frequency"); jw_kstr(w, "role", "channel"); jw_kstr(w, "type", "frequency");
+        jw_kint(w, "min", 0); jw_kint(w, "max", SDR_TOP_HZ); jw_kint(w, "step", sdr_steps[S.sdr_t.step]); jw_kint(w, "value", S.sdr_t.freq);
+        jw_obj_end(w);
+        jw_obj(w);
+        jw_kstr(w, "id", "demod"); jw_kstr(w, "label", "Mode"); jw_kstr(w, "role", "setting"); jw_kstr(w, "type", "choice");
+        jw_key(w, "options"); jw_arr(w);
+        for (int i = 0; i < sdr_mode_count; i++) jw_str(w, sdr_modes[i].key);
+        jw_arr_end(w);
+        jw_kstr(w, "value", S.sdr_t.mode);
+        jw_obj_end(w);
+        jw_arr_end(w);
+        jw_key(w, "capabilities"); jw_obj(w); jw_kbool(w, "spectrum", 1); jw_obj_end(w);
         goto functions;
     }
     if (is_ds()) {
@@ -446,8 +496,16 @@ static void write_status(struct jw *w)
     if (is_m17()) jw_kstr(w, "vocoder", S.c2enc ? "ready" : "missing");   /* Codec2, in software */
     else if (is_el()) jw_kstr(w, "vocoder", S.gsm_enc ? "ready" : "missing");   /* GSM, in software */
     else if (is_as()) jw_kstr(w, "vocoder", "ready");                             /* G.711: no vocoder */
+    else if (is_sdr()) jw_kstr(w, "vocoder", "ready");                            /* the receiver demodulates */
     else jw_kstr(w, "vocoder", S.ambe.state == AMBE_READY ? "ready" : S.ambe_fd >= 0 ? "starting" : "missing");
     jw_kint(w, "tx_timeout", S.cp.tx_timeout);
+    if (is_sdr()) {
+        pthread_mutex_lock(&S.sdr_lock);
+        int have = S.sdr_have;
+        float pw = S.sdr_power, nz = S.sdr_noise;
+        pthread_mutex_unlock(&S.sdr_lock);
+        if (have) { jw_key(w, "signal"); jw_obj(w); jw_kint(w, "power_db", lrintf(pw)); jw_kint(w, "noise_db", lrintf(nz)); jw_obj_end(w); }
+    }
     if (S.ptt == P_TX || S.ptt == P_KEYING) {
         jw_kint(w, "tx_ms", (now_us() - S.tx_t0) / 1000);
         /* what goes out, for a meter: the loudest sample since the last status, in dB below full scale */
@@ -658,6 +716,8 @@ static void send_call(const char *state)
     if (S.ui_hello) send_line(&S.ui, &w);
 }
 
+static void send_tuner(void);
+
 static void send_state(void)
 {
     struct jw w;
@@ -676,6 +736,7 @@ static void send_state(void)
     send_line(&S.ui, &w);
     for (int i = 0; i < S.nrecent; i++) ipc_send(&S.ui, S.recent[i], strlen(S.recent[i]), -1);
     S.status_dirty = S.form_dirty = 0;
+    if (is_sdr()) send_tuner();
 }
 
 static void set_reason(const char *code, const char *text)
@@ -829,6 +890,155 @@ static void as_connect(struct cp_server *s)
 }
 
 /* the setup's link down, whichever it is */
+/* ---------- an SDR receiver ---------- */
+
+static void net_connect(void);
+static void on_link(void *ctx, enum net_link link, const char *code, const char *text);
+
+/* the session's thread: sound for the service's thread to play, and the level */
+static void sdr_pcm_cb(void *ctx, const int16_t *pcm, int n)
+{
+    (void)ctx;
+    pthread_mutex_lock(&S.sdr_lock);
+    int room = (int)(sizeof S.sdr_pcm / sizeof S.sdr_pcm[0]) - S.sdr_pcm_n;
+    if (n > room) n = room;   /* the service has fallen a second behind: the rest is lost */
+    memcpy(S.sdr_pcm + S.sdr_pcm_n, pcm, (size_t)n * sizeof pcm[0]);
+    S.sdr_pcm_n += n;
+    pthread_mutex_unlock(&S.sdr_lock);
+    char b = 1;
+    ssize_t r = write(S.sdr_pipe[1], &b, 1);
+    (void)r;
+}
+
+static void sdr_level_cb(void *ctx, int have, float power, float noise)
+{
+    (void)ctx;
+    pthread_mutex_lock(&S.sdr_lock);
+    S.sdr_have = have;
+    S.sdr_power = power;
+    S.sdr_noise = noise;
+    pthread_mutex_unlock(&S.sdr_lock);
+}
+
+/* the store the session fills and the UI draws: shared memory, made once */
+static int sdr_store(void)
+{
+    if (S.sp) return 0;
+    int fd = memfd_create("radio-spectrum", MFD_CLOEXEC);
+    if (fd < 0 || ftruncate(fd, (off_t)sizeof(sdr_spectrum)) < 0) { if (fd >= 0) close(fd); return -1; }
+    void *m = mmap(NULL, sizeof(sdr_spectrum), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (m == MAP_FAILED) { close(fd); return -1; }
+    S.sp = m;
+    S.sp_fd = fd;
+    sdr_spectrum_init(S.sp, 1);
+    return 0;
+}
+
+static void send_tuner(void)
+{
+    struct jw w;
+    if (!S.ui_hello) return;
+    jw_init(&w, out, sizeof out);
+    jw_obj(&w);
+    jw_kstr(&w, "type", "tuner");
+    jw_kint(&w, "frequency", S.sdr_t.freq);
+    jw_kstr(&w, "demod", S.sdr_t.mode);
+    jw_kint(&w, "filter", S.sdr_t.filter);
+    jw_kint(&w, "bw_low", S.sdr_t.bwlow);
+    jw_kint(&w, "bw_high", S.sdr_t.bwhigh);
+    jw_kint(&w, "step", S.sdr_t.step);
+    jw_kint(&w, "band", S.sdr_t.band);
+    jw_kint(&w, "center", S.sdr_t.center);
+    jw_kint(&w, "span", S.sdr_t.span);
+    jw_obj_end(&w);
+    send_line(&S.ui, &w);
+}
+
+static void sdr_end(void)
+{
+    if (S.sdr) sdr_stop(S.sdr);
+    S.sdr = NULL;
+    pthread_mutex_lock(&S.sdr_lock);
+    S.sdr_pcm_n = 0;
+    S.sdr_have = 0;
+    pthread_mutex_unlock(&S.sdr_lock);
+}
+
+static void sdr_connect(struct cp_server *s)
+{
+    sdr_address a;
+    sdr_params p;
+    sdr_sink sink = {NULL, 8000, sdr_pcm_cb, sdr_level_cb};   /* 8 kHz: what play_push takes */
+    const sdr_service *svc = sdr_service_find(s->module);
+    sdr_end();
+    memset(&a, 0, sizeof a);
+    snprintf(a.url, sizeof a.url, "%s", s->url[0] ? s->url : s->host);
+    snprintf(a.host, sizeof a.host, "%s", s->host);
+    a.port = s->port;
+    sdr_params_from(&p, &S.sdr_t);
+    if (sdr_store() < 0) { snprintf(S.link_text, sizeof S.link_text, "No memory for the spectrum"); return; }
+    sdr_spectrum_reset(S.sp);
+    sdr_state_set(&S.sdr_st, 1, 0, 0, 0, 0, "Connecting", "");
+    S.sdr_up = -1;
+    logf_("connecting to %s (%s), %s", s->name, a.url, svc ? svc->label : "?");
+    S.sdr = sdr_start(svc, &a, s->password, &p, S.sp, &sink, &S.sdr_st);
+    S.sdr_retry_at = 0;
+}
+
+/* the session's state as a link: up, connecting, or down with why. One
+ * that has given up (lost, and its one retry spent) is started again. */
+static void sdr_tick(long long now)
+{
+    if (!is_sdr()) return;
+    if (!S.sdr) {
+        if (S.sdr_retry_at && now >= S.sdr_retry_at && !S.paused) net_connect();
+        return;
+    }
+    pthread_mutex_lock(&S.sdr_st.lock);
+    int connected = S.sdr_st.connected, connecting = S.sdr_st.connecting, refused = S.sdr_st.refused;
+    char err[128];
+    snprintf(err, sizeof err, "%s", S.sdr_st.error[0] ? S.sdr_st.error : S.sdr_st.status);
+    pthread_mutex_unlock(&S.sdr_st.lock);
+    int up = connected ? NET_UP : connecting ? NET_CONNECTING : NET_DOWN;
+    if (up == S.sdr_up) return;
+    S.sdr_up = up;
+    if (up == NET_UP) on_link(NULL, NET_UP, NULL, NULL);
+    else if (up == NET_CONNECTING) on_link(NULL, NET_CONNECTING, NULL, NULL);
+    else if (refused) on_link(NULL, NET_DOWN, "login_refused", err);
+    else {
+        /* lost: try again in a while */
+        sdr_end();
+        S.sdr_retry_at = now + 5000000;
+        on_link(NULL, NET_CONNECTING, "link_lost", err[0] ? err : "Link lost");
+    }
+}
+
+/* the sound waiting from the session, to the speaker */
+static void sdr_sound(void)
+{
+    char b[64];
+    while (read(S.sdr_pipe[0], b, sizeof b) > 0) {}
+    int16_t pcm[8000];
+    pthread_mutex_lock(&S.sdr_lock);
+    int n = S.sdr_pcm_n;
+    memcpy(pcm, S.sdr_pcm, (size_t)n * sizeof pcm[0]);
+    S.sdr_pcm_n = 0;
+    pthread_mutex_unlock(&S.sdr_lock);
+    if (n > 0 && !S.paused) play_push(pcm, n);
+}
+
+/* a memory's tuning: its frequency, demodulator and filter, its view if it has one */
+static void sdr_apply_memory(const struct cp_memory *m)
+{
+    int what = 0, mi = sdr_mode_index(m->demod);
+    what |= sdr_set_mode(&S.sdr_t, mi);
+    if (m->bandwidth > 0) what |= sdr_set_filter(&S.sdr_t, sdr_filter_for_width(mi, m->bandwidth));
+    what |= sdr_tune_to(&S.sdr_t, m->freq);
+    what |= sdr_zoom_set(&S.sdr_t, m->span > 0 ? m->span : S.sdr_t.span);
+    sdr_send(S.sdr, &S.sdr_t, what);
+    send_tuner();
+}
+
 static void ysf_connect(struct cp_server *s)
 {
     struct ysfnet_cfg c;
@@ -859,6 +1069,8 @@ static void ds_connect(struct cp_server *s)
 
 static void link_stop(void)
 {
+    sdr_end();
+    S.sdr_retry_at = 0;
     net_stop(&S.net);
     ysfnet_stop(&S.ysf);
     dsnet_stop(&S.ds);
@@ -877,17 +1089,19 @@ static void net_connect(void)
         net_stop(&S.net);
         if (!is_ysf()) ysfnet_stop(&S.ysf);
         if (!is_ds()) dsnet_stop(&S.ds);
+        if (!is_sdr()) { sdr_end(); S.sdr_retry_at = 0; }
         if (!is_m17()) m17net_stop(&S.m17);
         if (!is_el()) elnet_stop(&S.el);
         if (!is_as()) asnet_stop(&S.as);
         if (is_ysf()) ysf_connect(s);
         else if (is_ds()) ds_connect(s);
+        else if (is_sdr()) sdr_connect(s);
         else if (is_m17()) m17_connect(s);
         else if (is_el()) el_connect(s);
         else as_connect(s);
         return;
     }
-    if (s) { ysfnet_stop(&S.ysf); dsnet_stop(&S.ds); m17net_stop(&S.m17); elnet_stop(&S.el); asnet_stop(&S.as); }
+    if (s) { sdr_end(); ysfnet_stop(&S.ysf); dsnet_stop(&S.ds); m17net_stop(&S.m17); elnet_stop(&S.el); asnet_stop(&S.as); }
     if (!s) {
         link_stop();
         snprintf(S.link_code, sizeof S.link_code, "unreachable");
@@ -1626,7 +1840,7 @@ static void codec_want(long long now)
 
 static int setup_of_mode(const char *mode)
 {
-    return !strcmp(mode, "m17") ? SETUP_M17 : !strcmp(mode, "dmr") ? SETUP_DMR : !strcmp(mode, "ysf") ? SETUP_YSF : !strcmp(mode, "dstar") ? SETUP_DS : !strcmp(mode, "echolink") ? SETUP_EL
+    return !strcmp(mode, "m17") ? SETUP_M17 : !strcmp(mode, "dmr") ? SETUP_DMR : !strcmp(mode, "ysf") ? SETUP_YSF : !strcmp(mode, "dstar") ? SETUP_DS : !strcmp(mode, "sdr") ? SETUP_SDR : !strcmp(mode, "echolink") ? SETUP_EL
          : !strcmp(mode, "allstar") ? SETUP_AS : SETUP_NONE;
 }
 
@@ -1634,7 +1848,7 @@ static int setup_of_mode(const char *mode)
 static struct cp_server *setup_server(int setup, const char *id)
 {
     struct cp_server *s = cp_server(&S.cp, id);
-    return s && !strcmp(s->module, setups[setup].server_module) ? s : NULL;
+    return s && server_fits(setup, s) ? s : NULL;
 }
 
 /* a memory of the setup in use: its values, and its server if it names one. Its
@@ -1653,6 +1867,7 @@ static void apply_memory(struct cp_memory *m)
     S.m17_module = m->module;
     S.m17_can = m->can;
     S.ysf_dg = m->dg_id;
+    if (is_sdr()) sdr_apply_memory(m);
     S.modified = 0;
     int server_changed = m->server[0] && setup_server(S.selected, m->server) && strcmp(m->server, S.server);
     if (server_changed) snprintf(S.server, sizeof S.server, "%s", m->server);
@@ -1692,7 +1907,7 @@ static void select_setup(int setup, struct cp_memory *want)
     S.server[0] = 0;
     if (dev && setup_server(setup, dev->server)) snprintf(S.server, sizeof S.server, "%s", dev->server);
     for (int i = 0; !S.server[0] && i < S.cp.nservers; i++)
-        if (!strcmp(S.cp.servers[i].module, setups[setup].server_module)) snprintf(S.server, sizeof S.server, "%s", S.cp.servers[i].id);
+        if (server_fits(setup, &S.cp.servers[i])) snprintf(S.server, sizeof S.server, "%s", S.cp.servers[i].id);
     struct cp_memory *m = want;
     if (!m) {
         m = cp_memory_number(&S.cp, S.cp.memory);
@@ -1810,7 +2025,7 @@ static void list_items(long long seq, const char *src, int offset, int count)
         total = SETUPS - 1;
         for (int i = offset; i < total && i < offset + count; i++) {
             int setup = i + 1, avail = 0;
-            for (int k = 0; k < S.cp.nservers; k++) avail |= !strcmp(S.cp.servers[k].module, setups[setup].server_module);
+            for (int k = 0; k < S.cp.nservers; k++) avail |= server_fits(setup, &S.cp.servers[k]);
             jw_obj(&w);
             jw_kstr(&w, "device", setups[setup].device); jw_kstr(&w, "mode", setups[setup].mode); jw_kstr(&w, "label", setups[setup].label);
             jw_kbool(&w, "available", avail);
@@ -1820,15 +2035,16 @@ static void list_items(long long seq, const char *src, int offset, int count)
             jw_obj_end(&w);
         }
     } else if (!strcmp(src, "modules")) {
-        static const char *m[16][4] = {{"mmdvm-net", "MMDVM network", "device", "0.1.0"}, {"ambe", "AMBE vocoder", "device", "0.1.0"},
+        static const char *m[18][4] = {{"mmdvm-net", "MMDVM network", "device", "0.1.0"}, {"ambe", "AMBE vocoder", "device", "0.1.0"},
                                       {"dmr", "DMR", "mode", "0.1.0"}, {"m17-net", "M17 reflector", "device", "0.3.0"},
                                       {"codec2", "Codec2 3200, in software", "codec", "0.3.0"}, {"m17", "M17", "mode", "0.3.0"},
                                       {"echolink-net", "EchoLink", "device", "0.4.0"}, {"gsm", "GSM 06.10, in software", "codec", "0.4.0"},
                                       {"echolink", "EchoLink", "mode", "0.4.0"}, {"allstar-net", "AllStarLink, as an app", "device", "0.5.0"},
                                       {"g711", "G.711", "codec", "0.5.0"}, {"allstar", "AllStarLink", "mode", "0.5.0"},
                                       {"ysf-net", "YSF reflector", "device", "0.6.0"}, {"ysf", "System Fusion, V/D mode 2", "mode", "0.6.0"},
-                                      {"dstar-net", "D-STAR reflector, DExtra or DCS", "device", "0.7.0"}, {"dstar", "D-STAR", "mode", "0.7.0"}};
-        total = 16;
+                                      {"dstar-net", "D-STAR reflector, DExtra or DCS", "device", "0.7.0"}, {"dstar", "D-STAR", "mode", "0.7.0"},
+                                      {"ubersdr", "UberSDR receiver", "device", "0.8.0"}, {"sdr", "SDR receiver, receive only", "mode", "0.8.0"}};
+        total = 18;
         for (int i = offset; i < total && i < offset + count; i++) {
             jw_obj(&w);
             jw_kstr(&w, "name", m[i][0]); jw_kstr(&w, "label", m[i][1]); jw_kstr(&w, "role", m[i][2]);
@@ -1843,7 +2059,7 @@ static void list_items(long long seq, const char *src, int offset, int count)
         static int shown[CP_SERVERS];
         total = 0;
         for (int i = 0; i < S.cp.nservers; i++)
-            if (!S.selected || !strcmp(S.cp.servers[i].module, setups[S.selected].server_module)) shown[total++] = i;
+            if (!S.selected || server_fits(S.selected, &S.cp.servers[i])) shown[total++] = i;
         for (int i = offset; i < total && i < offset + count; i++) {
             struct cp_server *s = &S.cp.servers[shown[i]];
             int active = !strcmp(s->id, S.server);
@@ -1869,6 +2085,14 @@ static void list_items(long long seq, const char *src, int offset, int count)
             char d[64];
             if (!strcmp(m->mode, "m17")) snprintf(d, sizeof d, "To %s, module %c%s", m->callsign, m->module, m->can ? ", CAN set" : "");
             else if (!strcmp(m->mode, "echolink") || !strcmp(m->mode, "allstar")) snprintf(d, sizeof d, "Node %s", m->callsign);
+            else if (!strcmp(m->mode, "sdr")) {
+                char f[24], bw[12];
+                int mi = sdr_mode_index(m->demod);
+                sdr_fmt_freq(f, sizeof f, m->freq);
+                if (m->bandwidth > 0) sdr_fmt_width(bw, sizeof bw, m->bandwidth);
+                else sdr_fmt_width(bw, sizeof bw, sdr_modes[mi].width[sdr_modes[mi].def]);
+                snprintf(d, sizeof d, "%s MHz %s %s", f, sdr_modes[mi].label, bw);
+            }
             else if (!strcmp(m->mode, "dstar")) { if (strcmp(m->callsign, "CQCQCQ")) snprintf(d, sizeof d, "To %s, module %c", m->callsign, m->module); else snprintf(d, sizeof d, "Module %c", m->module); }
             else if (!strcmp(m->mode, "ysf")) { if (m->dg_id) snprintf(d, sizeof d, "To ALL, DG-ID %d", m->dg_id); else snprintf(d, sizeof d, "To ALL"); }
             else snprintf(d, sizeof d, "%s %u, slot %d", m->kind == CP_PRIVATE ? "Private" : "TG", m->dmr_id, m->slot);
@@ -1878,7 +2102,7 @@ static void list_items(long long seq, const char *src, int offset, int count)
             jw_kbool(&w, "active", m->number == S.memory);
             jw_obj_end(&w);
         }
-    } else if (!strcmp(src, "contacts") && (is_ysf() || is_ds())) {
+    } else if (!strcmp(src, "contacts") && (is_ysf() || is_ds() || is_sdr())) {
         total = 0;   /* none: ALL, or UR from the channel */
     } else if (!strcmp(src, "contacts") && is_m17()) {
         total = S.cp.nm17_contacts;
@@ -2014,7 +2238,7 @@ static void ui_message(char *line, size_t len)
         int setup = setup_of_mode(mode);
         if (!setup || strcmp(dev, setups[setup].device)) { nak(seq, "not_found", "No such setup"); return; }
         int avail = 0;
-        for (int k = 0; k < S.cp.nservers; k++) avail |= !strcmp(S.cp.servers[k].module, setups[setup].server_module);
+        for (int k = 0; k < S.cp.nservers; k++) avail |= server_fits(setup, &S.cp.servers[k]);
         if (!avail) { nak(seq, "not_configured", "No server for it in the code plug"); return; }
         ack(seq);
         if (S.selected != setup) select_setup(setup, NULL);
@@ -2135,6 +2359,10 @@ static void ui_message(char *line, size_t len)
         if (busy_tx(seq)) return;
         if (jr_int_or(line, e, "revision", -1) != S.revision) { nak(seq, "stale_revision", "Settings have changed"); return; }
         long long number = jr_int_or(line, e, "number", 0);
+        if (number == -1) {   /* a new memory, at the first free number */
+            number = 1;
+            while (number < 1000 && cp_number_taken(&S.cp, (int)number)) number++;
+        }
         struct cp_memory *m = number ? cp_memory_number(&S.cp, (int)number) : cp_memory_number(&S.cp, S.memory);
         if (number && (m || cp_number_taken(&S.cp, (int)number))) { nak(seq, "invalid_value", "That memory number is taken"); return; }
         if (!m) {
@@ -2148,15 +2376,30 @@ static void ui_message(char *line, size_t len)
             if (is_m17()) S.cp.has_m17 = 1;
             if (is_ysf()) S.cp.has_ysf = 1;
             if (is_ds()) S.cp.has_ds = 1;
+            if (is_sdr()) S.cp.has_sdr = 1;
             if (is_el()) S.cp.has_el = 1;
             if (is_as()) S.cp.has_as = 1;
-            if (!jr_str(line, e, "name", m->name, sizeof m->name)) snprintf(m->name, sizeof m->name, "Memory %lld", number);
+            if (!jr_str(line, e, "name", m->name, sizeof m->name)) {
+                if (is_sdr()) {
+                    char f[24];
+                    sdr_fmt_freq(f, sizeof f, S.sdr_t.freq);
+                    snprintf(m->name, sizeof m->name, "%s %s", f, sdr_modes[sdr_mode_index(S.sdr_t.mode)].label);
+                } else {
+                    snprintf(m->name, sizeof m->name, "Memory %lld", number);
+                }
+            }
         }
         if (setup_of_mode(m->mode) != S.selected) { nak(seq, "invalid_value", "That memory is another mode"); return; }
         ack(seq);
         m->kind = S.kind; m->dmr_id = S.dmr_id; m->slot = S.slot;
         snprintf(m->callsign, sizeof m->callsign, "%s", S.dst_call);
         m->module = S.m17_module; m->can = S.m17_can; m->dg_id = S.ysf_dg;
+        if (is_sdr()) {
+            m->freq = S.sdr_t.freq;
+            snprintf(m->demod, sizeof m->demod, "%s", S.sdr_t.mode);
+            m->bandwidth = S.sdr_t.bwhigh - S.sdr_t.bwlow;
+            m->span = S.sdr_t.span;
+        }
         logf_("memory %d saved", m->number);
         S.memory = m->number; S.modified = 0; S.cp.memory = m->number;
         save_codeplug();
@@ -2201,6 +2444,56 @@ static void ui_message(char *line, size_t len)
         if (strcmp(st, "down") || !S.selected || S.paused) return;
         if (!strcmp(id, "disconnect")) { logf_("echolink: disconnected, waiting for calls"); rx_end(); elnet_disconnect(&S.el, now_us()); }
         else net_connect();
+    } else if (!strcmp(type, "tune")) {
+        /* the receiver's tuner, moved by lib/sdr's rules, which the UberSDR app uses too */
+        if (!is_sdr()) { nak(seq, "unsupported", "Not a receiver"); return; }
+        int what = 0, retune = 0;
+        long long v;
+        char k[16];
+        double d;
+        const char *x;
+        if (jr_int(line, e, "by", &v)) { what = sdr_tune_by(&S.sdr_t, v); retune = 1; }
+        else if (jr_int(line, e, "to", &v)) { what = sdr_tune_to(&S.sdr_t, v); retune = 1; }
+        else if (jr_int(line, e, "go", &v)) { what = sdr_go_to(&S.sdr_t, v); retune = 1; }
+        else if (jr_str(line, e, "demod", k, sizeof k)) {
+            int mi = -1;
+            for (int i = 0; i < sdr_mode_count; i++) if (!strcmp(sdr_modes[i].key, k)) mi = i;
+            if (!strcmp(k, "next")) what = sdr_cycle_mode(&S.sdr_t);
+            else if (mi < 0) { nak(seq, "invalid_value", "No such mode"); return; }
+            else what = sdr_set_mode(&S.sdr_t, mi);
+            retune = 1;
+        }
+        else if (jr_str(line, e, "filter", k, sizeof k) && !strcmp(k, "next")) { what = sdr_cycle_filter(&S.sdr_t); retune = 1; }
+        else if (jr_int(line, e, "filter", &v)) { what = sdr_set_filter(&S.sdr_t, (int)v); retune = 1; }
+        else if (jr_str(line, e, "band", k, sizeof k) && !strcmp(k, "next")) { what = sdr_cycle_band(&S.sdr_t); retune = 1; }
+        else if (jr_int(line, e, "band", &v)) { what = sdr_set_band(&S.sdr_t, (int)v); retune = 1; }
+        else if (jr_str(line, e, "step", k, sizeof k) && !strcmp(k, "next")) S.sdr_t.step = (S.sdr_t.step + 1) % sdr_step_count;
+        else if (jr_int(line, e, "step", &v)) { if (v >= 0 && v < sdr_step_count) S.sdr_t.step = (int)v; }
+        else if ((x = t48_json_get(line, e, "zoom")) && t48_json_num(x, e, &d) && d > 0) what = sdr_zoom_by(&S.sdr_t, d);
+        else if (jr_bool_or(line, e, "zoom_cycle", 0)) what = sdr_zoom_cycle(&S.sdr_t);
+        else if (jr_int(line, e, "span", &v)) what = sdr_zoom_set(&S.sdr_t, v);
+        else if (jr_int(line, e, "pan_px", &v)) {
+            /* a drag: dx pixels across a waterfall "width" wide, from "from" */
+            long long wdt = jr_int_or(line, e, "width", 0), from = jr_int_or(line, e, "from", S.sdr_t.center);
+            what = sdr_pan_px(&S.sdr_t, (int)v, (int)wdt, from);
+        }
+        else { nak(seq, "invalid_value", "Nothing to tune"); return; }
+        ack(seq);
+        sdr_send(S.sdr, &S.sdr_t, what);
+        if (retune && S.memory && !S.modified) { S.modified = 1; S.revision++; S.form_dirty = 1; }
+        else S.form_dirty = 1;
+        send_tuner();
+    } else if (!strcmp(type, "spectrum")) {
+        /* the store the spectrum rows are in, mapped by the UI (RADIO-DESIGN, Spectrum and Waterfall) */
+        char st[8] = "";
+        jr_str(line, e, "state", st, sizeof st);
+        if (!is_sdr()) { nak(seq, "unsupported", "No spectrum here"); return; }
+        if (strcmp(st, "on")) { ack(seq); return; }
+        if (sdr_store() < 0) { nak(seq, "unavailable", "No memory for the spectrum"); return; }
+        char b[160];
+        snprintf(b, sizeof b, "{\"type\":\"spectrum\",\"seq\":%lld,\"state\":\"on\",\"store\":\"sdr_spectrum\",\"size\":%zu,\"rows\":%d,\"max_bins\":%d}\n",
+                 seq, sizeof(sdr_spectrum), SDR_ROWS, SDR_MAX_BINS);
+        ipc_send(&S.ui, b, strlen(b), S.sp_fd);
     } else if (!strcmp(type, "key")) {
         ack(seq);   /* nothing is sent on keys during TX in DMR yet */
     } else {
@@ -2262,6 +2555,12 @@ int svc_main(int ui_fd, int host_fd, const char *codeplug_path)
     net_init(&S.net);
     S.net.on_link = on_link;
     S.net.on_dmrd = on_dmrd;
+    S.sp_fd = -1;
+    pthread_mutex_init(&S.sdr_lock, NULL);
+    sdr_state_init(&S.sdr_st);
+    sdr_tuner_init(&S.sdr_t);
+    http_ua("t48s-radio/0.8");
+    if (pipe2(S.sdr_pipe, O_CLOEXEC | O_NONBLOCK) < 0) S.sdr_pipe[0] = S.sdr_pipe[1] = -1;
     dsnet_init(&S.ds);
     S.ds.on_link = on_link;
     S.ds.on_frame = on_ds_frame;
@@ -2285,13 +2584,14 @@ int svc_main(int ui_fd, int host_fd, const char *codeplug_path)
     volume_tell();
 
     for (;;) {
-        struct pollfd p[8 + ELNET_FDS + ASNET_FDS];
-        int n = 0, ni = -1, yi = -1, di = -1, mi = -1, ai = -1, wi = -1, ei, en, si, sn;
+        struct pollfd p[9 + ELNET_FDS + ASNET_FDS];
+        int n = 0, ni = -1, yi = -1, di = -1, qi = -1, mi = -1, ai = -1, wi = -1, ei, en, si, sn;
         p[n++] = (struct pollfd){S.ui.fd, POLLIN, 0};
         p[n++] = (struct pollfd){S.host.fd, POLLIN, 0};
         if (net_fd(&S.net) >= 0) { ni = n; p[n++] = (struct pollfd){net_fd(&S.net), POLLIN, 0}; }
         if (ysfnet_fd(&S.ysf) >= 0) { yi = n; p[n++] = (struct pollfd){ysfnet_fd(&S.ysf), POLLIN, 0}; }
         if (dsnet_fd(&S.ds) >= 0) { di = n; p[n++] = (struct pollfd){dsnet_fd(&S.ds), POLLIN, 0}; }
+        if (S.sdr_pipe[0] >= 0) { qi = n; p[n++] = (struct pollfd){S.sdr_pipe[0], POLLIN, 0}; }
         if (m17net_fd(&S.m17) >= 0) { mi = n; p[n++] = (struct pollfd){m17net_fd(&S.m17), POLLIN, 0}; }
         if (S.ambe_fd >= 0) { ai = n; p[n++] = (struct pollfd){S.ambe_fd, POLLIN, 0}; }
         if (S.cp_watch >= 0) { wi = n; p[n++] = (struct pollfd){S.cp_watch, POLLIN, 0}; }
@@ -2320,6 +2620,9 @@ int svc_main(int ui_fd, int host_fd, const char *codeplug_path)
         if (ni >= 0 && (p[ni].revents & (POLLIN | POLLERR))) net_read(&S.net, now);
         if (yi >= 0 && (p[yi].revents & (POLLIN | POLLERR))) ysfnet_read(&S.ysf, now);
         if (di >= 0 && (p[di].revents & (POLLIN | POLLERR))) dsnet_read(&S.ds, now);
+        if (qi >= 0 && (p[qi].revents & POLLIN)) sdr_sound();
+        sdr_tick(now);
+        if (is_sdr() && now - S.sdr_level_at > 250000) { S.sdr_level_at = now; S.status_dirty = 1; }   /* the S-meter */
         if (mi >= 0 && (p[mi].revents & (POLLIN | POLLERR))) m17net_read(&S.m17, now);
         if (en) elnet_events(&S.el, p + ei, en, now);
         if (sn) asnet_events(&S.as, p + si, sn, now);
@@ -2348,6 +2651,8 @@ int svc_main(int ui_fd, int host_fd, const char *codeplug_path)
     }
     tx_force_end("session_ended", "Radio closed");
     link_stop();
+    if (S.sp) munmap(S.sp, sizeof(sdr_spectrum));
+    if (S.sp_fd >= 0) close(S.sp_fd);
     /* EchoLink's OFF to the addressing server: a second to finish, so the station is not left logged in */
     for (long long t0 = now_us(); elnet_busy(&S.el) && now_us() - t0 < 1000000;) {
         struct pollfd p[3];

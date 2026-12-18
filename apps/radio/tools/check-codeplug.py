@@ -20,7 +20,7 @@ def validator():
     try:
         from jsonschema import Draft202012Validator
         from referencing import Registry, Resource
-        docs = [json.load(open(os.path.join(SCHEMA, n))) for n in ("codeplug-2.json", "dmr-1.json", "ysf-1.json", "dstar-1.json", "m17-1.json", "echolink-1.json", "allstar-1.json")]
+        docs = [json.load(open(os.path.join(SCHEMA, n))) for n in ("codeplug-2.json", "dmr-1.json", "ysf-1.json", "dstar-1.json", "sdr-1.json", "m17-1.json", "echolink-1.json", "allstar-1.json")]
         reg = Registry().with_resources([(d["$id"], Resource.from_contents(d)) for d in docs])
         return Draft202012Validator(docs[0], registry=reg)
     except (ImportError, TypeError):
@@ -93,6 +93,15 @@ def references(cp):
         for s in cp.get("servers") or []:
             if isinstance(s, dict) and s.get("module") == "dstar-net" and not s.get("designator"):
                 out.append("server %r: a D-STAR reflector needs its callsign in designator, as XLX123" % s.get("id"))
+    sdr = modes.get("sdr") or {}
+    if sdr.get("version") == 1:
+        kinds = {s.get("id"): s.get("module") for s in cp.get("servers") or [] if isinstance(s, dict)}
+        for ch in sdr.get("channels") or []:
+            if isinstance(ch, dict) and ch.get("server") in kinds and kinds[ch["server"]] not in ("ubersdr",):
+                out.append("modes.sdr channel %r: server %r is not an SDR receiver (ubersdr)" % (ch.get("id"), ch["server"]))
+        for s in cp.get("servers") or []:
+            if isinstance(s, dict) and s.get("module") == "ubersdr" and not s.get("url") and not s.get("host"):
+                out.append("server %r: an SDR receiver needs its url" % s.get("id"))
     el = modes.get("echolink") or {}
     if el.get("version") == 1:
         contacts = [c.get("id") for c in el.get("contacts") or [] if isinstance(c, dict)]

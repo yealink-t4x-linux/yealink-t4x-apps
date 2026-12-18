@@ -20,6 +20,7 @@
 #define YSF_PORT 42000            /* a YSF reflector's */
 #define DS_VERSION 1              /* modes.dstar's */
 #define DS_MESSAGE 20             /* D-STAR's slow data text */
+#define SDR_VERSION 1             /* modes.sdr's */
 #define EL_VERSION 1              /* modes.echolink's */
 #define AS_VERSION 1              /* modes.allstar's */
 
@@ -31,8 +32,8 @@ static const char *const K_DEVICE[] = {"id", "name", "module", "server", "connec
 static const char *const K_CONN[] = {"type", "vid", "pid", "product", "host", "port", NULL};
 static const char *const K_SERVER[] = {"id", "name", "module", "host", "port", "password", "options", "designator", "rtp_port",
                                        "peer_rtp_port", "login", "proxy_host", "proxy_port", "proxy_password", "auth", "iax_user",
-                                       "token_url", "protocol", NULL};
-static const char *const K_MODES[] = {"dmr", "ysf", "dstar", "m17", "echolink", "allstar", NULL};
+                                       "token_url", "protocol", "url", NULL};
+static const char *const K_MODES[] = {"dmr", "ysf", "dstar", "sdr", "m17", "echolink", "allstar", NULL};
 static const char *const K_DMR[] = {"version", "radio_id", "contacts", "channels", NULL};
 static const char *const K_CONTACT[] = {"id", "name", "call", "number", NULL};
 static const char *const K_CHANNEL[] = {"id", "number", "name", "server", "slot", "contact", NULL};
@@ -40,6 +41,8 @@ static const char *const K_YSF[] = {"version", "channels", NULL};
 static const char *const K_YSF_CHANNEL[] = {"id", "number", "name", "server", "dg_id", NULL};
 static const char *const K_DS[] = {"version", "message", "suffix", "channels", NULL};
 static const char *const K_DS_CHANNEL[] = {"id", "number", "name", "server", "reflector_module", "ur", NULL};
+static const char *const K_SDR[] = {"version", "channels", NULL};
+static const char *const K_SDR_CHANNEL[] = {"id", "number", "name", "server", "frequency", "demod", "bandwidth", "span", NULL};
 static const char *const K_M17[] = {"version", "contacts", "channels", NULL};
 static const char *const K_M17_CONTACT[] = {"id", "name", "callsign", NULL};
 static const char *const K_M17_CHANNEL[] = {"id", "number", "name", "server", "reflector_module", "can", "contact", NULL};
@@ -141,6 +144,7 @@ void cp_free(struct codeplug *cp)
     free(cp->m17_extra); free(cp->m17_contacts_raw); free(cp->m17_channels); free(cp->m17_section);
     free(cp->ysf_extra); free(cp->ysf_channels); free(cp->ysf_section);
     free(cp->ds_extra); free(cp->ds_channels); free(cp->ds_section);
+    free(cp->sdr_extra); free(cp->sdr_channels); free(cp->sdr_section);
     free(cp->el_extra); free(cp->el_contacts_raw); free(cp->el_channels); free(cp->el_section);
     free(cp->as_extra); free(cp->as_contacts_raw); free(cp->as_channels); free(cp->as_section);
     memset(cp, 0, sizeof *cp);
@@ -274,6 +278,7 @@ static int other_mode(const char *key, size_t kn, const char *v, const char *ve,
     if (kn == 8 && !memcmp(key, "echolink", 8)) return 0;
     if (kn == 7 && !memcmp(key, "allstar", 7)) return 0;
     if (kn == 5 && !memcmp(key, "dstar", 5)) return 0;
+    if (kn == 3 && !memcmp(key, "sdr", 3)) return 0;
     take_all(m->cp, v, m->e);
     return 0;
 }
@@ -305,6 +310,7 @@ static void read_dmr(struct codeplug *n, const char *dmr, const char *e);
 static int read_m17(struct codeplug *n, const char *m17, const char *e, char *err, int errn);
 static void read_ysf(struct codeplug *n, const char *ysf, const char *e);
 static void read_ds(struct codeplug *n, const char *ds, const char *e);
+static void read_sdr(struct codeplug *n, const char *sdr, const char *e);
 static int read_el(struct codeplug *n, const char *el, const char *e, char *err, int errn);
 static int read_as(struct codeplug *n, const char *as, const char *e, char *err, int errn);
 
@@ -339,6 +345,7 @@ static int read_v2(struct codeplug *n, const char *b, const char *e, char *err, 
         jr_str(v, e, "password", x->password, sizeof x->password);
         jr_str(v, e, "options", x->options, sizeof x->options);
         jr_str(v, e, "designator", x->designator, sizeof x->designator);
+        jr_str(v, e, "url", x->url, sizeof x->url);
         if (!strcmp(x->module, "m17-net") && !t48_json_get(v, e, "port")) x->port = 17000;
         if (!strcmp(x->module, "ysf-net") && !t48_json_get(v, e, "port")) x->port = YSF_PORT;
         char proto[16] = "";
@@ -396,6 +403,15 @@ static int read_v2(struct codeplug *n, const char *b, const char *e, char *err, 
         ds = NULL;
     }
     if (ds) read_ds(n, ds, e);
+    const char *sdr = t48_json_get(modes, e, "sdr");
+    if (sdr && jr_int_or(sdr, e, "version", 1) > SDR_VERSION) {
+        n->sdr_section = jr_raw(sdr, e);
+        take_all(n, sdr, e);
+        if (!n->note[0]) snprintf(n->note, sizeof n->note, "SDR is from a newer Radio: not shown");
+        n->has_sdr = 1;
+        sdr = NULL;
+    }
+    if (sdr) read_sdr(n, sdr, e);
     const char *m17 = t48_json_get(modes, e, "m17");
     if (m17 && jr_int_or(m17, e, "version", 1) > M17_VERSION) {
         n->m17_section = jr_raw(m17, e);
@@ -538,6 +554,40 @@ static void read_ds(struct codeplug *n, const char *ds, const char *e)
         for (char *q = ur; *q; q++) if (*q >= 'a' && *q <= 'z') *q = (char)(*q - 32);
         copy(x->callsign, sizeof x->callsign, ur[0] ? ur : "CQCQCQ");
         x->extra = jr_extra(v, e, K_DS_CHANNEL);
+    }
+}
+
+/* the SDR section: channels on a receiver (a server whose module is an SDR
+ * service), each a frequency, a demodulator, a filter width and the
+ * waterfall's view. Frequencies run from 0 to 30 MHz. */
+static void read_sdr(struct codeplug *n, const char *sdr, const char *e)
+{
+    n->has_sdr = 1;
+    n->sdr_extra = jr_extra(sdr, e, K_SDR);
+    for (const char *v = t48_json_first(t48_json_get(sdr, e, "channels"), e); v; v = t48_json_next(v, e)) {
+        char id[CP_ID] = "", demod[8] = "";
+        int number = (int)jr_int_or(v, e, "number", 0);
+        long long f = jr_int_or(v, e, "frequency", -1);
+        jr_str(v, e, "id", id, sizeof id);
+        jr_str(v, e, "demod", demod, sizeof demod);
+        for (char *q = demod; *q; q++) if (*q >= 'A' && *q <= 'Z') *q = (char)(*q + 32);
+        int demod_ok = !strcmp(demod, "usb") || !strcmp(demod, "lsb") || !strcmp(demod, "cwu") || !strcmp(demod, "cwl") || !strcmp(demod, "am");
+        int usable = n->nmemories < CP_MEMORIES && number > 0 && id[0] && f >= 0 && f <= 30000000 && demod_ok &&
+                     !t48_json_get(v, e, "rf") && !number_used(n, number) && !memory_by_id(n, id);
+        if (!usable) { keep_channel(n, &n->sdr_channels, v, e); continue; }
+        struct cp_memory *x = &n->memories[n->nmemories++];
+        copy(x->id, sizeof x->id, id);
+        x->number = number;
+        jr_str(v, e, "name", x->name, sizeof x->name);
+        copy(x->mode, sizeof x->mode, "sdr");
+        jr_str(v, e, "server", x->server, sizeof x->server);
+        x->freq = f;
+        copy(x->demod, sizeof x->demod, demod);
+        x->bandwidth = (int)jr_int_or(v, e, "bandwidth", 0);
+        if (x->bandwidth < 0 || x->bandwidth > 20000) x->bandwidth = 0;
+        x->span = jr_int_or(v, e, "span", 0);
+        if (x->span < 0 || x->span > 30000000) x->span = 0;
+        x->extra = jr_extra(v, e, K_SDR_CHANNEL);
     }
 }
 
@@ -803,7 +853,7 @@ static void give_contacts(struct codeplug *cp)
 {
     for (int i = 0; i < cp->nmemories; i++) {
         struct cp_memory *m = &cp->memories[i];
-        if (!strcmp(m->mode, "ysf") || !strcmp(m->mode, "dstar")) continue;   /* no contacts: ALL, or UR in the channel */
+        if (!strcmp(m->mode, "ysf") || !strcmp(m->mode, "dstar") || !strcmp(m->mode, "sdr")) continue;   /* no contacts */
         if (!strcmp(m->mode, "m17")) {
             const struct cp_m17_contact *k = m17_contact_by_id(cp, m->contact);
             if (k && !strcasecmp(k->callsign, m->callsign)) continue;
@@ -919,10 +969,11 @@ int cp_save(struct codeplug *cp, const char *path)
         jw_obj(&w);
         jw_kstr(&w, "id", s->id); jw_kstr(&w, "name", s->name); jw_kstr(&w, "module", s->module);
         jw_kstr(&w, "host", s->host); jw_kint(&w, "port", s->port);
-        if (s->password[0] || (strcmp(s->module, "m17-net") && strcmp(s->module, "ysf-net") && strcmp(s->module, "dstar-net")))
+        if (s->password[0] || (strcmp(s->module, "m17-net") && strcmp(s->module, "ysf-net") && strcmp(s->module, "dstar-net") && !s->url[0]))
             jw_kstr(&w, "password", s->password);
         if (s->options[0]) jw_kstr(&w, "options", s->options);
         if (s->designator[0]) jw_kstr(&w, "designator", s->designator);
+        if (s->url[0]) jw_kstr(&w, "url", s->url);
         if (!strcmp(s->module, "dstar-net")) jw_kstr(&w, "protocol", s->ds_dcs ? "dcs" : "dextra");
         if (s->rtp_port) jw_kint(&w, "rtp_port", s->rtp_port);
         if (s->peer_port) jw_kint(&w, "peer_rtp_port", s->peer_port);
@@ -1019,6 +1070,31 @@ int cp_save(struct codeplug *cp, const char *path)
         if (cp->ds_channels) jw_raw(&w, cp->ds_channels);
         jw_arr_end(&w);
         jw_members(&w, cp->ds_extra);
+        jw_obj_end(&w);
+    }
+    if (cp->sdr_section) {
+        jw_key(&w, "sdr");
+        jw_raw(&w, cp->sdr_section);
+    } else if (cp->has_sdr) {
+        jw_key(&w, "sdr"); jw_obj(&w);
+        jw_kint(&w, "version", SDR_VERSION);
+        jw_key(&w, "channels"); jw_arr(&w);
+        for (int i = 0; i < cp->nmemories; i++) {
+            const struct cp_memory *m = &cp->memories[i];
+            if (strcmp(m->mode, "sdr")) continue;
+            jw_obj(&w);
+            jw_kstr(&w, "id", m->id); jw_kint(&w, "number", m->number); jw_kstr(&w, "name", m->name);
+            if (m->server[0]) jw_kstr(&w, "server", m->server);
+            jw_kint(&w, "frequency", m->freq);
+            jw_kstr(&w, "demod", m->demod);
+            if (m->bandwidth) jw_kint(&w, "bandwidth", m->bandwidth);
+            if (m->span) jw_kint(&w, "span", m->span);
+            jw_members(&w, m->extra);
+            jw_obj_end(&w);
+        }
+        if (cp->sdr_channels) jw_raw(&w, cp->sdr_channels);
+        jw_arr_end(&w);
+        jw_members(&w, cp->sdr_extra);
         jw_obj_end(&w);
     }
     if (cp->m17_section) {
