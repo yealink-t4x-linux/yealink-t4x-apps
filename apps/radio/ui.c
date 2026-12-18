@@ -193,6 +193,7 @@ static void read_form(const char *f, const char *e)
         jr_str(m, e, "name", U.mem_name, sizeof U.mem_name);
         U.modified = jr_bool_or(m, e, "modified", 0);
     }
+    U.contact_name[0] = 0;   /* a form without a destination (YSF) leaves none, not the last mode's */
     for (const char *v = t48_json_first(t48_json_get(f, e, "fields"), e); v; v = t48_json_next(v, e)) {
         char id[24] = "";
         jr_str(v, e, "id", id, sizeof id);
@@ -708,7 +709,9 @@ static void draw_main_tx(void)
     snprintf(b, sizeof b, "Transmitting via %s%s", U.server_name, U.has_memory ? "" : "");
     t48_text_fit(s, m, y, s->w - 2 * m, fs, t->dim, b);
     y += fs->height + 6;
-    t48_text_fit(s, m, y, s->w - 2 * m, big ? &t48_font_big : &t48_font_head, t->text, U.contact_name);
+    /* who it goes to; YSF and D-STAR go to a room, so the memory (or the server) as on the main screen */
+    t48_text_fit(s, m, y, s->w - 2 * m, big ? &t48_font_big : &t48_font_head, t->text,
+                 ysf() || ds() ? (U.has_memory ? U.mem_name : U.server_name) : U.contact_name);
     y += (big ? t48_font_big.height : t48_font_head.height) + 8;
     if (m17()) snprintf(b, sizeof b, "To %s  -  Module %s%s", U.callsign, U.module, U.can ? "  -  CAN set" : "");
     else if (ysf()) ysf_line(b, sizeof b);
