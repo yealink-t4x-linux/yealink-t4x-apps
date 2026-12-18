@@ -104,6 +104,8 @@ struct cp_device {
     char conn[8];                 /* "usb", "udp", "tcp" or "" */
     unsigned vid, pid;            /* usb: 0 matches anything */
     char product[32];             /* usb: part of the product name, or "" */
+    char host[64];                /* udp: an AMBEserver's address */
+    int port;                     /* udp: its port; 0: 2460 */
     char *extra, *conn_extra;
 };
 

@@ -35,6 +35,7 @@
 #define CONTROL_MS 1500          /* an answer to a control packet */
 #define DATA_MS 1000             /* an answer to speech or channel data */
 #define RESETS 3
+#define KEEPALIVE_MS 20000       /* an AMBEserver idle this long is asked something: AMBEserverPP frees a chip after 60 s */
 
 static void finish(unsigned char *p, int len_after_type_fields)
 {
@@ -97,6 +98,8 @@ const char *ambe_state_name(enum ambe_state st)
     return "?";
 }
 
+static long long mono_us(void);
+
 static void set_state(struct ambe *a, enum ambe_state st, const char *why)
 {
     a->state = st;
@@ -105,6 +108,7 @@ static void set_state(struct ambe *a, enum ambe_state st, const char *why)
 
 static int put(struct ambe *a, const unsigned char *p, int n)
 {
+    a->last_tx = mono_us();
     while (n > 0) {
         ssize_t w = write(a->fd, p, (size_t)n);
         if (w < 0) {
@@ -154,6 +158,7 @@ void ambe_start(struct ambe *a, int fd)
 {
     struct termios t;
     a->fd = fd;
+    a->net = 0;
     a->rx_len = 0;
     a->inflight = 0;
     a->step = 0;
@@ -175,6 +180,21 @@ void ambe_start(struct ambe *a, int fd)
     a->step = RESETS;   /* reset tries left */
     send_reset(a, 0);
     a->deadline_us = 0;   /* armed on the first tick, which knows the time */
+}
+
+void ambe_start_net(struct ambe *a, int fd)
+{
+    a->fd = fd;
+    a->rx_len = 0;
+    a->inflight = 0;
+    a->channels = 1;
+    a->product[0] = a->version[0] = 0;
+    a->frames_in = a->frames_out = a->errors = 0;
+    a->net = 1;
+    a->state = AMBE_RESETTING;
+    a->step = RESETS;
+    send_reset(a, 0);
+    a->deadline_us = 0;
 }
 
 void ambe_stop(struct ambe *a)
@@ -249,7 +269,9 @@ static void packet(struct ambe *a, const unsigned char *p, int len, long long no
                 a->deadline_us = 0;
                 set_state(a, AMBE_READY, a->product);
             }
+            return;
         }
+        if (a->inflight > 0) { a->inflight--; a->sent_at = now; }   /* a keepalive's answer */
         return;
     }
     if (n > 0 && f[0] >= F_CHANNEL0 && f[0] < F_CHANNEL0 + AMBE_MAX_CH) { ch = f[0] - F_CHANNEL0; f++; n--; }
@@ -276,8 +298,9 @@ int ambe_read(struct ambe *a, long long now)
 {
     if (a->fd < 0) return -1;
     ssize_t r = read(a->fd, a->rx + a->rx_len, sizeof a->rx - (size_t)a->rx_len);
+    if (r == 0 && a->net) return 0;   /* an empty datagram */
     if (r == 0 || (r < 0 && errno != EAGAIN && errno != EINTR)) {
-        set_state(a, AMBE_FAILED, "port gone");
+        set_state(a, AMBE_FAILED, a->net ? "AMBEserver not there" : "port gone");
         return -1;
     }
     if (r < 0) return 0;
@@ -315,6 +338,15 @@ void ambe_tick(struct ambe *a, long long now)
     if (a->state == AMBE_READY && a->inflight > 0 && now - a->sent_at > DATA_MS * 1000LL) {
         a->inflight = 0;
         set_state(a, AMBE_FAILED, "stopped answering");
+        return;
+    }
+    if (a->net && a->state == AMBE_READY && a->inflight == 0 && now - a->last_tx > KEEPALIVE_MS * 1000LL) {
+        static const unsigned char f[] = {F_PRODID};
+        unsigned char p[16];
+        int n = ambe_pkt_control(p, f, sizeof f);
+        if (put(a, p, n) < 0) { set_state(a, AMBE_FAILED, "write failed"); return; }
+        a->inflight++;
+        a->sent_at = now;
     }
 }
 

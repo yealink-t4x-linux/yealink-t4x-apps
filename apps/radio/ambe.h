@@ -6,7 +6,14 @@
  * with FEC), as it is carried in a DMR voice burst.
  *
  * The chip answers every packet in the order it was sent, one channel at a
- * time, so a frame sent for encoding or decoding comes back as one result. */
+ * time, so a frame sent for encoding or decoding comes back as one result.
+ *
+ * The same packets go to an AMBEserver over UDP, one to a datagram, the
+ * answer coming back to the sender: fd is then a connected UDP socket
+ * (ambe_start_net). AMBEserverPP gives each client a virtual AMBE-3000R of
+ * its own and frees it after a minute of silence, which would undo the
+ * rate set; so an idle link asks the chip what it is now and then, which
+ * also notices a server that has gone. */
 #ifndef RADIO_AMBE_H
 #define RADIO_AMBE_H
 #include <stdint.h>
@@ -26,6 +33,8 @@ struct ambe {
     int fd;
     enum ambe_state state;
     int channels;                  /* 3 for an AMBE-3003, 1 for an AMBE-3000 */
+    int net;                       /* an AMBEserver over UDP, not a serial port */
+    long long last_tx;             /* when a packet last went: an idle AMBEserver is asked something */
     char product[24], version[64];
     long long deadline_us;         /* the answer to the last control packet is due */
     int step;                      /* where configuration is */
@@ -43,6 +52,11 @@ struct ambe {
 /* Set the port to 460800 8N1 raw and start: reset, ask what it is, rate 33 on
  * each channel. fd stays the caller's. */
 void ambe_start(struct ambe *a, int fd);
+/* The same over a connected UDP socket to an AMBEserver. */
+void ambe_start_net(struct ambe *a, int fd);
+/* the channel to decode on: a third on an AMBE-3003, else the one there is,
+ * shared with encoding (the answers differ in kind, so they cannot be confused) */
+static inline int ambe_dec_channel(const struct ambe *a) { return a->channels > 2 ? 2 : 0; }
 /* fd is readable: take what is there. -1: the port has gone. */
 int ambe_read(struct ambe *a, long long now_us);
 /* Time limits; call at least every 100 ms. */

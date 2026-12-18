@@ -28,6 +28,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
+#include <netdb.h>
 #include <poll.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -58,8 +59,8 @@
 #define KEYING_MS 1000            /* the device confirming TX */
 #define CALL_GAP_MS 1500          /* no burst for this long: the call has ended */
 #define RECENT 10                 /* calls kept for a UI that comes back */
-#define CH_ENC 0                  /* vocoder channels: one to encode, one to decode */
-#define CH_DEC 2
+#define CH_ENC 0                  /* vocoder channels: one to encode, one to decode (ambe_dec_channel: a third, or the same) */
+#define CH_DEC ambe_dec_channel(&S.ambe)
 
 enum { P_IDLE, P_RX, P_KEYING, P_TX, P_ERROR };
 enum { SETUP_NONE, SETUP_DMR, SETUP_YSF, SETUP_M17, SETUP_EL, SETUP_AS, SETUPS };
@@ -1418,12 +1419,43 @@ static void on_ambe_state(void *ctx, enum ambe_state st, const char *why)
     S.status_dirty = S.form_dirty = 1;
 }
 
+/* an AMBEserver: a UDP socket connected to it, which the chip's packets go over */
+static void codec_net(struct cp_device *d, long long now)
+{
+    struct addrinfo hints, *res = NULL;
+    char port[8];
+    memset(&hints, 0, sizeof hints);
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_DGRAM;
+    snprintf(port, sizeof port, "%d", d->port ? d->port : 2460);
+    int fd = -1;
+    if (getaddrinfo(d->host, port, &hints, &res) == 0 && res) {
+        fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+        if (fd >= 0 && connect(fd, res->ai_addr, res->ai_addrlen) < 0) { close(fd); fd = -1; }
+    }
+    if (res) freeaddrinfo(res);
+    if (fd < 0) {
+        logf_("AMBEserver %s:%s not reachable", d->host, port);
+        S.port_next = now + 5000000;
+        return;
+    }
+    S.ambe_fd = fd;
+    ambe_start_net(&S.ambe, fd);
+    logf_("vocoder: AMBEserver %s:%s", d->host, port);
+    S.status_dirty = 1;
+}
+
 static void codec_want(long long now)
 {
     if (!uses_ambe() || S.ambe_fd >= 0 || S.port_pending || now < S.port_next) return;
     struct cp_device *d = NULL;
     for (int i = 0; i < S.cp.ndevices; i++) if (!strcmp(S.cp.devices[i].module, "ambe")) d = &S.cp.devices[i];
     if (!d) { S.port_next = now + 3600 * 1000000LL; return; }
+    if (!strcmp(d->conn, "udp")) {
+        if (d->host[0]) codec_net(d, now);
+        else S.port_next = now + 3600 * 1000000LL;
+        return;
+    }
     char b[256];
     snprintf(b, sizeof b, "{\"type\":\"port_open\",\"vid\":%u,\"pid\":%u,\"product\":\"%s\"}\n", d->vid, d->pid, d->product);
     host_send(b);

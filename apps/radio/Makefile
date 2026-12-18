@@ -224,7 +224,8 @@ check-schema:
 	@sed 's/@ELDIR@/5200/; s/@ELPX@/8100/' tests/net/codeplug-el-proxy.json > $(O)/codeplug-el-proxy.json
 	@sed 's/@ASPORT@/4569/g; s/@ASAPI@/4580/g' tests/net/codeplug-as.json > $(O)/codeplug-as.json
 	@sed 's/@PORT@/62031/; s/@YSFPORT@/42000/' tests/net/codeplug-ysf.json > $(O)/codeplug-ysf.json
-	@python3 tools/check-codeplug.py schema/example.json $(O)/codeplug-m17.json $(O)/codeplug-el.json $(O)/codeplug-el-proxy.json $(O)/codeplug-as.json $(O)/codeplug-ysf.json; r=$$?; if [ $$r = 2 ]; then echo "check-schema: no jsonschema 4.18 or later, skipped"; elif [ $$r != 0 ]; then exit 1; fi
+	@sed 's/@PORT@/62031/; s/@YSFPORT@/42000/; s/@AMBEPORT@/2460/' tests/net/codeplug-amb.json > $(O)/codeplug-amb.json
+	@python3 tools/check-codeplug.py schema/example.json $(O)/codeplug-m17.json $(O)/codeplug-el.json $(O)/codeplug-el-proxy.json $(O)/codeplug-as.json $(O)/codeplug-ysf.json $(O)/codeplug-amb.json; r=$$?; if [ $$r = 2 ]; then echo "check-schema: no jsonschema 4.18 or later, skipped"; elif [ $$r != 0 ]; then exit 1; fi
 
 check: test-dmr test-ysf test-m17 test-echolink test-allstar test-codeplug check-schema check-net
 check-net: $(O)/host/$(APP)/$(APP) $(O)/host/tools/dmrmaster $(O)/host/tools/ysfrefl $(O)/host/tools/m17refl $(O)/host/tools/elnode $(O)/host/tools/asnode

@@ -92,7 +92,9 @@
             "type": { "enum": ["usb", "udp", "tcp"] },
             "vid": { "type": "integer", "minimum": 0, "maximum": 65535, "description": "USB vendor id; missing or 0 matches any." },
             "pid": { "type": "integer", "minimum": 0, "maximum": 65535, "description": "USB product id; missing or 0 matches any." },
-            "product": { "type": "string", "maxLength": 31, "description": "Part of the USB product name." }
+            "product": { "type": "string", "maxLength": 31, "description": "Part of the USB product name." },
+            "host": { "type": "string", "maxLength": 63, "description": "udp: an AMBEserver (a DV3000 on the network, or AMBEserverPP), by name or address. The vocoder's packets go to it, one to a datagram." },
+            "port": { "type": "integer", "minimum": 1, "maximum": 65535, "default": 2460, "description": "udp: the AMBEserver's port." }
           }
         }
       }

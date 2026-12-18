@@ -55,6 +55,8 @@ static struct {
     int n, header_ok, header_first, fich_bad, not_vd2, fn_bad, dch_bad, vch_mended, term_ok, end_bit, after_end, dg;
     int next_fn, ft, count_bad, next_count;
     long long t0, t_last;
+    long long c0, c_last, c_gap;  /* the communications frames: the first, the last, the longest gap */
+    int nc;
     int nkeep;
     uint8_t (*keep)[YSF_NET_LEN];
 } in;
@@ -134,17 +136,18 @@ static void tx_end(const char *why)
     if (!in.active) return;
     in.active = 0;
     struct client *c = in.from;
-    double gap = in.n > 2 ? (in.t_last - in.t0) / 1000.0 / (in.n - 1) : 0;
-    int timing_ok = in.n < 4 || (gap > 80 && gap < 120);
+    /* the voice frames' pace: the header goes at once, the first voice frame once the vocoder has five */
+    double gap = in.nc > 1 ? (in.c_last - in.c0) / 1000.0 / (in.nc - 1) : 0;
+    int timing_ok = in.nc < 3 || (gap > 80 && gap < 120);
     int src_ok = c && !strcmp(in.gateway, c->call) && !strcmp(in.src, c->call);
     int ok = in.n > 2 && src_ok && in.header_ok && in.header_first && !in.fich_bad && !in.not_vd2 && !in.fn_bad && !in.dch_bad &&
              !in.vch_mended && in.term_ok && in.end_bit && !in.after_end && !in.count_bad && timing_ok;
     snprintf(last_check, sizeof last_check,
              "transmission %s to %s DG-ID %d: %s; %d frames, source %s, header %s, FICH bad %d, not V/D mode 2 %d, frame numbers "
-             "bad %d, DCH bad %d, voice bits mended %d, counts bad %d, terminator %s, end bit %s, %.1f ms apart (%s)",
+             "bad %d, DCH bad %d, voice bits mended %d, counts bad %d, terminator %s, end bit %s, %.1f ms apart, at most %lld (%s)",
              in.src, in.dst, in.dg, ok ? "GOOD" : "BAD", in.n, src_ok ? "good" : "wrong",
              in.header_ok && in.header_first ? "good" : "wrong", in.fich_bad, in.not_vd2, in.fn_bad, in.dch_bad, in.vch_mended,
-             in.count_bad, in.term_ok ? "good" : "missing", in.end_bit ? "good" : "missing", gap, why);
+             in.count_bad, in.term_ok ? "good" : "missing", in.end_bit ? "good" : "missing", gap, in.c_gap / 1000, why);
     say("%s", last_check);
     if (parrot && c && in.nkeep > 0) {
         free(out.pkts);
@@ -197,6 +200,10 @@ static void check(struct client *from, const uint8_t *p, int n)
         if (f.fi == YSF_FI_HEADER) { in.header_ok = good; in.dg = f.sq; in.ft = f.ft; }
         else in.term_ok = good && k.end;
     } else if (f.fi == YSF_FI_COMM) {
+        long long t = now_us();
+        if (in.nc++ == 0) in.c0 = t;
+        else if (t - in.c_last > in.c_gap) in.c_gap = t - in.c_last;
+        in.c_last = t;
         if (f.dt != YSF_DT_VD2) { in.not_vd2++; }
         else {
             if (f.fn != in.next_fn || f.ft != in.ft) in.fn_bad++;

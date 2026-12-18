@@ -26,7 +26,7 @@ static const char *const K_TOP[] = {"format", "version", "station", "settings", 
 static const char *const K_STATION[] = {"callsign", NULL};
 static const char *const K_SETTINGS[] = {"tx_timeout", "tx_audio", "channel", "volume", NULL};
 static const char *const K_DEVICE[] = {"id", "name", "module", "server", "connection", NULL};
-static const char *const K_CONN[] = {"type", "vid", "pid", "product", NULL};
+static const char *const K_CONN[] = {"type", "vid", "pid", "product", "host", "port", NULL};
 static const char *const K_SERVER[] = {"id", "name", "module", "host", "port", "password", "options", "designator", "rtp_port",
                                        "peer_rtp_port", "login", "proxy_host", "proxy_port", "proxy_password", "auth", "iax_user",
                                        "token_url", NULL};
@@ -290,6 +290,9 @@ static void read_device(struct cp_device *x, const char *v, const char *e)
     x->vid = (unsigned)jr_int_or(c, e, "vid", 0);
     x->pid = (unsigned)jr_int_or(c, e, "pid", 0);
     jr_str(c, e, "product", x->product, sizeof x->product);
+    jr_str(c, e, "host", x->host, sizeof x->host);
+    x->port = (int)jr_int_or(c, e, "port", 0);
+    if (x->port < 0 || x->port > 65535) x->port = 0;
 }
 
 static void read_dmr(struct codeplug *n, const char *dmr, const char *e);
@@ -850,6 +853,8 @@ int cp_save(struct codeplug *cp, const char *path)
             if (d->vid) jw_kint(&w, "vid", d->vid);
             if (d->pid) jw_kint(&w, "pid", d->pid);
             if (d->product[0]) jw_kstr(&w, "product", d->product);
+            if (d->host[0]) jw_kstr(&w, "host", d->host);
+            if (d->port) jw_kint(&w, "port", d->port);
             jw_members(&w, d->conn_extra);
             jw_obj_end(&w);
         }

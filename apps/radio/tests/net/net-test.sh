@@ -14,7 +14,8 @@
 # EchoLink, with the test EchoLink addressing server and node (tools/elnode),
 # reached with "run $EL ...", which logs to $ELLOG; one with "# codeplug: as" from codeplug-as.json, in
 # AllStarLink, with the test node and token API (tools/asnode), "run $AS ...", logging to $ASLOG; one with "# codeplug: ysf" from
-# codeplug-ysf.json, in YSF, with the test YSF reflector (tools/ysfrefl), "run $YSF ...", logging to $YSFLOG. Run from the app's folder by make check.
+# codeplug-ysf.json, in YSF, with the test YSF reflector (tools/ysfrefl), "run $YSF ...", logging to $YSFLOG; one with
+# "# codeplug: amb" from codeplug-amb.json, the same with the vocoder an AMBEserver (fakeambe.py's, on UDP). Run from the app's folder by make check.
 #   net-test.sh BUILD_DIR "SIMULATOR COMMAND"
 set -e
 O=$1 SIM=$2
@@ -28,8 +29,8 @@ M17PORT=$((30000 + $$ % 10000)) M17CTL=$((20000 + $$ % 10000))
 ELDIR=$((10000 + $$ % 5000)) ELPORT=$((15000 + $$ % 5000 * 2)) ELRTP=$((25000 + $$ % 2500 * 2)) ELCTL=$((60000 + $$ % 5000))
 ELPX=$((30000 + $$ % 2500 * 4))
 ASPORT=$((41000 + $$ % 3000)) ASAPI=$((44000 + $$ % 3000)) ASCTL=$((47000 + $$ % 3000))
-# YSF from 5000 to 7999, which nothing above uses
-YSFPORT=$((5000 + $$ % 1500)) YSFCTL=$((6500 + $$ % 1500))
+# YSF and the AMBEserver from 5000 to 9499, which nothing above uses
+YSFPORT=$((5000 + $$ % 1500)) YSFCTL=$((6500 + $$ % 1500)) AMBEPORT=$((8000 + $$ % 1500))
 export MASTER="$MASTERBIN ctl -c $CTL"
 export M17="$M17BIN ctl -c $M17CTL"
 export SPEECH=$(pwd)/$O/codec2-1.2.0/raw/hts1a.raw
@@ -54,7 +55,8 @@ for t in tests/net/${ONLY:-*}.script; do   # ONLY=echolink make check-net: that 
     sed -n '2p' "$t" | grep -q '^# codeplug: elproxy' && plug=tests/net/codeplug-el-proxy.json
     sed -n '2p' "$t" | grep -q '^# codeplug: as$' && plug=tests/net/codeplug-as.json
     sed -n '2p' "$t" | grep -q '^# codeplug: ysf$' && plug=tests/net/codeplug-ysf.json
-    sed "s/@PORT@/$PORT/; s/@M17PORT@/$M17PORT/; s/@ELDIR@/$ELDIR/; s/@ELPORT@/$ELPORT/; s/@ELRTP@/$ELRTP/; s/@ELPX@/$ELPX/; s/@ASPORT@/$ASPORT/g; s/@ASAPI@/$ASAPI/g; s/@YSFPORT@/$YSFPORT/g" $plug > "$sim/radio/codeplug.json"
+    sed -n '2p' "$t" | grep -q '^# codeplug: amb$' && plug=tests/net/codeplug-amb.json
+    sed "s/@PORT@/$PORT/; s/@M17PORT@/$M17PORT/; s/@ELDIR@/$ELDIR/; s/@ELPORT@/$ELPORT/; s/@ELRTP@/$ELRTP/; s/@ELPX@/$ELPX/; s/@ASPORT@/$ASPORT/g; s/@ASAPI@/$ASAPI/g; s/@YSFPORT@/$YSFPORT/g; s/@AMBEPORT@/$AMBEPORT/g" $plug > "$sim/radio/codeplug.json"
     # "# codeplug: bad" on a script's second line: it starts from a code plug that does not load, the good one beside it as .old
     if sed -n '2p' "$t" | grep -q '^# codeplug: bad'; then
         mv "$sim/radio/codeplug.json" "$sim/radio/codeplug.json.old"
@@ -66,7 +68,7 @@ for t in tests/net/${ONLY:-*}.script; do   # ONLY=echolink make check-net: that 
     "$ELBIN" -d "$ELDIR" -p "$ELPORT" -c "$ELCTL" -w passw0rd -s "$ELRTP" -x "$ELPX" > "$ELLOG" 2>&1 & elnode=$!
     "$ASBIN" -p "$ASPORT" -t "$ASAPI" -c "$ASCTL" -w passw0rd > "$ASLOG" 2>&1 & asnode=$!
     "$YSFBIN" -p "$YSFPORT" -c "$YSFCTL" > "$YSFLOG" 2>&1 & ysfrefl=$!
-    python3 tests/net/fakeambe.py "$sim/ambe" & fake=$!
+    python3 tests/net/fakeambe.py "$sim/ambe" --udp "$AMBEPORT" & fake=$!
     i=0; until [ -e "$sim/ambe/ready" ]; do i=$((i + 1)); [ $i -lt 50 ] || { kill $master $refl $elnode $asnode $ysfrefl $fake; exit 1; }; sleep 0.1; done
     sh tests/net/plug.sh "$sim" in
     model=$(sed -n '1s/^# model: //p' "$t")
