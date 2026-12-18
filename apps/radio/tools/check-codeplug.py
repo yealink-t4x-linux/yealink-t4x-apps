@@ -81,13 +81,18 @@ def references(cp):
     return out
 
 
+def strict(name):
+    # NaN, Infinity and -Infinity: Python takes them, JSON and the app do not
+    raise ValueError("%s is not JSON" % name)
+
+
 def main(paths):
     if not paths:
         sys.exit(__doc__)
     v, bad = validator(), 0
     for p in paths:
         try:
-            cp = json.load(open(p, encoding="utf-8"))
+            cp = json.load(open(p, encoding="utf-8"), parse_constant=strict)
         except (OSError, ValueError) as e:
             print("%s: %s" % (p, e)); bad = 1; continue
         errs = ["%s: %s" % (".".join(str(x) for x in e.absolute_path) or "(top)", e.message) for e in v.iter_errors(cp)]

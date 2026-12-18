@@ -54,13 +54,25 @@ int main(void)
     CHECK(m17_addr_encode("   ", a) < 0, "spaces only: the reserved address");
     CHECK(m17_addr_encode("ABCDEFGHIJ", a) < 0, "ten characters");
     CHECK(m17_addr_encode("N0CALL!", a) < 0, "a character M17 has not got");
-    /* not callsigns */
-    memset(a, 0xEE, 6);
+    CHECK(m17_addr_encode("#", a) < 0, "'#' alone");
+    CHECK(m17_addr_encode("#ABCDEFGHI", a) < 0, "'#' and nine more");
+    CHECK(m17_addr_encode("A#B", a) < 0, "'#' only first");
+    /* the extended range, as mrefd's callsign.cpp: 40^9 and the rest */
+    CHECK(m17_addr_encode("#PARROT", a) == 0 && addr(a) == 0xee6ba46df4b8ULL, "#PARROT: %llx", addr(a));
     m17_addr_decode(a, text);
-    CHECK(text[0] == '#', "the extended range: %s", text);
+    CHECK(!strcmp(text, "#PARROT"), "#PARROT back: %s", text);
+    CHECK(m17_addr_encode("#parrot", a) == 0 && addr(a) == 0xee6ba46df4b8ULL, "#parrot is upper");
+    CHECK(m17_addr_encode("PARROT", a) == 0 && addr(a) != 0xee6ba46df4b8ULL, "PARROT is not #PARROT");
+    CHECK(m17_addr_encode("#........", a) == 0 && addr(a) == 0xF46108FFFFFFULL, "the last: %llx", addr(a));
+    m17_addr_decode(a, text);
+    CHECK(!strcmp(text, "#........"), "the last back: %s", text);
+    /* reserved: no text form */
+    memcpy(a, "\xF4\x61\x09\x00\x00\x00", 6);   /* one past the last */
+    m17_addr_decode(a, text);
+    CHECK(text[0] == '?', "past the extended range: %s", text);
     memset(a, 0, 6);
     m17_addr_decode(a, text);
-    CHECK(text[0] == '#', "the reserved address: %s", text);
+    CHECK(text[0] == '?', "the reserved address: %s", text);
 
     /* Part II, Stream Mode Packets */
     struct m17_stream s, r;

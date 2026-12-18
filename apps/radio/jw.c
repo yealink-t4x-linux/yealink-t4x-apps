@@ -231,10 +231,94 @@ char *jr_raw(const char *v, const char *e)
     return o;
 }
 
+/* ---------- strict JSON (RFC 8259), for a file from outside ---------- */
+
+#define JR_DEPTH 64
+
+static const char *v_value(const char *p, const char *e, int depth);
+
+static const char *v_string(const char *p, const char *e)   /* p at the opening quote */
+{
+    for (p++; p < e; p++) {
+        unsigned char c = (unsigned char)*p;
+        if (c == '"') return p + 1;
+        if (c < 0x20) return NULL;                 /* a control character must be escaped */
+        if (c != '\\') continue;
+        if (++p >= e) return NULL;
+        if (*p == 'u') {
+            for (int i = 1; i <= 4; i++)
+                if (p + i >= e || !strchr("0123456789abcdefABCDEF", p[i]) || !p[i]) return NULL;
+            p += 4;
+        } else if (!strchr("\"\\/bfnrt", *p) || !*p) return NULL;
+    }
+    return NULL;
+}
+
+static const char *v_digits(const char *p, const char *e)   /* one or more */
+{
+    if (p >= e || *p < '0' || *p > '9') return NULL;
+    while (p < e && *p >= '0' && *p <= '9') p++;
+    return p;
+}
+
+static const char *v_number(const char *p, const char *e)
+{
+    if (p < e && *p == '-') p++;
+    if (p < e && *p == '0') p++;                  /* no leading zeros */
+    else if (!(p = v_digits(p, e))) return NULL;
+    if (p < e && *p == '.' && !(p = v_digits(p + 1, e))) return NULL;
+    if (p < e && (*p == 'e' || *p == 'E')) {
+        p++;
+        if (p < e && (*p == '+' || *p == '-')) p++;
+        if (!(p = v_digits(p, e))) return NULL;
+    }
+    return p;
+}
+
+static const char *v_word(const char *p, const char *e, const char *w)
+{
+    size_t n = strlen(w);
+    return (size_t)(e - p) >= n && !memcmp(p, w, n) ? p + n : NULL;
+}
+
+/* members or elements, with no comma before the end */
+static const char *v_list(const char *p, const char *e, int depth, char close)
+{
+    p = ws(p + 1, e);
+    if (p < e && *p == close) return p + 1;
+    for (;;) {
+        if (close == '}') {
+            if (p >= e || *p != '"' || !(p = v_string(p, e))) return NULL;
+            p = ws(p, e);
+            if (p >= e || *p != ':') return NULL;
+            p++;
+        }
+        if (!(p = v_value(p, e, depth))) return NULL;
+        p = ws(p, e);
+        if (p < e && *p == close) return p + 1;
+        if (p >= e || *p != ',') return NULL;
+        p = ws(p + 1, e);
+    }
+}
+
+static const char *v_value(const char *p, const char *e, int depth)
+{
+    p = ws(p, e);
+    if (p >= e) return NULL;
+    switch (*p) {
+    case '{': case '[': return depth < JR_DEPTH ? v_list(p, e, depth + 1, *p == '{' ? '}' : ']') : NULL;
+    case '"': return v_string(p, e);
+    case 't': return v_word(p, e, "true");
+    case 'f': return v_word(p, e, "false");
+    case 'n': return v_word(p, e, "null");
+    default: return v_number(p, e);
+    }
+}
+
 int jr_whole(const char *b, const char *e)
 {
     const char *p = ws(b, e);
     if (p >= e || (*p != '{' && *p != '[')) return 0;
-    p = skip_value(p, e);
+    p = v_value(p, e, 0);
     return p && ws(p, e) == e;
 }

@@ -43,11 +43,13 @@
 /* The CRC of n bytes. Over a whole packet with its CRC: 0. */
 uint16_t m17_crc(const uint8_t *p, int n);
 /* A callsign (up to nine of A-Z 0-9 - / . and spaces; lower case is taken as
- * upper) to its 6-byte address. "ALL" and "@ALL" are BROADCAST. 0, or -1 if
- * it is empty, too long or has a character M17 does not have. */
+ * upper) to its 6-byte address. "ALL" and "@ALL" are BROADCAST. A '#' first,
+ * as in "#PARROT", is the extended range: '#' and up to eight more. 0, or -1
+ * if it is empty, too long or has a character M17 does not have. */
 int m17_addr_encode(const char *call, uint8_t addr[6]);
-/* An address as text: the callsign, trailing spaces kept off, "ALL" for
- * BROADCAST, or "#" and hex for one that is not a callsign. out: 16 bytes. */
+/* An address as text: the callsign ('#' first for the extended range),
+ * trailing spaces kept off, "ALL" for BROADCAST, or "?" and hex for a
+ * reserved one. out: 16 bytes. */
 void m17_addr_decode(const uint8_t addr[6], char *out);
 int m17_addr_is_broadcast(const uint8_t addr[6]);
 

@@ -30,8 +30,9 @@ On the phone's web setup page: Apps, Radio, Code plug, then Download or Upload. 
 3. **A missing reference is not an error in the file**: a channel naming a server or contact that is not there is kept and not used. `check-codeplug.py` reports it, because it is usually a mistake.
 4. **Leave out what is not set.** A missing value takes the app's default.
 5. **UTF-8, unescaped.** Write `ü`, not `ü`: the app's JSON reader turns `\u` escapes beyond ASCII into `?`.
-6. **At most 1 MB.**
-7. **The app's word is final.** It checks the file when it reads it. A file the schema passes but the app refuses changes nothing on the phone.
+6. **Strict JSON** (RFC 8259): no trailing commas, comments, single quotes or `NaN`. The app refuses a file that is not, rather than guess.
+7. **At most 1 MB.**
+8. **The app's word is final.** It checks the file when it reads it. A file the schema passes but the app refuses changes nothing on the phone.
 
 ## What the App Uses Today
 
@@ -39,7 +40,7 @@ Radio 0.3.0 uses DMR and M17, each over a network. Everything else is kept.
 
 | Where | Used | Limits |
 |---|---|---|
-| `station.callsign` | sent when logging in; M17's source address | 15 bytes; for M17, up to 9 of A-Z 0-9 - / . |
+| `station.callsign` | sent when logging in; M17's source address | 15 bytes; for M17, up to 9 of A-Z 0-9 - / ., no `#` |
 | `settings.tx_timeout` | seconds per transmission | 1 to 600, else 180 |
 | `settings.tx_audio` | `mic`, or `tone` for testing | |
 | `settings.channel` | the channel last used, by id | written by the app |
@@ -49,7 +50,7 @@ Radio 0.3.0 uses DMR and M17, each over a network. Everything else is kept.
 | `modes.dmr.radio_id` | the station's DMR id, sent at login | 7 digits, or 9 with a hotspot suffix |
 | `modes.dmr.contacts` | talkgroups (`call: group`) and people (`call: private`) | first 256 with an id of their own |
 | `modes.dmr.channels` | channels with a `server` (or none: the active one), a `slot` and a `contact` | up to 100 of every mode |
-| `modes.m17.contacts` | callsigns to talk to; `ALL` (or `@ALL`) is everyone | first 256 with an id and a callsign |
+| `modes.m17.contacts` | callsigns to talk to; `ALL` (or `@ALL`) is everyone; `#` first, as in `#PARROT`, is a service | first 256 with an id and a callsign; one M17 cannot carry refuses the file |
 | `modes.m17.channels` | channels with a `server` (or none: the active one), a `reflector_module` (A to Z), a `can` (0 to 15, 0 if missing) and a `contact` | up to 100 of every mode |
 
 Ids are up to 23 bytes, names 39; the app cuts longer ones short when it reads the file.

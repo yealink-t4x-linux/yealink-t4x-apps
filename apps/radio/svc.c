@@ -213,6 +213,8 @@ static const char *tx_refusal(const char **text)
     if (!is_m17() && S.ambe.state != AMBE_READY) { *text = "Vocoder missing"; return "vocoder_missing"; }
     if (is_m17() && !S.c2enc) { *text = "Vocoder missing"; return "vocoder_missing"; }
     if (S.link != NET_UP) { *text = "Not linked"; return "link_down"; }
+    uint8_t a[6];
+    if (is_m17() && m17_addr_encode(S.m17_call, a) < 0) { *text = "Destination cannot be sent"; return "invalid_destination"; }
     return NULL;
 }
 
@@ -721,6 +723,7 @@ static void m17_send_last(void)
 }
 
 /* the stream's LSD: to the destination, from the station, voice with the CAN.
+ * The destination is one that encodes: tx_refusal() refuses PTT otherwise.
  * A call to ALL through a reflector with a designator goes to "M17-XYZ C", the
  * only destination a legacy reflector forwards (Part II); newer ones make it
  * BROADCAST again. */
@@ -728,7 +731,7 @@ static void m17_lsd(struct m17_stream *m)
 {
     struct cp_server *srv = cp_server(&S.cp, S.server);
     memset(m, 0, sizeof *m);
-    if (m17_addr_encode(S.m17_call, m->dst) < 0) memset(m->dst, 0xFF, 6);
+    m17_addr_encode(S.m17_call, m->dst);
     if (m17_addr_is_broadcast(m->dst) && srv && srv->designator[0]) {
         char d[16];
         snprintf(d, sizeof d, "%-8.8s%c", srv->designator, S.m17_module);
@@ -811,7 +814,11 @@ static void tx_begin(long long now)
     S.keying_deadline = now + KEYING_MS * 1000LL;
     S.hb_deadline = now + HEARTBEAT_MS * 1000LL;
     set_reason(NULL, NULL);
-    if (is_m17()) logf_("keying: %s to %s module %c CAN %d", S.cp.callsign, S.m17_call, S.m17_module, S.m17_can);
+    if (is_m17()) {
+        char dst[16];
+        m17_addr_decode(S.tx.m17.dst, dst);   /* what goes out, which for ALL may be the reflector's designator */
+        logf_("keying: %s to %s (sent as %s) module %c CAN %d", S.cp.callsign, S.m17_call, dst, S.m17_module, S.m17_can);
+    }
     else logf_("keying: %u to %s%u slot %d", S.cp.dmr_id, S.kind == CP_PRIVATE ? "private " : "TG ", S.dmr_id, S.slot);
 }
 
@@ -1351,7 +1358,7 @@ static void ui_message(char *line, size_t len)
             uint8_t a[6];
             if (!t48_json_str(v, e, call, sizeof call)) jr_str(v, e, "callsign", call, sizeof call);
             for (char *c = call; *c; c++) if (*c >= 'a' && *c <= 'z') *c = (char)(*c - 32);
-            if (m17_addr_encode(call, a) < 0) { nak(seq, "invalid_value", "Up to 9 of A-Z 0-9 - / ."); return; }
+            if (m17_addr_encode(call, a) < 0) { nak(seq, "invalid_value", "Up to 9 of A-Z 0-9 - / ., or # first"); return; }
             ack(seq);
             snprintf(S.m17_call, sizeof S.m17_call, "%s", call);
             S.modified = 1;

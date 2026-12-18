@@ -45,7 +45,8 @@ int jr_each(const char *o, const char *e, int (*fn)(const char *key, size_t kn, 
 /* the members of the object at o whose keys are not in known (ended by NULL), as the
  * text "k":v,... to give jw_members() when writing it back: malloc'd, or NULL for none */
 char *jr_extra(const char *o, const char *e, const char *const known[]);
-/* 1 if b to e is one whole object or array, with nothing after it but spaces: not cut short */
+/* 1 if b to e is one object or array of strict JSON (RFC 8259), with nothing after it
+ * but spaces: not cut short, no trailing comma, nested at most 64 deep */
 int jr_whole(const char *b, const char *e);
 /* the value at v as its text, malloc'd; NULL if there is none */
 char *jr_raw(const char *v, const char *e);

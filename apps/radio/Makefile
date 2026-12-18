@@ -128,9 +128,9 @@ test-dmr: $(O)/host/tests/test_dmr
 	$(O)/host/tests/test_dmr tests/dmr-vectors.txt
 
 # the code plug on its own: version 2 kept whole, version 1 read, the refusals
-$(O)/host/tests/test_codeplug: tests/test_codeplug.c codeplug.c codeplug.h jw.c jw.h $(HOST_LIB)
+$(O)/host/tests/test_codeplug: tests/test_codeplug.c codeplug.c codeplug.h jw.c jw.h m17.c m17.h $(HOST_LIB)
 	@mkdir -p $(@D)
-	$(HOST_CC) -O1 -g $(T48_FLAGS) -fsanitize=address,undefined -I$(T48_SHARE)/libt48/include -o $@ tests/test_codeplug.c codeplug.c jw.c $(HOST_LIB)
+	$(HOST_CC) -O1 -g $(T48_FLAGS) -fsanitize=address,undefined -I$(T48_SHARE)/libt48/include -o $@ tests/test_codeplug.c codeplug.c jw.c m17.c $(HOST_LIB)
 test-codeplug: $(O)/host/tests/test_codeplug
 	$(O)/host/tests/test_codeplug
 

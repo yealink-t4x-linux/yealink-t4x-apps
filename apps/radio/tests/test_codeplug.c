@@ -159,11 +159,42 @@ static void test_refusals(void)
     CHECK(cp_load(cp, path("newer.json"), err, sizeof err) < 0 && !strcmp(err, "code plug is from a newer version"), "a newer file: %s", err);
     CHECK(cp->nmemories == 6, "and the one in use is as it was");
     put("cut.json", "{ \"format\": \"radio-codeplug\", \"version\": 1, \"memories\": [ cut short");
-    CHECK(cp_load(cp, path("cut.json"), err, sizeof err) < 0 && !strcmp(err, "code plug is not whole JSON"), "cut short: %s", err);
+    CHECK(cp_load(cp, path("cut.json"), err, sizeof err) < 0 && !strcmp(err, "code plug is not valid JSON"), "cut short: %s", err);
     put("trail.json", "{ \"format\": \"radio-codeplug\", \"version\": 2 } and more");
-    CHECK(cp_load(cp, path("trail.json"), err, sizeof err) < 0 && !strcmp(err, "code plug is not whole JSON"), "with more after it: %s", err);
+    CHECK(cp_load(cp, path("trail.json"), err, sizeof err) < 0 && !strcmp(err, "code plug is not valid JSON"), "with more after it: %s", err);
     put("str.json", "{ \"format\": \"radio-codeplug\", \"version\": 2, \"station\": { \"callsign\": \"M0 }");
     CHECK(cp_load(cp, path("str.json"), err, sizeof err) < 0, "a string not ended");
+    /* strict JSON: what a lenient reader would take is refused, not copied into the app's own save */
+    static const char *const loose[] = {
+        "{ \"format\": \"radio-codeplug\", \"version\": 2, }",                          /* a trailing comma */
+        "{ \"format\": \"radio-codeplug\", \"version\": 2, \"devices\": [ {}, ] }",   /* in an array */
+        "{ \"format\": \"radio-codeplug\", \"version\": 2 \"x\": 1 }",                /* a comma missing */
+        "{ \"format\": \"radio-codeplug\", \"version\": 02 }",                          /* a leading zero */
+        "{ \"format\": \"radio-codeplug\", \"version\": 2, \"x\": 'y' }",             /* single quotes */
+        "{ \"format\": \"radio-codeplug\", \"version\": 2, \"x\": tru }",
+        "{ \"format\": \"radio-codeplug\", \"version\": 2, x: 1 }",                     /* a bare key */
+        "{ \"format\": \"radio-codeplug\", \"version\": 2, \"x\": \"\\q\" }",     /* an escape JSON has not got */
+        "{ \"format\": \"radio-codeplug\", \"version\": 2, \"x\": \"a\tb\" }",     /* a raw tab in a string */
+        "{ \"format\": \"radio-codeplug\", \"version\": 2, \"x\": [ 1 } ]",           /* brackets crossed */
+        NULL };
+    for (int i = 0; loose[i]; i++) {
+        put("loose.json", loose[i]);
+        CHECK(cp_load(cp, path("loose.json"), err, sizeof err) < 0 && !strcmp(err, "code plug is not valid JSON"), "loose %d: %s", i, err);
+    }
+    {
+        char deep[200];
+        int n = 0;
+        n += snprintf(deep + n, sizeof deep - (size_t)n, "{ \"format\": \"radio-codeplug\", \"version\": 2, \"x\": ");
+        for (int i = 0; i < 70; i++) deep[n++] = '[';
+        for (int i = 0; i < 70; i++) deep[n++] = ']';
+        deep[n++] = '}'; deep[n] = 0;
+        put("deep.json", deep);
+        CHECK(cp_load(cp, path("deep.json"), err, sizeof err) < 0, "nested past 64 deep");
+    }
+    put("strict.json", "{\"format\":\"radio-codeplug\",\"version\":2,\"x\":[-0.5e+3,1E2,true,false,null,\"\\u00e9\\n\\\"\\/\"],\"y\":{}}");
+    CHECK(cp_load(cp, path("strict.json"), err, sizeof err) == 0, "strict JSON of every kind loads: %s", err);
+    cp_free(cp);
+    cp_default(cp);
     put("other.json", "{ \"format\": \"something else\", \"version\": 1 }");
     CHECK(cp_load(cp, path("other.json"), err, sizeof err) < 0 && !strcmp(err, "not a code plug"), "not a code plug: %s", err);
     /* a DMR section from a newer app: kept whole, none of it used */
@@ -238,6 +269,22 @@ static void test_m17(void)
     CHECK(cp_memory_number(again, 8) && !strcmp(cp_memory_number(again, 8)->callsign, "N0XYZ"), "and channel 8 goes to N0XYZ");
     cp_free(again);
     free(again);
+
+    /* a '#' destination, as #PARROT on a reflector, is used; a callsign M17 cannot carry refuses the code plug */
+    put("m17hash.json", "{ \"format\": \"radio-codeplug\", \"version\": 2, \"modes\": { \"m17\": { \"version\": 1,"
+                        " \"contacts\": [ { \"id\": \"parrot\", \"callsign\": \"#PARROT\" } ],"
+                        " \"channels\": [ { \"id\": \"p\", \"number\": 10, \"reflector_module\": \"B\", \"contact\": \"parrot\" } ] } } }");
+    CHECK(cp_load(cp, path("m17hash.json"), err, sizeof err) == 0, "a '#' contact loads: %s", err);
+    CHECK(cp_memory_number(cp, 10) && !strcmp(cp_memory_number(cp, 10)->callsign, "#PARROT"), "and channel 10 goes to #PARROT");
+    static const char *const unsendable[] = {"N0CALL!", "ABCDEFGHIJ", "A#B", "#", "#ABCDEFGHI", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", NULL};
+    for (int i = 0; unsendable[i]; i++) {
+        char text[400];
+        snprintf(text, sizeof text, "{ \"format\": \"radio-codeplug\", \"version\": 2, \"modes\": { \"m17\": { \"version\": 1,"
+                                    " \"contacts\": [ { \"id\": \"x\", \"callsign\": \"%s\" } ] } } }", unsendable[i]);
+        put("m17bad.json", text);
+        CHECK(cp_load(cp, path("m17bad.json"), err, sizeof err) < 0 && !strncmp(err, "bad M17 callsign ", 17), "%s refused: %s", unsendable[i], err);
+        CHECK(cp_memory_number(cp, 10) != NULL, "and the one in use is as it was");
+    }
 
     /* an M17 section from a newer app: kept whole, none of it used, its numbers taken */
     put("m17v9.json", "{ \"format\": \"radio-codeplug\", \"version\": 2, \"modes\": { \"m17\": { \"version\": 9,"

@@ -7,6 +7,7 @@
 #include <unistd.h>
 #include "codeplug.h"
 #include "jw.h"
+#include "m17.h"
 #include "t48.h"
 
 #define FORMAT "radio-codeplug"
@@ -236,7 +237,7 @@ static void read_device(struct cp_device *x, const char *v, const char *e)
 }
 
 static void read_dmr(struct codeplug *n, const char *dmr, const char *e);
-static void read_m17(struct codeplug *n, const char *m17, const char *e);
+static int read_m17(struct codeplug *n, const char *m17, const char *e, char *err, int errn);
 
 /* format version 2: what RADIO-DESIGN's code plug and codeplug.md describe */
 static int read_v2(struct codeplug *n, const char *b, const char *e, char *err, int errn)
@@ -293,7 +294,7 @@ static int read_v2(struct codeplug *n, const char *b, const char *e, char *err, 
         n->has_m17 = 1;
         m17 = NULL;
     }
-    if (m17) read_m17(n, m17, e);
+    if (m17 && read_m17(n, m17, e, err, errn) < 0) return -1;
     const struct cp_memory *last = memory_by_id(n, channel);
     n->memory = last ? last->number : n->nmemories ? n->memories[0].number : 0;
     return 0;
@@ -355,15 +356,22 @@ static void read_dmr(struct codeplug *n, const char *dmr, const char *e)
 }
 
 /* the M17 section: contacts by callsign; channels through a server, to a
- * reflector module, with a contact as the destination */
-static void read_m17(struct codeplug *n, const char *m17, const char *e)
+ * reflector module, with a contact as the destination. A contact whose
+ * callsign M17 cannot carry refuses the code plug: a call to it would go
+ * somewhere else. */
+static int read_m17(struct codeplug *n, const char *m17, const char *e, char *err, int errn)
 {
     n->has_m17 = 1;
     n->m17_extra = jr_extra(m17, e, K_M17);
     for (const char *v = t48_json_first(t48_json_get(m17, e, "contacts"), e); v; v = t48_json_next(v, e)) {
-        char id[CP_ID] = "", call[16] = "";
+        char id[CP_ID] = "", call[40] = "";
+        uint8_t a[6];
         jr_str(v, e, "id", id, sizeof id);
         jr_str(v, e, "callsign", call, sizeof call);
+        if (call[0] && m17_addr_encode(call, a) < 0) {
+            snprintf(err, (size_t)errn, "bad M17 callsign %.10s", call);
+            return -1;
+        }
         if (n->nm17_contacts >= CP_CONTACTS || !id[0] || !call[0] || m17_contact_by_id(n, id)) {
             char *raw = jr_raw(v, e);
             if (raw) { append_raw(&n->m17_contacts_raw, raw); free(raw); }
@@ -399,6 +407,7 @@ static void read_m17(struct codeplug *n, const char *m17, const char *e)
         x->can = (int)can;
         x->extra = jr_extra(v, e, K_M17_CHANNEL);
     }
+    return 0;
 }
 
 /* format version 1, which Radio 0.1.0 wrote: contacts and memories at the top level,
@@ -474,7 +483,7 @@ int cp_load(struct codeplug *cp, const char *path, char *err, int errn)
     const char *e = b + len;
     char s[64];
     /* the whole file first: one cut short or broken is refused before anything is read from it */
-    if (!jr_whole(b, e)) { free(b); snprintf(err, (size_t)errn, "code plug is not whole JSON"); return -1; }
+    if (!jr_whole(b, e)) { free(b); snprintf(err, (size_t)errn, "code plug is not valid JSON"); return -1; }
     long long version = jr_int_or(b, e, "version", 0);
     if (!jr_str(b, e, "format", s, sizeof s) || strcmp(s, FORMAT)) {
         free(b); snprintf(err, (size_t)errn, "not a code plug"); return -1;

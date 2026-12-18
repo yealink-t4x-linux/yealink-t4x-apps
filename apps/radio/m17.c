@@ -44,6 +44,23 @@ int m17_addr_is_broadcast(const uint8_t a[6])
     return 1;
 }
 
+/* the base-40 value of up to max characters, first character least significant; 0 if one M17 has not got */
+static uint64_t base40(const char *call, size_t n)
+{
+    uint64_t v = 0;
+    for (size_t i = n; i-- > 0;) {
+        char c = call[i];
+        if (c >= 'a' && c <= 'z') c = (char)(c - 32);
+        const char *at = c ? strchr(ALPHABET, c) : NULL;
+        if (!at) return 0;
+        v = v * 40 + (uint64_t)(at - ALPHABET);
+    }
+    return v;
+}
+
+#define M17_HASH 0xEE6B28000000ULL       /* 40^9: '#' first, as in #PARROT */
+#define M17_HASH_LAST 0xF46108FFFFFFULL  /* '#' and eight dots */
+
 int m17_addr_encode(const char *call, uint8_t a[6])
 {
     if (!strcmp(call, "ALL") || !strcmp(call, "@ALL") || !strcmp(call, "all") || !strcmp(call, "@all")) {
@@ -52,17 +69,14 @@ int m17_addr_encode(const char *call, uint8_t a[6])
     }
     size_t n = strlen(call);
     while (n && call[n - 1] == ' ') n--;
-    if (n == 0 || n > M17_CALL_MAX) return -1;
-    /* Part I, Callsign Encoding: from the last character to the first, each times 40 */
-    uint64_t v = 0;
-    for (size_t i = n; i-- > 0;) {
-        char c = call[i];
-        if (c >= 'a' && c <= 'z') c = (char)(c - 32);
-        const char *at = c ? strchr(ALPHABET, c) : NULL;
-        if (!at) return -1;
-        v = v * 40 + (uint64_t)(at - ALPHABET);
-    }
+    /* Part I, Callsign Encoding: from the last character to the first, each times 40.
+     * A '#' first is the extended range: 40^9 and the rest, up to eight more. */
+    int hash = n && call[0] == '#';
+    if (hash) { call++; n--; }
+    if (n == 0 || n > (size_t)(hash ? M17_CALL_MAX - 1 : M17_CALL_MAX)) return -1;
+    uint64_t v = base40(call, n);
     if (!v) return -1;
+    if (hash) v += M17_HASH;
     for (int i = 5; i >= 0; i--) { a[i] = (uint8_t)v; v >>= 8; }
     return 0;
 }
@@ -72,11 +86,12 @@ void m17_addr_decode(const uint8_t a[6], char *out)
     uint64_t v = 0;
     for (int i = 0; i < 6; i++) v = v << 8 | a[i];
     if (m17_addr_is_broadcast(a)) { strcpy(out, "ALL"); return; }
-    if (v == 0 || v >= 0xEE6B28000000ULL) {   /* reserved, or the extended range: not a callsign */
-        snprintf(out, 16, "#%012llX", (unsigned long long)v);
+    if (v == 0 || v > M17_HASH_LAST) {   /* reserved: not an address with a text form */
+        snprintf(out, 16, "?%012llX", (unsigned long long)v);
         return;
     }
     int k = 0;
+    if (v >= M17_HASH) { out[k++] = '#'; v -= M17_HASH; }
     while (v && k < M17_CALL_MAX) { out[k++] = ALPHABET[v % 40]; v /= 40; }
     while (k && out[k - 1] == ' ') k--;
     out[k] = 0;
@@ -198,7 +213,7 @@ void m17net_start(struct m17net *n, const struct m17net_cfg *cfg, long long now)
     m17net_stop(n);
     n->cfg = *cfg;
     n->retry_ms = RETRY_FIRST_MS;
-    if (m17_addr_encode(cfg->callsign, n->me) < 0 || m17_addr_is_broadcast(n->me)) {
+    if (cfg->callsign[0] == '#' || m17_addr_encode(cfg->callsign, n->me) < 0 || m17_addr_is_broadcast(n->me)) {   /* '#' is for services, not a station */
         n->step = S_REFUSED;
         tell(n, NET_DOWN, "login_refused", "Callsign not usable in M17");
         return;

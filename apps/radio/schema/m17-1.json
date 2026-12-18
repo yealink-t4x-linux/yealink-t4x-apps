@@ -21,8 +21,8 @@
   "$defs": {
     "callsign": {
       "type": "string",
-      "pattern": "^(@?ALL|[A-Za-z0-9/.-][A-Za-z0-9 /.-]{0,8})$",
-      "description": "An M17 address as text: up to 9 of A-Z, 0-9, -, / and . (spaces inside, as in M17-XYZ C). ALL, or @ALL, is everyone (the BROADCAST address)."
+      "pattern": "^(@?ALL|#[A-Za-z0-9/.-][A-Za-z0-9 /.-]{0,7}|[A-Za-z0-9/.-][A-Za-z0-9 /.-]{0,8})$",
+      "description": "An M17 address as text: up to 9 of A-Z, 0-9, -, / and . (spaces inside, as in M17-XYZ C), or # and up to 8 more for the extended range a reflector's services use, as in #PARROT. ALL, or @ALL, is everyone (the BROADCAST address)."
     },
     "contact": {
       "type": "object",
@@ -30,7 +30,7 @@
       "properties": {
         "id": { "$ref": "urn:yealink-t48s:radio:codeplug:2#/$defs/id" },
         "name": { "$ref": "urn:yealink-t48s:radio:codeplug:2#/$defs/name" },
-        "callsign": { "$ref": "#/$defs/callsign", "description": "The destination: a station, ALL, or a service such as ECHO." }
+        "callsign": { "$ref": "#/$defs/callsign", "description": "The destination: a station, ALL, or a service such as #PARROT." }
       }
     },
     "channel": {
