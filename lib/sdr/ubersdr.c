@@ -763,4 +763,5 @@ static int net_mute(uber_net *n, int muted)
 
 const sdr_service sdr_ubersdr = {
     "ubersdr", "UberSDR", net_start, net_stop, net_tune, net_zoom, net_pan, net_mute,
+    "https://instances.ubersdr.org/api/instances", instances_fetch,
 };

@@ -218,6 +218,7 @@ typedef struct sdr_sink {
 } sdr_sink;
 
 typedef struct sdr_session sdr_session;
+typedef struct uber_list uber_list;     /* a receiver list: below */
 
 typedef struct sdr_service {
     const char *id;         /* as a code plug or setting names it: "ubersdr" */
@@ -229,6 +230,10 @@ typedef struct sdr_service {
     int (*zoom)(sdr_session *s, long long center, double bin_hz);
     int (*pan)(sdr_session *s, long long center);
     int (*mute)(sdr_session *s, int muted);
+    /* its public receiver list, if it has one: the default address, and the
+     * call that fetches it (blocking: call it on a thread) */
+    const char *list_url;
+    int (*list)(const char *url, const char *cache, uber_list *out);
 } sdr_service;
 
 /* Every session begins with this, so the calls below find their service. */
@@ -250,6 +255,45 @@ int sdr_mute(sdr_session *s, int muted);
 void sdr_send(sdr_session *s, const sdr_tuner *t, int what);
 /* A session's starting parameters, from a tuner. */
 void sdr_params_from(sdr_params *p, const sdr_tuner *t);
+
+/* ---------- receiver lists ---------- */
+
+/* A receiver a service's directory lists, and the list, as the UberSDR app
+ * has always kept them (the type names are its). */
+#define UBER_MAX_INSTANCES 160
+
+typedef struct uber_instance {
+    char name[64];
+    char callsign[16];
+    char location[64];
+    char url[240];          /* base URL, http:// or https://, no trailing slash needed */
+    char host[128];
+    int port;
+    int tls;
+    double distance_km;
+    double bearing;
+    int load_ok;
+    int available;
+    int max_clients;
+    int max_session;
+    int mine;               /* the My receiver row */
+} uber_instance;
+
+struct uber_list {
+    pthread_mutex_t lock;
+    uber_instance items[UBER_MAX_INSTANCES];
+    int n;
+    int loading;
+    int done;
+    char error[128];
+};
+
+/* UberSDR's: the directory's answer, cached for an hour at cache (NULL: not
+ * cached), parsed into list sorted by distance. 0, or -1 with list->error. */
+int instances_fetch(const char *directory, const char *cache, uber_list *list);
+int instances_parse(const char *json, size_t len, uber_list *list);
+/* The receiver at url as the list's first row, "My receiver". */
+void instances_mine(uber_list *list, const char *url);
 
 /* ---------- HTTP and WebSocket, for services and apps ---------- */
 

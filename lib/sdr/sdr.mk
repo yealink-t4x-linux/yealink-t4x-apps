@@ -5,6 +5,6 @@
 # on the phone, -DUBER_TLS and the SDK's mbedTLS on the phone's target, as
 # the UberSDR and Radio apps' Makefiles show.
 SDR_DIR := $(dir $(lastword $(MAKEFILE_LIST)))
-SDR_SRC := $(addprefix $(SDR_DIR),sdr.c spectrum.c waterfall.c tune.c ubersdr.c ubersdr_spectrum.c http.c ws.c)
+SDR_SRC := $(addprefix $(SDR_DIR),sdr.c spectrum.c waterfall.c tune.c ubersdr.c ubersdr_spectrum.c ubersdr_list.c http.c ws.c)
 SRC += $(SDR_SRC)
 CFLAGS += -I$(SDR_DIR)

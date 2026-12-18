@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
  *
- * ubersdr: the receiver list.
+ * ubersdr_list: UberSDR's receiver list, the sdr_ubersdr service's list
+ * (sdr.h). Moved here from the UberSDR app's instances.c, unchanged.
  *
  * The public directory at instances.ubersdr.org answers with a JSON object
  * holding "count" and the array "instances". Each entry carries the callsign,
@@ -29,7 +30,7 @@
 #include <sys/stat.h>
 #include <time.h>
 
-#include "app.h"
+#include "sdr.h"
 
 #define CACHE_MAX_AGE 3600      /* seconds a cached answer stays good for */
 

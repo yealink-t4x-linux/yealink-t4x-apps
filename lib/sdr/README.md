@@ -9,7 +9,7 @@ Shared by the UberSDR app and the Radio app, so both behave the same way: one wa
 | [waterfall.c](waterfall.c) | Draws the store for a view: colours over each row's noise floor, rows kept rendered, old rows rescaled after a zoom or pan, the passband, the marker and the scale |
 | [tune.c](tune.c) | The modes, filters, steps and bands, and how tuning, a band, a zoom or a pan moves the frequency and the view together |
 | [sdr.c](sdr.c) | The services, and the calls that reach whichever a session is with |
-| [ubersdr.c](ubersdr.c), [ubersdr_spectrum.c](ubersdr_spectrum.c) | UberSDR: the session (`/connection`, the audio and spectrum WebSockets, Opus), and its spectrum frames |
+| [ubersdr.c](ubersdr.c), [ubersdr_spectrum.c](ubersdr_spectrum.c), [ubersdr_list.c](ubersdr_list.c) | UberSDR: the session (`/connection`, the audio and spectrum WebSockets, Opus), its spectrum frames, and its public receiver list |
 | [http.c](http.c), [ws.c](ws.c) | HTTP and WebSocket clients, with mbedTLS on the phone (`-DUBER_TLS`) |
 
 ## Using it in an app
@@ -25,4 +25,4 @@ Then: an `sdr_spectrum` and `sdr_state` initialised, an `sdr_sink` for the sound
 
 ## Adding another kind of receiver
 
-Write a file like `ubersdr.c` that fills an `sdr_service`: `start` (on a thread of its own: connect, then put spectrum rows into the store under its lock and sound into the sink), `stop`, `tune`, `zoom`, `pan` and `mute`, none of them blocking. Add it to the table in `sdr.c` and to `SDR_SRC` in `sdr.mk`. Apps then reach it by its id: in Radio's code plug, a server whose `module` is that id.
+Write a file like `ubersdr.c` that fills an `sdr_service`: `start` (on a thread of its own: connect, then put spectrum rows into the store under its lock and sound into the sink), `stop`, `tune`, `zoom`, `pan` and `mute`, none of them blocking, and if it has a public list of receivers, `list_url` and `list` (which may block: apps call it on a thread). Add it to the table in `sdr.c` and to `SDR_SRC` in `sdr.mk`. Apps then reach it by its id: in Radio's code plug, a server whose `module` is that id.

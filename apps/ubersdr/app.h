@@ -12,34 +12,7 @@
 #include "t48.h"
 #include "sdr.h"
 
-#define UBER_MAX_INSTANCES 160
 #define UBER_UA "t48s-ubersdr/0.1"
-
-typedef struct uber_instance {
-    char name[64];
-    char callsign[16];
-    char location[64];
-    char url[240];          /* base URL, http:// or https://, no trailing slash needed */
-    char host[128];
-    int port;
-    int tls;
-    double distance_km;
-    double bearing;
-    int load_ok;
-    int available;
-    int max_clients;
-    int max_session;
-    int mine;               /* the My receiver row */
-} uber_instance;
-
-typedef struct uber_list {
-    pthread_mutex_t lock;
-    uber_instance items[UBER_MAX_INSTANCES];
-    int n;
-    int loading;
-    int done;
-    char error[128];
-} uber_list;
 
 /* ---------- the receiver: the SDR library (lib/sdr/sdr.h) ---------- */
 /* The spectrum store, the waterfall, the tuner and the UberSDR session are
@@ -66,11 +39,5 @@ void audio_close(audio *a);
 sdr_sink audio_sink(audio *a);
 void audio_set_volume(audio *a, int volume);
 void audio_set_mute(audio *a, int muted);
-
-/* ---------- the instance list ---------- */
-
-int instances_fetch(const char *directory, const char *cache, uber_list *list);
-int instances_parse(const char *json, size_t len, uber_list *list);
-void instances_mine(uber_list *list, const char *url);
 
 #endif
