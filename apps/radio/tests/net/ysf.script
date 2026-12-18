@@ -1,0 +1,95 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# codeplug: ysf
+# T48S, YSF: link to the test reflector, hear a call (V/D mode 2), talk (every frame checked) and hear it
+# played back, a Voice Wide call shown but not heard, the screens, a memory with a DG-ID, the reflector
+# dropping us, a reflector that does not answer, and DMR and back by a memory number.
+waitframe 5000
+expect app
+waitlog radio: setup YSF over IP
+waitlog radio: link up
+wait 400
+shot build/t48-ysf-idle.png
+# a call: shown as it comes, then in last heard
+run $YSF call N0TST 2
+waitlog radio: call 1: N0TST to ALL via N0TST, YSF
+wait 800
+shot build/t48-ysf-rx.png
+waitlog radio: call 1 ended
+wait 300
+# talking: the reflector checks every frame, then plays it back
+keydown mute
+waitlog radio: TX confirmed
+wait 2000
+shot build/t48-ysf-tx.png
+keyup mute
+waitlog radio: TX ended
+wait 300
+run sh -c "$YSF stats | grep -q 'transmission N0CALL to ALL DG-ID 0: GOOD'"
+waitlog radio: call 2: N0CALL to ALL via N0CALL, YSF
+waitlog radio: call 2 ended
+# Voice Wide: the chip has no rate for it, so it is shown and not heard
+run $YSF call N0VW 1 vw
+waitlog radio: call 3: N0VW to ALL
+waitlog radio: call 3: Voice Wide (full rate), not heard
+wait 300
+shot build/t48-ysf-vw.png
+waitlog radio: call 3 ended
+# last heard
+touch 552 423
+waitframe 1000
+wait 300
+shot build/t48-ysf-lastheard.png
+key x
+# the third key: the reflectors
+touch 399 423
+wait 500
+shot build/t48-ysf-reflectors.png
+key x
+# the next memory sends DG-ID 20
+key down
+wait 300
+shot build/t48-ysf-dg20.png
+keydown mute
+waitlog radio: keying: N0CALL to ALL, DG-ID 20, YSF
+waitlog radio: TX confirmed
+wait 1500
+keyup mute
+waitlog radio: TX ended
+wait 300
+run sh -c "$YSF stats | grep -q 'transmission N0CALL to ALL DG-ID 20: GOOD'"
+waitlog radio: call 4 ended
+# the reflector drops us: linked again
+run $YSF kick
+waitlog radio: link connecting: link_lost
+waitlog radio: link up
+# a reflector that never answers: shown as such, then back to ours
+touch 400 92
+wait 500
+key down
+key ok
+waitlog radio: connecting to Nobody there
+waitlog radio: link connecting: unreachable
+wait 300
+shot build/t48-ysf-unreachable.png
+touch 400 92
+wait 500
+key up
+key ok
+waitlog radio: connecting to Test reflector
+waitlog radio: link up
+# the mode list: DMR, then back to YSF by typing a YSF memory's number
+touch 247 423
+wait 500
+shot build/t48-ysf-modes.png
+key up
+key ok
+waitlog radio: setup DMR over IP
+waitlog radio: link up
+wait 300
+key 2
+key 1
+key hash
+waitlog radio: setup YSF over IP
+waitlog radio: link up
+key x
+waitscreen launcher 3000

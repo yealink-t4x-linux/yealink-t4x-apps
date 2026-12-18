@@ -413,6 +413,46 @@ static void test_allstar(void)
     free(cp);
 }
 
+static const char YSF[] =
+    "{ \"format\": \"radio-codeplug\", \"version\": 2,\n"
+    "  \"station\": { \"callsign\": \"N0CALL\" },\n"
+    "  \"servers\": [ { \"id\": \"yr\", \"name\": \"YSF\", \"module\": \"ysf-net\", \"host\": \"ysf.example.org\" } ],\n"
+    "  \"modes\": { \"ysf\": { \"version\": 1, \"note\": \"kept\",\n"
+    "    \"channels\": [ { \"id\": \"y1\", \"number\": 41, \"name\": \"Room\", \"server\": \"yr\", \"fav\": 1 },\n"
+    "                    { \"id\": \"y2\", \"number\": 42, \"name\": \"DG\", \"dg_id\": 20 },\n"
+    "                    { \"id\": \"y3\", \"number\": 43, \"name\": \"Too high\", \"dg_id\": 120 },\n"
+    "                    { \"id\": \"y4\", \"number\": 41, \"name\": \"Twice\" } ] } } }\n";
+
+static void test_ysf(void)
+{
+    struct codeplug *cp = calloc(1, sizeof *cp);
+    char err[128] = "";
+    put("ysf.json", YSF);
+    CHECK(cp_load(cp, path("ysf.json"), err, sizeof err) == 0, "a YSF section loads: %s", err);
+    const struct cp_memory *m = cp_memory_number(cp, 41), *m2 = cp_memory_number(cp, 42), *m3 = cp_memory_number(cp, 43);
+    CHECK(m && !strcmp(m->mode, "ysf") && !strcmp(m->server, "yr") && m->dg_id == 0 && !strcmp(m->callsign, "ALL"), "channel 41: to ALL");
+    CHECK(m2 && m2->dg_id == 20 && !m2->server[0], "channel 42: DG-ID 20, the active server");
+    CHECK(m3 && m3->dg_id == 0, "a DG-ID over 99 is 0");
+    CHECK(cp->nmemories == 3 && cp_number_taken(cp, 41), "a number twice: the second kept, not used");
+    CHECK(cp->servers[0].port == 42000, "a YSF reflector's port by default: 42000");
+    struct cp_memory *w = cp_memory_number(cp, 41);
+    w->dg_id = 7;
+    CHECK(cp_save(cp, path("ysf.json")) == 0, "saved");
+    const char *out = get("ysf.json");
+    const char *kept[] = {"\"ysf\":{\"version\":1", "\"id\":\"y1\",\"number\":41,\"name\":\"Room\",\"server\":\"yr\",\"dg_id\":7,\"fav\":1",
+                          "\"id\":\"y2\",\"number\":42,\"name\":\"DG\",\"dg_id\":20}", "\"note\":\"kept\"", "\"id\": \"y4\"",
+                          "\"module\":\"ysf-net\",\"host\":\"ysf.example.org\",\"port\":42000}", NULL};
+    for (const char **q = kept; *q; q++) CHECK(strstr(out, *q) != NULL, "kept on save: %s", *q);
+    CHECK(!strstr(out, "\"contact\":\"\""), "no contact for a YSF channel");
+    put("ysf9.json", "{ \"format\": \"radio-codeplug\", \"version\": 2, \"modes\": { \"ysf\": { \"version\": 9,"
+                     " \"channels\": [ { \"id\": \"x\", \"number\": 4 } ] } } }");
+    CHECK(cp_load(cp, path("ysf9.json"), err, sizeof err) == 0 && cp->nmemories == 0 && cp_number_taken(cp, 4) &&
+          !strcmp(cp->note, "YSF is from a newer Radio: not shown"), "a newer YSF section: kept, not used");
+    CHECK(cp_save(cp, path("ysf9.json")) == 0 && strstr(get("ysf9.json"), "\"ysf\":{ \"version\": 9,"), "and written back whole");
+    cp_free(cp);
+    free(cp);
+}
+
 int main(void)
 {
     snprintf(dir, sizeof dir, "/tmp/test_codeplug.XXXXXX");
@@ -423,6 +463,7 @@ int main(void)
     test_m17();
     test_echolink();
     test_allstar();
+    test_ysf();
     char cmd[300];
     snprintf(cmd, sizeof cmd, "rm -rf %s", dir);
     if (system(cmd)) { /* a temporary folder left behind */ }

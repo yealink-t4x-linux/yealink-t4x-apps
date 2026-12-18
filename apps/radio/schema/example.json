@@ -5,6 +5,7 @@
   "settings": { "tx_timeout": 180, "tx_audio": "mic", "channel": "xlx-9" },
   "devices": [
     { "id": "dmr-net", "name": "DMR network", "module": "mmdvm-net", "server": "xlx" },
+    { "id": "ysf-net", "name": "YSF network", "module": "ysf-net", "server": "ysf-ref" },
     { "id": "m17-net", "name": "M17 network", "module": "m17-net", "server": "m17-ref" },
     { "id": "echolink-net", "name": "EchoLink", "module": "echolink-net", "server": "echolink" },
     { "id": "allstar-net", "name": "AllStarLink", "module": "allstar-net", "server": "allstar" },
@@ -13,6 +14,7 @@
   "servers": [
     { "id": "xlx", "name": "XLX reflector", "module": "mmdvm-net", "host": "xlx.example.org", "port": 62030, "password": "passw0rd" },
     { "id": "master", "name": "DMR master", "module": "mmdvm-net", "host": "master.example.net", "port": 62031, "password": "passw0rd", "options": "TS2=2350;" },
+    { "id": "ysf-ref", "name": "YSF reflector", "module": "ysf-net", "host": "ysf.example.org", "port": 42000 },
     { "id": "m17-ref", "name": "M17 reflector", "module": "m17-net", "host": "m17.example.org", "port": 17000, "designator": "M17-XYZ" },
     { "id": "echolink", "name": "EchoLink", "module": "echolink-net", "host": "servers.echolink.org", "port": 5200, "password": "passw0rd" },
     { "id": "allstar", "name": "AllStarLink", "module": "allstar-net", "host": "api.allstarlink.org", "password": "passw0rd" }
@@ -34,6 +36,13 @@
         { "id": "xlx-mod-a", "number": 3, "name": "XLX A", "server": "xlx", "slot": 2, "contact": "xlx-a" },
         { "id": "uk-wide", "number": 4, "name": "UK Wide", "server": "master", "slot": 2, "contact": "tg-2350" },
         { "id": "alice-pc", "number": 5, "name": "Alice", "server": "master", "slot": 1, "contact": "alice" }
+      ]
+    },
+    "ysf": {
+      "version": 1,
+      "channels": [
+        { "id": "ysf", "number": 13, "name": "YSF reflector", "server": "ysf-ref" },
+        { "id": "ysf-dg", "number": 14, "name": "YSF, DG-ID 20", "server": "ysf-ref", "dg_id": 20 }
       ]
     },
     "m17": {

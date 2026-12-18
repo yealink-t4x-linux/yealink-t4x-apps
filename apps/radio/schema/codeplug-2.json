@@ -42,6 +42,7 @@
       "description": "One section per mode, keyed by the mode's id. A section for a mode the app does not have is kept and written back unchanged.",
       "properties": {
         "dmr": { "$ref": "urn:yealink-t48s:radio:dmr:1" },
+        "ysf": { "$ref": "urn:yealink-t48s:radio:ysf:1" },
         "m17": { "$ref": "urn:yealink-t48s:radio:m17:1" },
         "echolink": { "$ref": "urn:yealink-t48s:radio:echolink:1" },
         "allstar": { "$ref": "urn:yealink-t48s:radio:allstar:1" }
@@ -102,9 +103,9 @@
       "properties": {
         "id": { "$ref": "#/$defs/id" },
         "name": { "$ref": "#/$defs/name" },
-        "module": { "type": "string", "maxLength": 23, "description": "The protocol: mmdvm-net for a DMR master or XLX reflector (MMDVM homebrew), m17-net for an M17 reflector, echolink-net for an EchoLink addressing server, allstar-net for AllStarLink as an app." },
+        "module": { "type": "string", "maxLength": 23, "description": "The protocol: mmdvm-net for a DMR master or XLX reflector (MMDVM homebrew), ysf-net for a YSF reflector, m17-net for an M17 reflector, echolink-net for an EchoLink addressing server, allstar-net for AllStarLink as an app." },
         "host": { "type": "string", "minLength": 1, "maxLength": 63 },
-        "port": { "type": "integer", "minimum": 1, "maximum": 65535, "description": "Missing: 62031 for mmdvm-net, 17000 for m17-net, 5200 for echolink-net, 443 for allstar-net." },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535, "description": "Missing: 62031 for mmdvm-net, 42000 for ysf-net, 17000 for m17-net, 5200 for echolink-net, 443 for allstar-net." },
         "password": { "type": "string", "maxLength": 63, "description": "Kept in the file in plain text." },
         "options": { "type": "string", "maxLength": 127, "description": "mmdvm-net: login options sent as RPTO, e.g. TS2=2350;" },
         "rtp_port": { "type": "integer", "minimum": 1, "maximum": 65534, "description": "echolink-net, for testing: the UDP port the app listens on, RTCP the next. Missing: 5198, as EchoLink needs." },

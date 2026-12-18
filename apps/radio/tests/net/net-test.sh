@@ -13,7 +13,8 @@
 # "# codeplug: elproxy", codeplug-el-proxy.json, through elnode's proxy), in
 # EchoLink, with the test EchoLink addressing server and node (tools/elnode),
 # reached with "run $EL ...", which logs to $ELLOG; one with "# codeplug: as" from codeplug-as.json, in
-# AllStarLink, with the test node and token API (tools/asnode), "run $AS ...", logging to $ASLOG. Run from the app's folder by make check.
+# AllStarLink, with the test node and token API (tools/asnode), "run $AS ...", logging to $ASLOG; one with "# codeplug: ysf" from
+# codeplug-ysf.json, in YSF, with the test YSF reflector (tools/ysfrefl), "run $YSF ...", logging to $YSFLOG. Run from the app's folder by make check.
 #   net-test.sh BUILD_DIR "SIMULATOR COMMAND"
 set -e
 O=$1 SIM=$2
@@ -21,11 +22,13 @@ MASTERBIN=$(pwd)/$O/host/tools/dmrmaster
 M17BIN=$(pwd)/$O/host/tools/m17refl
 ELBIN=$(pwd)/$O/host/tools/elnode
 ASBIN=$(pwd)/$O/host/tools/asnode
+YSFBIN=$(pwd)/$O/host/tools/ysfrefl
 PORT=$((40000 + $$ % 10000)) CTL=$((50000 + $$ % 10000))
 M17PORT=$((30000 + $$ % 10000)) M17CTL=$((20000 + $$ % 10000))
 ELDIR=$((10000 + $$ % 5000)) ELPORT=$((15000 + $$ % 5000 * 2)) ELRTP=$((25000 + $$ % 2500 * 2)) ELCTL=$((60000 + $$ % 5000))
 ELPX=$((30000 + $$ % 2500 * 4))
 ASPORT=$((41000 + $$ % 3000)) ASAPI=$((44000 + $$ % 3000)) ASCTL=$((47000 + $$ % 3000))
+YSFPORT=$((35000 + $$ % 2500)) YSFCTL=$((37500 + $$ % 2500))
 export MASTER="$MASTERBIN ctl -c $CTL"
 export M17="$M17BIN ctl -c $M17CTL"
 export SPEECH=$(pwd)/$O/codec2-1.2.0/raw/hts1a.raw
@@ -34,6 +37,8 @@ export EL="$ELBIN ctl -c $ELCTL"
 export ELLOG=$(pwd)/$O/elnode.log
 export AS="$ASBIN ctl -c $ASCTL"
 export ASLOG=$(pwd)/$O/asnode.log
+export YSF="$YSFBIN ctl -c $YSFCTL"
+export YSFLOG=$(pwd)/$O/ysfrefl.log
 export CALLFILE=$(pwd)/$O/call.ambe
 # four seconds of AMBE silence for the master to play
 python3 -c "import sys; sys.stdout.buffer.write(bytes.fromhex('b9e881526173002a6b') * 200)" > "$CALLFILE"
@@ -47,7 +52,8 @@ for t in tests/net/${ONLY:-*}.script; do   # ONLY=echolink make check-net: that 
     sed -n '2p' "$t" | grep -q '^# codeplug: el$' && plug=tests/net/codeplug-el.json
     sed -n '2p' "$t" | grep -q '^# codeplug: elproxy' && plug=tests/net/codeplug-el-proxy.json
     sed -n '2p' "$t" | grep -q '^# codeplug: as$' && plug=tests/net/codeplug-as.json
-    sed "s/@PORT@/$PORT/; s/@M17PORT@/$M17PORT/; s/@ELDIR@/$ELDIR/; s/@ELPORT@/$ELPORT/; s/@ELRTP@/$ELRTP/; s/@ELPX@/$ELPX/; s/@ASPORT@/$ASPORT/g; s/@ASAPI@/$ASAPI/g" $plug > "$sim/radio/codeplug.json"
+    sed -n '2p' "$t" | grep -q '^# codeplug: ysf$' && plug=tests/net/codeplug-ysf.json
+    sed "s/@PORT@/$PORT/; s/@M17PORT@/$M17PORT/; s/@ELDIR@/$ELDIR/; s/@ELPORT@/$ELPORT/; s/@ELRTP@/$ELRTP/; s/@ELPX@/$ELPX/; s/@ASPORT@/$ASPORT/g; s/@ASAPI@/$ASAPI/g; s/@YSFPORT@/$YSFPORT/g" $plug > "$sim/radio/codeplug.json"
     # "# codeplug: bad" on a script's second line: it starts from a code plug that does not load, the good one beside it as .old
     if sed -n '2p' "$t" | grep -q '^# codeplug: bad'; then
         mv "$sim/radio/codeplug.json" "$sim/radio/codeplug.json.old"
@@ -58,20 +64,22 @@ for t in tests/net/${ONLY:-*}.script; do   # ONLY=echolink make check-net: that 
     "$M17BIN" -p "$M17PORT" -c "$M17CTL" > "$O/m17refl.log" 2>&1 & refl=$!
     "$ELBIN" -d "$ELDIR" -p "$ELPORT" -c "$ELCTL" -w passw0rd -s "$ELRTP" -x "$ELPX" > "$ELLOG" 2>&1 & elnode=$!
     "$ASBIN" -p "$ASPORT" -t "$ASAPI" -c "$ASCTL" -w passw0rd > "$ASLOG" 2>&1 & asnode=$!
+    "$YSFBIN" -p "$YSFPORT" -c "$YSFCTL" > "$YSFLOG" 2>&1 & ysfrefl=$!
     python3 tests/net/fakeambe.py "$sim/ambe" & fake=$!
-    i=0; until [ -e "$sim/ambe/ready" ]; do i=$((i + 1)); [ $i -lt 50 ] || { kill $master $refl $elnode $asnode $fake; exit 1; }; sleep 0.1; done
+    i=0; until [ -e "$sim/ambe/ready" ]; do i=$((i + 1)); [ $i -lt 50 ] || { kill $master $refl $elnode $asnode $ysfrefl $fake; exit 1; }; sleep 0.1; done
     sh tests/net/plug.sh "$sim" in
     model=$(sed -n '1s/^# model: //p' "$t")
     extra=""
     [ -n "$model" ] && extra="--model $model"
     r=0
     T48_SYS=$sim/sys T48_DEV=$sim/dev $SIM $extra --app radio --script "$t" 2>"$O/sim.log" || r=$?
-    kill $master $refl $elnode $asnode $fake 2>/dev/null; wait $master $refl $elnode $asnode $fake 2>/dev/null || true
+    kill $master $refl $elnode $asnode $ysfrefl $fake 2>/dev/null; wait $master $refl $elnode $asnode $ysfrefl $fake 2>/dev/null || true
     grep "radio:\|script\|FAIL" "$O/sim.log" | tail -40 || true
     echo "-- master"; cat "$O/master.log"
     echo "-- reflector"; cat "$O/m17refl.log"
     echo "-- echolink"; cat "$ELLOG"
     echo "-- allstar"; cat "$ASLOG"
+    echo "-- ysf"; cat "$YSFLOG"
     [ $r = 0 ] || { echo "$t failed: whole log in $O/sim.log"; fail=1; }
 done
 exit $fail

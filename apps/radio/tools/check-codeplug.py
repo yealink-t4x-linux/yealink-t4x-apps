@@ -20,7 +20,7 @@ def validator():
     try:
         from jsonschema import Draft202012Validator
         from referencing import Registry, Resource
-        docs = [json.load(open(os.path.join(SCHEMA, n))) for n in ("codeplug-2.json", "dmr-1.json", "m17-1.json", "echolink-1.json", "allstar-1.json")]
+        docs = [json.load(open(os.path.join(SCHEMA, n))) for n in ("codeplug-2.json", "dmr-1.json", "ysf-1.json", "m17-1.json", "echolink-1.json", "allstar-1.json")]
         reg = Registry().with_resources([(d["$id"], Resource.from_contents(d)) for d in docs])
         return Draft202012Validator(docs[0], registry=reg)
     except (ImportError, TypeError):
@@ -72,6 +72,15 @@ def references(cp):
         call = (cp.get("station") or {}).get("callsign", "")
         if not re.match(r"^[A-Za-z0-9/.-][A-Za-z0-9 /.-]{0,8}$", call or "") or call.upper() in ("ALL", "@ALL"):
             out.append("station.callsign: %r cannot be an M17 source address (up to 9 of A-Z 0-9 - / .)" % call)
+    ysf = modes.get("ysf") or {}
+    if ysf.get("version") == 1:
+        kinds = {s.get("id"): s.get("module") for s in cp.get("servers") or [] if isinstance(s, dict)}
+        for ch in ysf.get("channels") or []:
+            if isinstance(ch, dict) and ch.get("server") in kinds and kinds[ch["server"]] != "ysf-net":
+                out.append("modes.ysf channel %r: server %r is not a YSF reflector (ysf-net)" % (ch.get("id"), ch["server"]))
+        call = (cp.get("station") or {}).get("callsign", "")
+        if not 1 <= len(call or "") <= 10:
+            out.append("station.callsign: %r does not fit YSF's ten characters" % call)
     el = modes.get("echolink") or {}
     if el.get("version") == 1:
         contacts = [c.get("id") for c in el.get("contacts") or [] if isinstance(c, dict)]
