@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# codeplug: el
+# T48S, EchoLink: log in to the test addressing server, look the node up and hold a QSO with it; hear it; talk
+# (every packet checked), and hear it played back as the EchoLink test server does; the nodes; a node not
+# logged in; the node ending the QSO, then Reconnect.
+waitframe 5000
+expect app
+waitlog radio: setup EchoLink
+waitlog radio: link up
+wait 400
+shot build/t48-el-idle.png
+run sh -c "grep -q 'login N0CALL BUSY3.40(.....): good' $ELLOG && grep -q 'QSO with N0CALL (Test Op)' $ELLOG"
+# the node talks: shown as it comes, then in last heard
+run $EL call $SPEECH
+waitlog radio: call 1: *ELTEST*
+wait 1200
+shot build/t48-el-rx.png
+wait 2500
+waitlog radio: call 1 ended
+# talking: the node checks every packet and plays the over back
+keydown mute
+waitlog radio: TX confirmed
+wait 2000
+shot build/t48-el-tx.png
+keyup mute
+waitlog radio: TX ended
+wait 1500
+run sh -c "$EL stats | grep -q 'over from N0CALL: GOOD'"
+waitlog radio: call 2: *ELTEST*
+wait 2500
+waitlog radio: call 2 ended
+# the nodes in the contacts, the one in use marked
+touch 399 423
+wait 500
+shot build/t48-el-nodes.png
+key x
+# the next memory: a node not logged in; then back to the test node
+key down
+waitlog connecting to N0NONE-L through Test EchoLink
+waitlog radio: link connecting: echolink.node_offline
+wait 300
+shot build/t48-el-offline.png
+key up
+waitlog connecting to *ELTEST* through Test EchoLink
+waitlog radio: link up
+# the node ends the QSO: shown, not tried again; Reconnect from the menu
+run $EL bye
+waitlog radio: link down: echolink.bye
+wait 300
+shot build/t48-el-bye.png
+touch 703 423
+wait 300
+key down
+key down
+key down
+key down
+key ok
+waitlog radio: link up
+key x
+# leaving: BYE to the node, and OFF to the addressing server
+key x
+waitscreen launcher 3000
+wait 500
+run sh -c "grep -q 'N0CALL said BYE' $ELLOG && grep -q 'login N0CALL OFF-V3.40: good' $ELLOG"

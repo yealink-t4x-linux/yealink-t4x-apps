@@ -9,29 +9,36 @@
 # $SPEECH (Codec2's own test speech) and logs to $M17LOG. A script whose second line is
 # "# codeplug: bad" starts from a code plug that does not load; one with
 # "# codeplug: m17" from codeplug-m17.json, format version 2 with an M17
-# section, in M17. Run from the app's folder by make check.
+# section, in M17; one with "# codeplug: el" from codeplug-el.json, in
+# EchoLink, with the test EchoLink addressing server and node (tools/elnode),
+# reached with "run $EL ...", which logs to $ELLOG. Run from the app's folder by make check.
 #   net-test.sh BUILD_DIR "SIMULATOR COMMAND"
 set -e
 O=$1 SIM=$2
 MASTERBIN=$(pwd)/$O/host/tools/dmrmaster
 M17BIN=$(pwd)/$O/host/tools/m17refl
+ELBIN=$(pwd)/$O/host/tools/elnode
 PORT=$((40000 + $$ % 10000)) CTL=$((50000 + $$ % 10000))
 M17PORT=$((30000 + $$ % 10000)) M17CTL=$((20000 + $$ % 10000))
+ELDIR=$((10000 + $$ % 5000)) ELPORT=$((15000 + $$ % 5000 * 2)) ELRTP=$((25000 + $$ % 2500 * 2)) ELCTL=$((60000 + $$ % 5000))
 export MASTER="$MASTERBIN ctl -c $CTL"
 export M17="$M17BIN ctl -c $M17CTL"
 export SPEECH=$(pwd)/$O/codec2-1.2.0/raw/hts1a.raw
 export M17LOG=$(pwd)/$O/m17refl.log
+export EL="$ELBIN ctl -c $ELCTL"
+export ELLOG=$(pwd)/$O/elnode.log
 export CALLFILE=$(pwd)/$O/call.ambe
 # four seconds of AMBE silence for the master to play
 python3 -c "import sys; sys.stdout.buffer.write(bytes.fromhex('b9e881526173002a6b') * 200)" > "$CALLFILE"
 fail=0
-for t in tests/net/*.script; do
+for t in tests/net/${ONLY:-*}.script; do   # ONLY=echolink make check-net: that script alone
     echo "== $t"
     sim=$O/sim
     rm -rf "$sim" && mkdir -p "$sim/apps" "$sim/radio" "$sim/ambe"
     plug=tests/net/codeplug.json
     sed -n '2p' "$t" | grep -q '^# codeplug: m17' && plug=tests/net/codeplug-m17.json
-    sed "s/@PORT@/$PORT/; s/@M17PORT@/$M17PORT/" $plug > "$sim/radio/codeplug.json"
+    sed -n '2p' "$t" | grep -q '^# codeplug: el' && plug=tests/net/codeplug-el.json
+    sed "s/@PORT@/$PORT/; s/@M17PORT@/$M17PORT/; s/@ELDIR@/$ELDIR/; s/@ELPORT@/$ELPORT/; s/@ELRTP@/$ELRTP/" $plug > "$sim/radio/codeplug.json"
     # "# codeplug: bad" on a script's second line: it starts from a code plug that does not load, the good one beside it as .old
     if sed -n '2p' "$t" | grep -q '^# codeplug: bad'; then
         mv "$sim/radio/codeplug.json" "$sim/radio/codeplug.json.old"
@@ -40,18 +47,20 @@ for t in tests/net/*.script; do
     echo "tx_enabled=1" > "$sim/radio/ui.conf"
     "$MASTERBIN" -p "$PORT" -c "$CTL" > "$O/master.log" 2>&1 & master=$!
     "$M17BIN" -p "$M17PORT" -c "$M17CTL" > "$O/m17refl.log" 2>&1 & refl=$!
+    "$ELBIN" -d "$ELDIR" -p "$ELPORT" -c "$ELCTL" -w passw0rd > "$ELLOG" 2>&1 & elnode=$!
     python3 tests/net/fakeambe.py "$sim/ambe" & fake=$!
-    i=0; until [ -e "$sim/ambe/ready" ]; do i=$((i + 1)); [ $i -lt 50 ] || { kill $master $refl $fake; exit 1; }; sleep 0.1; done
+    i=0; until [ -e "$sim/ambe/ready" ]; do i=$((i + 1)); [ $i -lt 50 ] || { kill $master $refl $elnode $fake; exit 1; }; sleep 0.1; done
     sh tests/net/plug.sh "$sim" in
     model=$(sed -n '1s/^# model: //p' "$t")
     extra=""
     [ -n "$model" ] && extra="--model $model"
     r=0
     T48_SYS=$sim/sys T48_DEV=$sim/dev $SIM $extra --app radio --script "$t" 2>"$O/sim.log" || r=$?
-    kill $master $refl $fake 2>/dev/null; wait $master $refl $fake 2>/dev/null || true
+    kill $master $refl $elnode $fake 2>/dev/null; wait $master $refl $elnode $fake 2>/dev/null || true
     grep "radio:\|script\|FAIL" "$O/sim.log" | tail -40 || true
     echo "-- master"; cat "$O/master.log"
     echo "-- reflector"; cat "$O/m17refl.log"
+    echo "-- echolink"; cat "$ELLOG"
     [ $r = 0 ] || { echo "$t failed: whole log in $O/sim.log"; fail=1; }
 done
 exit $fail

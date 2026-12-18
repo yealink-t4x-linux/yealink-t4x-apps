@@ -186,10 +186,11 @@ $(O)/host/tests/test_codeplug: tests/test_codeplug.c codeplug.c codeplug.h jw.c 
 test-codeplug: $(O)/host/tests/test_codeplug
 	$(O)/host/tests/test_codeplug
 
-# the example code plug, and the M17 tests' one, against the schemas; skipped without python3's jsonschema
+# the example code plug, and the M17 and EchoLink tests' ones, against the schemas; skipped without python3's jsonschema
 check-schema:
 	@mkdir -p $(O) && sed 's/@PORT@/62031/; s/@M17PORT@/17000/' tests/net/codeplug-m17.json > $(O)/codeplug-m17.json
-	@python3 tools/check-codeplug.py schema/example.json $(O)/codeplug-m17.json; r=$$?; if [ $$r = 2 ]; then echo "check-schema: no jsonschema 4.18 or later, skipped"; elif [ $$r != 0 ]; then exit 1; fi
+	@sed 's/@ELDIR@/5200/; s/@ELPORT@/5198/; s/@ELRTP@/45198/' tests/net/codeplug-el.json > $(O)/codeplug-el.json
+	@python3 tools/check-codeplug.py schema/example.json $(O)/codeplug-m17.json $(O)/codeplug-el.json; r=$$?; if [ $$r = 2 ]; then echo "check-schema: no jsonschema 4.18 or later, skipped"; elif [ $$r != 0 ]; then exit 1; fi
 
 check: test-dmr test-m17 test-echolink test-codeplug check-schema check-net
 check-net: $(O)/host/$(APP)/$(APP) $(O)/host/tools/dmrmaster $(O)/host/tools/m17refl $(O)/host/tools/elnode

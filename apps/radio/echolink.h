@@ -127,6 +127,8 @@ int elnet_poll(const struct elnet *n, struct pollfd *p);
 /* after poll(): the entries elnet_poll() gave */
 void elnet_events(struct elnet *n, const struct pollfd *p, int count, long long now_us);
 void elnet_tick(struct elnet *n, long long now_us);
+/* 1 while a request to the addressing server is open, such as the OFF elnet_stop() sends */
+int elnet_busy(const struct elnet *n);
 /* Four GSM frames to the node. 0, or -1 if the QSO is not up. */
 int elnet_send_audio(struct elnet *n, const uint8_t gsm[EL_FRAMES][EL_GSM_BYTES]);
 #endif

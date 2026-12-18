@@ -610,6 +610,8 @@ void elnet_tick(struct elnet *n, long long now)
     }
 }
 
+int elnet_busy(const struct elnet *n) { return n->tcp >= 0; }
+
 int elnet_send_audio(struct elnet *n, const uint8_t gsm[EL_FRAMES][EL_GSM_BYTES])
 {
     uint8_t p[EL_AUDIO_LEN];

@@ -7,10 +7,11 @@ The Radio app keeps its configuration in one JSON file, the code plug: `codeplug
 | [`codeplug-2.json`](codeplug-2.json) | The file, format version 2: the station, settings, devices, servers, zones, and `modes` (JSON Schema 2020-12, `$id` `urn:yealink-t48s:radio:codeplug:2`) |
 | [`dmr-1.json`](dmr-1.json) | `modes.dmr`, DMR section version 1: the radio id, contacts and channels (`$id` `urn:yealink-t48s:radio:dmr:1`) |
 | [`m17-1.json`](m17-1.json) | `modes.m17`, M17 section version 1: contacts by callsign, and channels to a reflector module (`$id` `urn:yealink-t48s:radio:m17:1`) |
-| [`example.json`](example.json) | A code plug that passes all three |
+| [`echolink-1.json`](echolink-1.json) | `modes.echolink`, EchoLink section version 1: the operator's name and location, nodes by callsign, and channels to a node (`$id` `urn:yealink-t48s:radio:echolink:1`) |
+| [`example.json`](example.json) | A code plug that passes all four |
 | [`../tools/check-codeplug.py`](../tools/check-codeplug.py) | Checks files against the schemas, and what a schema cannot say |
 
-**Bundled with the app:** the schema files are installed beside the program, as `/data/apps/radio/codeplug-2.json`, `dmr-1.json` and `m17-1.json`, so a phone always carries the schemas for the format its app writes.
+**Bundled with the app:** the schema files are installed beside the program, as `/data/apps/radio/codeplug-2.json`, `dmr-1.json`, `m17-1.json` and `echolink-1.json`, so a phone always carries the schemas for the format its app writes.
 
 ## Getting the File On and Off the Phone
 
@@ -36,32 +37,37 @@ On the phone's web setup page: Apps, Radio, Code plug, then Download or Upload. 
 
 ## What the App Uses Today
 
-Radio 0.3.0 uses DMR and M17, each over a network. Everything else is kept.
+Radio 0.4.0 uses DMR, M17 and EchoLink, each over a network. Everything else is kept.
 
 | Where | Used | Limits |
 |---|---|---|
-| `station.callsign` | sent when logging in; M17's source address | 15 bytes; for M17, up to 9 of A-Z 0-9 - / ., no `#` |
+| `station.callsign` | sent when logging in; M17's source address; EchoLink's login, which EchoLink must have validated | 15 bytes; for M17, up to 9 of A-Z 0-9 - / ., no `#` |
 | `settings.tx_timeout` | seconds per transmission | 1 to 600, else 180 |
 | `settings.tx_audio` | `mic`, or `tone` for testing | |
 | `settings.channel` | the channel last used, by id | written by the app |
 | `settings.volume` | the app's own volume: the volume keys and the menu change it | 0 to 15, default 12; written by the app |
 | `devices` | the network devices (`dmr-net` with module `mmdvm-net`, `m17-net` with module `m17-net`, each with its active `server`) and the vocoder (`ambe`, found by USB `vid` and `pid`) | first 8 |
-| `servers` | `mmdvm-net`: a DMR master or XLX reflector speaking the MMDVM homebrew protocol. `options` is sent at login (RPTO). `m17-net`: an M17 reflector (port 17000 if missing), with an optional `designator` | first 16; host and password 63 bytes, options 127 |
+| `servers` | `mmdvm-net`: a DMR master or XLX reflector speaking the MMDVM homebrew protocol. `options` is sent at login (RPTO). `m17-net`: an M17 reflector (port 17000 if missing), with an optional `designator`. `echolink-net`: an EchoLink addressing server, as `servers.echolink.org` (port 5200 if missing), with the station's EchoLink `password`; `rtp_port` and `peer_rtp_port` are for testing only | first 16; host and password 63 bytes, options 127 |
 | `modes.dmr.radio_id` | the station's DMR id, sent at login | 7 digits, or 9 with a hotspot suffix |
 | `modes.dmr.contacts` | talkgroups (`call: group`) and people (`call: private`) | first 256 with an id of their own |
 | `modes.dmr.channels` | channels with a `server` (or none: the active one), a `slot` and a `contact` | up to 100 of every mode |
 | `modes.m17.contacts` | callsigns to talk to; `ALL` (or `@ALL`) is everyone; `#` first, as in `#PARROT`, is a service | first 256 with an id and a callsign; one M17 cannot carry refuses the file |
 | `modes.m17.channels` | channels with a `server` (or none: the active one), a `reflector_module` (A to Z), a `can` (0 to 15, 0 if missing) and a `contact` | up to 100 of every mode |
+| `modes.echolink.name`, `.location` | the operator's name, sent to each node with the callsign; where the station is, told to the addressing server | name 39 bytes, location 30 ASCII characters |
+| `modes.echolink.contacts` | nodes by `callsign`: a station, a link or repeater (`-L`, `-R`), or a conference (`*ECHOTEST*`); `node` is shown, not used to connect | first 256 with an id and a callsign; up to 15 of A-Z 0-9 * - / ., else the file is refused |
+| `modes.echolink.channels` | channels with a `server` (or none: the active one) and a `contact`, the node to connect to | up to 100 of every mode |
 
 Ids are up to 23 bytes, names 39; the app cuts longer ones short when it reads the file.
 
 **Calls heard** are named from the DMR contacts. A caller with no contact is shown by the id the network sent, unchanged. There is no DMR ID database yet.
 
-**Choosing a channel with a `server`** logs in to that server if it is not the active one. **Choosing a channel of the other mode** changes the setup: DMR to M17 or back.
+**Choosing a channel with a `server`** logs in to that server if it is not the active one. **Choosing a channel of another mode** changes the setup: DMR, M17 or EchoLink.
 
 **M17 calls heard** are named from the M17 contacts by callsign; any other caller is shown by the callsign received. **A call to `ALL`** goes to the BROADCAST address, or, when the server has a `designator` such as `M17-XYZ`, to `M17-XYZ C` for module C: older reflectors pass on only a stream addressed to their module, and newer ones make it BROADCAST. The reflector module is part of the connection, so a channel on another module connects again. On the phone the module can also be changed while on a channel, as a talkgroup can in DMR: that changes the channel until it is saved to it (Menu, Save to memory), which writes its `reflector_module`.
 
 **The talkgroup list on the phone** shows the contacts of the server in use: those its channels use, and those no channel uses. A talkgroup only one network has belongs on a channel for that network's server; one with no channel is offered on every server.
+
+**EchoLink** logs the station in to the addressing server as BUSY, looks the channel's node up there and holds a QSO with it: the node is part of the connection, so choosing another connects again, and the Node list on the phone does the same until the channel is saved (Menu, Save to memory). What the node sends is a call from it, ended by a gap. It needs UDP ports 5198 and 5199 to reach the phone: a router that does not pass the node's answers back needs them forwarded to it. The app does not yet answer stations that call it.
 
 **XLX reflectors** usually listen on port 62030. A group call to 4001 to 4026 links modules A to Z, 4000 unlinks, and talkgroup 9 is the linked module.
 
