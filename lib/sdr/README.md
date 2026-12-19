@@ -10,16 +10,16 @@ Shared by the UberSDR app and the Radio app, so both behave the same way: one wa
 | [tune.c](tune.c) | The modes, filters, steps and bands, and how tuning, a band, a zoom or a pan moves the frequency and the view together |
 | [sdr.c](sdr.c) | The services, and the calls that reach whichever a session is with |
 | [ubersdr.c](ubersdr.c), [ubersdr_spectrum.c](ubersdr_spectrum.c), [ubersdr_list.c](ubersdr_list.c) | UberSDR: the session (`/connection`, the audio and spectrum WebSockets, Opus), its spectrum frames, and its public receiver list |
-| [http.c](http.c), [ws.c](ws.c) | HTTP and WebSocket clients, with mbedTLS on the phone (`-DUBER_TLS`) |
+| [http.c](http.c), [ws.c](ws.c) | HTTP and WebSocket clients; `https://` and `wss://` through the firmware's TLS helper (app API 12) |
 
 ## Using it in an app
 
 ```make
 include ../../lib/sdr/sdr.mk          # before app.mk
 LDLIBS += -lopus -lz
-$(O)/arm/$(APP)/$(APP): CFLAGS += -DUBER_TLS
-$(O)/arm/$(APP)/$(APP): LDLIBS += -lmbedtls -lmbedx509 -lmbedcrypto
 ```
+
+`https://` and `wss://` need the firmware's TLS helper, so the app's manifest needs `"api": 12` or later. The app links no TLS library.
 
 Then: an `sdr_spectrum` and `sdr_state` initialised, an `sdr_sink` for the sound (at the rate you want) and the signal level, `sdr_start()` with a service, an address and an `sdr_params` (from an `sdr_tuner` with `sdr_params_from()`), and `sdr_send()` with whatever each tuner change returns. Draw with `sdr_waterfall_draw()`, `sdr_waterfall_passband()` and `sdr_waterfall_scale()`.
 

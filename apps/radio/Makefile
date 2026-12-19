@@ -55,10 +55,12 @@ GSM_INC = -I$(GSM)/inc
 $(O)/arm/$(APP)/$(APP): $(O)/gsm-arm/libgsm.a $(O)/LICENSE.gsm
 $(O)/arm/$(APP)/$(APP): CFLAGS += $(GSM_INC)
 $(O)/arm/$(APP)/$(APP): LDLIBS += $(O)/gsm-arm/libgsm.a
-# AllStarLink's token over https, with the SDK's mbedTLS, on the phone; the
-# simulator's build has http:// only, for the test API, so it needs nothing the PC may not have
-$(O)/arm/$(APP)/$(APP): CFLAGS += -DAS_TLS -DUBER_TLS
-$(O)/arm/$(APP)/$(APP): LDLIBS += -lmbedtls -lmbedx509 -lmbedcrypto -lopus -lz
+# AllStarLink's token over https://, and the SDR's https:// and wss://, through
+# the firmware's TLS helper (app API 12): the app carries no TLS of its own.
+# The unit tests build allstar.c without AS_TLS, and without libt48.
+$(O)/arm/$(APP)/$(APP): CFLAGS += -DAS_TLS
+$(O)/arm/$(APP)/$(APP): LDLIBS += -lopus -lz
+$(O)/host/$(APP)/$(APP): CFLAGS += -DAS_TLS
 $(O)/host/$(APP)/$(APP): LDLIBS += -lopus -lz
 $(O)/host/$(APP)/$(APP): $(O)/gsm-host/libgsm.a $(O)/LICENSE.gsm
 $(O)/host/$(APP)/$(APP): CFLAGS += $(GSM_INC)

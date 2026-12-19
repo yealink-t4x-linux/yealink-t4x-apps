@@ -17,15 +17,7 @@
 #include "md5.h"
 
 #ifdef AS_TLS
-#include <mbedtls/ctr_drbg.h>
-#include <mbedtls/entropy.h>
-#include <mbedtls/net_sockets.h>
-#include <mbedtls/ssl.h>
-#include <mbedtls/version.h>
-#include <mbedtls/x509_crt.h>
-#if MBEDTLS_VERSION_MAJOR >= 3 && defined(MBEDTLS_PSA_CRYPTO_C)
-#include <psa/crypto.h>
-#endif
+#include "t48.h"   /* https:// through the firmware's TLS helper (app API 12) */
 #endif
 
 /* ---------- G.711 (ITU-T), after the reference implementation ---------- */
@@ -259,102 +251,35 @@ int as_srv_parse(const uint8_t *m, int len, char *target, int tn, int *port, str
 
 /* ---------- HTTP, blocking, for the token ---------- */
 
+/* the connection is a plain socket either way: for https:// the firmware's
+ * TLS helper's, which does the TLS */
 struct conn {
     int fd;
-#ifdef AS_TLS
     int tls;
-    mbedtls_ssl_context ssl;
-    mbedtls_ssl_config conf;
-    mbedtls_entropy_context entropy;
-    mbedtls_ctr_drbg_context drbg;
-    mbedtls_x509_crt ca;
-#endif
 };
-
-#ifdef AS_TLS
-static int bio_send(void *ctx, const unsigned char *b, size_t n)
-{
-    ssize_t r = send(((struct conn *)ctx)->fd, b, n, MSG_NOSIGNAL);
-    return r < 0 ? MBEDTLS_ERR_NET_SEND_FAILED : (int)r;
-}
-
-static int bio_recv(void *ctx, unsigned char *b, size_t n)
-{
-    ssize_t r = recv(((struct conn *)ctx)->fd, b, n, 0);
-    return r < 0 ? MBEDTLS_ERR_NET_RECV_FAILED : (int)r;
-}
-
-/* the CA list read by hand: no file functions needed from mbedTLS */
-static int load_ca(mbedtls_x509_crt *ca, const char *path)
-{
-    FILE *f = fopen(path, "rb");
-    if (!f) return -1;
-    fseek(f, 0, SEEK_END);
-    long n = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    if (n <= 0 || n > 4 << 20) { fclose(f); return -1; }
-    unsigned char *b = malloc((size_t)n + 1);
-    int ok = b && fread(b, 1, (size_t)n, f) == (size_t)n;
-    fclose(f);
-    if (!ok) { free(b); return -1; }
-    b[n] = 0;
-    int r = mbedtls_x509_crt_parse(ca, b, (size_t)n + 1);   /* positive: some certificates skipped, the rest kept */
-    free(b);
-    return r < 0 ? -1 : 0;
-}
-#endif
 
 static int c_write(struct conn *c, const char *b, int n)
 {
-#ifdef AS_TLS
-    if (c->tls) {
-        int at = 0;
-        while (at < n) {
-            int r = mbedtls_ssl_write(&c->ssl, (const unsigned char *)b + at, (size_t)(n - at));
-            if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) continue;
-            if (r <= 0) return -1;
-            at += r;
-        }
-        return 0;
-    }
-#endif
     return send(c->fd, b, (size_t)n, MSG_NOSIGNAL) == n ? 0 : -1;
 }
 
 static int c_read(struct conn *c, char *b, int n)
 {
-#ifdef AS_TLS
-    if (c->tls) {
-        for (;;) {
-            int r = mbedtls_ssl_read(&c->ssl, (unsigned char *)b, (size_t)n);
-            if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) continue;
-#ifdef MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET
-            if (r == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) continue;
-#endif
-            if (r == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) return 0;
-            return r < 0 ? -1 : r;
-        }
-    }
-#endif
     ssize_t r = recv(c->fd, b, (size_t)n, 0);
     return r < 0 ? -1 : (int)r;
 }
 
 static void c_close(struct conn *c)
 {
+    if (c->fd >= 0) {
 #ifdef AS_TLS
-    if (c->tls) {
-        mbedtls_ssl_close_notify(&c->ssl);
-        mbedtls_ssl_free(&c->ssl);
-        mbedtls_ssl_config_free(&c->conf);
-        mbedtls_ctr_drbg_free(&c->drbg);
-        mbedtls_entropy_free(&c->entropy);
-        mbedtls_x509_crt_free(&c->ca);
-        c->tls = 0;
-    }
+        if (c->tls) t48_tls_close(c->fd);
+        else
 #endif
-    if (c->fd >= 0) close(c->fd);
+        close(c->fd);
+    }
     c->fd = -1;
+    c->tls = 0;
 }
 
 /* chunked transfer coding, undone in place; the length */
@@ -416,39 +341,26 @@ int as_http_post(const char *url, const char *body, const char *ca_file, char *o
     freeaddrinfo(res);
 #ifdef AS_TLS
     if (tls) {
-#if MBEDTLS_VERSION_MAJOR >= 3 && defined(MBEDTLS_PSA_CRYPTO_C)
-        psa_crypto_init();
-#endif
+        /* the password goes in the request: the server must be who it says it is. The
+         * helper checks it against ca_file, then hands back a plain socket */
+        t48_tls_opts o = {0};
+        char e[160];
+        o.ca = ca_file;
+        o.timeout_s = 10;
+        t48_tls_info info;
+        int t = t48_tls_wrap(c.fd, host, &o, &info, e, sizeof e);
+        if (t < 0) {
+            c_close(&c);
+            if (!strcmp(info.failure, "verify")) snprintf(why, (size_t)wn, "%s's certificate not trusted", host);
+            else if (!t48_tls_ok()) snprintf(why, (size_t)wn, "No TLS on this phone");
+            else if (!strcmp(info.failure, "config")) snprintf(why, (size_t)wn, "No CA list");
+            else snprintf(why, (size_t)wn, "TLS to %s failed", host);
+            return -1;
+        }
+        c.fd = t;
         c.tls = 1;
-        mbedtls_ssl_init(&c.ssl);
-        mbedtls_ssl_config_init(&c.conf);
-        mbedtls_entropy_init(&c.entropy);
-        mbedtls_ctr_drbg_init(&c.drbg);
-        mbedtls_x509_crt_init(&c.ca);
-        /* the password goes in the request: the server must be who it says it is */
-        if (load_ca(&c.ca, ca_file) < 0) { c_close(&c); snprintf(why, (size_t)wn, "No CA list"); return -1; }
-        if (mbedtls_ctr_drbg_seed(&c.drbg, mbedtls_entropy_func, &c.entropy, (const unsigned char *)"t48-radio", 9) ||
-            mbedtls_ssl_config_defaults(&c.conf, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT)) {
-            c_close(&c);
-            snprintf(why, (size_t)wn, "TLS would not start");
-            return -1;
-        }
-        mbedtls_ssl_conf_authmode(&c.conf, MBEDTLS_SSL_VERIFY_REQUIRED);
-        mbedtls_ssl_conf_ca_chain(&c.conf, &c.ca, NULL);
-        mbedtls_ssl_conf_rng(&c.conf, mbedtls_ctr_drbg_random, &c.drbg);
-        if (mbedtls_ssl_setup(&c.ssl, &c.conf) || mbedtls_ssl_set_hostname(&c.ssl, host)) {
-            c_close(&c);
-            snprintf(why, (size_t)wn, "TLS would not start");
-            return -1;
-        }
-        mbedtls_ssl_set_bio(&c.ssl, &c, bio_send, bio_recv, NULL);
-        int r;
-        while ((r = mbedtls_ssl_handshake(&c.ssl)) != 0) {
-            if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) continue;
-            c_close(&c);
-            snprintf(why, (size_t)wn, r == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED ? "%s's certificate not trusted" : "TLS to %s failed", host);
-            return -1;
-        }
+        setsockopt(c.fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+        setsockopt(c.fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
     }
 #endif
     char req[1024];

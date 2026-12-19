@@ -1,14 +1,13 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
  *
  * http: one request at a time, GET or POST, for the directory and for the
- * receiver's /connection answer. http:// everywhere, https:// on the phone
- * only, and file:// for the simulator's tests. The answer may be sized by
- * Content-Length, chunked, or ended by the close.
+ * receiver's /connection answer. http://, https:// through the firmware's
+ * TLS helper (t48_tls_wrap, app API 12), and file:// for the simulator's
+ * tests. The answer may be sized by Content-Length, chunked, or ended by the
+ * close.
  *
- * On the phone mbedTLS uses the phone's own CA store: /etc/ssl/certs/
- * ca-certificates.crt, then /etc/ssl/cert.pem, then every certificate in
- * /etc/ssl/certs. A store that cannot be read is an error, never a reason to
- * trust whatever answered. The host build has no mbedTLS and says so.
+ * The helper checks the server against the phone's own CA store; one that
+ * cannot be checked is refused, never trusted for having answered.
  */
 #include <ctype.h>
 #include <errno.h>
@@ -27,18 +26,8 @@
 #include <time.h>
 #include <unistd.h>
 #include "sdr.h"
+#include "t48.h"
 
-#ifdef UBER_TLS
-#include <mbedtls/ctr_drbg.h>
-#include <mbedtls/entropy.h>
-#include <mbedtls/net_sockets.h>
-#include <mbedtls/ssl.h>
-#include <mbedtls/version.h>
-#include <mbedtls/x509_crt.h>
-#if MBEDTLS_VERSION_MAJOR >= 3 && defined(MBEDTLS_PSA_CRYPTO_C)
-#include <psa/crypto.h>
-#endif
-#endif
 
 #define BODY_MAX (8 << 20)      /* a bigger answer is refused, not buffered */
 #define CONNECT_MS 5000
@@ -65,8 +54,7 @@ typedef struct http_url {
 
 typedef struct conn {
     int fd;
-    int tls;
-    void *t;                    /* the TLS state, from uber_tls_open */
+    int tls;                    /* fd is the firmware's TLS helper's plain socket (https://) */
     unsigned char *body;
     size_t cap;
     unsigned char in[16384];
@@ -148,232 +136,18 @@ static int is_default_port(const http_url *u)
            (u->scheme == 's' && !strcmp(u->port, "443"));
 }
 
-/* ---------- TLS, shared with ws.c ---------- */
-
-#ifdef UBER_TLS
-
-/* The three places a Debian-style phone may keep its roots. The bundle is
- * parsed once and then read by every connection; it is never written to. */
-static pthread_mutex_t ca_lock = PTHREAD_MUTEX_INITIALIZER;
-static mbedtls_x509_crt ca_chain;
-static int ca_tried, ca_ok;
-static char ca_why[128];
-
-static int ca_load(char *err, size_t errn)
-{
-    pthread_mutex_lock(&ca_lock);
-    if (!ca_tried) {
-        ca_tried = 1;
-        mbedtls_x509_crt_init(&ca_chain);
-        mbedtls_x509_crt_parse_file(&ca_chain, "/etc/ssl/certs/ca-certificates.crt");
-        if (!ca_chain.version)
-            mbedtls_x509_crt_parse_file(&ca_chain, "/etc/ssl/cert.pem");
-        if (!ca_chain.version)
-            mbedtls_x509_crt_parse_path(&ca_chain, "/etc/ssl/certs");
-        ca_ok = ca_chain.version != 0;
-        if (!ca_ok) snprintf(ca_why, sizeof ca_why, "No CA store on the phone");
-    }
-    if (!ca_ok) snprintf(err, errn, "%s", ca_why);
-    pthread_mutex_unlock(&ca_lock);
-    return ca_ok ? 0 : -1;
-}
-
-typedef struct tls_conn {
-    int fd;
-    mbedtls_ssl_context ssl;
-    mbedtls_ssl_config conf;
-    mbedtls_entropy_context entropy;
-    mbedtls_ctr_drbg_context drbg;
-    long long deadline;
-    int nonblock;               /* after the handshake: never wait in the bio */
-} tls_conn;
-
-static int bio_send(void *ctx, const unsigned char *b, size_t n)
-{
-    tls_conn *t = ctx;
-    for (;;) {
-        if (t->nonblock) {
-            ssize_t r = send(t->fd, b, n, MSG_NOSIGNAL);
-            if (r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
-                return MBEDTLS_ERR_SSL_WANT_WRITE;
-            if (r <= 0) return MBEDTLS_ERR_NET_SEND_FAILED;
-            return (int)r;
-        }
-        if (wait_fd(t->fd, POLLOUT, t->deadline) < 0) return MBEDTLS_ERR_SSL_TIMEOUT;
-        ssize_t r = send(t->fd, b, n, MSG_NOSIGNAL);
-        if (r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) continue;
-        if (r <= 0) return MBEDTLS_ERR_NET_SEND_FAILED;
-        return (int)r;
-    }
-}
-
-static int bio_recv(void *ctx, unsigned char *b, size_t n)
-{
-    tls_conn *t = ctx;
-    for (;;) {
-        if (t->nonblock) {
-            ssize_t r = recv(t->fd, b, n, 0);
-            if (r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
-                return MBEDTLS_ERR_SSL_WANT_READ;
-            if (r < 0) return MBEDTLS_ERR_NET_RECV_FAILED;
-            return (int)r;
-        }
-        if (wait_fd(t->fd, POLLIN, t->deadline) < 0) return MBEDTLS_ERR_SSL_TIMEOUT;
-        ssize_t r = recv(t->fd, b, n, 0);
-        if (r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) continue;
-        if (r < 0) return MBEDTLS_ERR_NET_RECV_FAILED;
-        return (int)r;
-    }
-}
-
-#if MBEDTLS_VERSION_MAJOR >= 3 && defined(MBEDTLS_PSA_CRYPTO_C)
-static pthread_once_t psa_once = PTHREAD_ONCE_INIT;
-static void psa_start(void) { psa_crypto_init(); }
-#endif
-
-static void tls_free(tls_conn *t)
-{
-    if (!t) return;
-    mbedtls_ssl_free(&t->ssl);
-    mbedtls_ssl_config_free(&t->conf);
-    mbedtls_ctr_drbg_free(&t->drbg);
-    mbedtls_entropy_free(&t->entropy);
-    free(t);
-}
-
-/* The handshake on a connected socket, against the phone's CA store. The
- * socket stays non-blocking afterwards. NULL with a reason on failure. */
-void *uber_tls_open(int fd, const char *host, int timeout_ms, char *err, size_t errn);
-
-void *uber_tls_open(int fd, const char *host, int timeout_ms, char *err, size_t errn)
-{
-    if (ca_load(err, errn) < 0) return NULL;
-#if MBEDTLS_VERSION_MAJOR >= 3 && defined(MBEDTLS_PSA_CRYPTO_C)
-    pthread_once(&psa_once, psa_start);
-#endif
-    tls_conn *t = calloc(1, sizeof *t);
-    if (!t) { snprintf(err, errn, "Out of memory"); return NULL; }
-    t->fd = fd;
-    mbedtls_ssl_init(&t->ssl);
-    mbedtls_ssl_config_init(&t->conf);
-    mbedtls_entropy_init(&t->entropy);
-    mbedtls_ctr_drbg_init(&t->drbg);
-    int r = mbedtls_ctr_drbg_seed(&t->drbg, mbedtls_entropy_func, &t->entropy,
-                                 (const unsigned char *)"t48-ubersdr", 10);
-    if (!r)
-        r = mbedtls_ssl_config_defaults(&t->conf, MBEDTLS_SSL_IS_CLIENT,
-                                        MBEDTLS_SSL_TRANSPORT_STREAM,
-                                        MBEDTLS_SSL_PRESET_DEFAULT);
-    if (r) {
-        snprintf(err, errn, "TLS would not start");
-        tls_free(t);
-        return NULL;
-    }
-    mbedtls_ssl_conf_rng(&t->conf, mbedtls_ctr_drbg_random, &t->drbg);
-    mbedtls_ssl_conf_authmode(&t->conf, MBEDTLS_SSL_VERIFY_REQUIRED);
-    mbedtls_ssl_conf_ca_chain(&t->conf, &ca_chain, NULL);
-    if ((r = mbedtls_ssl_setup(&t->ssl, &t->conf)) != 0) {
-        snprintf(err, errn, "TLS would not start");
-        tls_free(t);
-        return NULL;
-    }
-    if ((r = mbedtls_ssl_set_hostname(&t->ssl, host)) != 0) {
-        snprintf(err, errn, "Bad TLS name");
-        tls_free(t);
-        return NULL;
-    }
-    t->deadline = now_ms() + timeout_ms;
-    mbedtls_ssl_set_bio(&t->ssl, t, bio_send, bio_recv, NULL);
-    for (;;) {
-        r = mbedtls_ssl_handshake(&t->ssl);
-        if (r == 0) break;
-        if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) {
-            if (now_ms() >= t->deadline) {
-                snprintf(err, errn, "TLS took too long");
-                tls_free(t);
-                return NULL;
-            }
-            continue;
-        }
-        if (r == MBEDTLS_ERR_SSL_TIMEOUT) {
-            snprintf(err, errn, "TLS took too long");
-        } else {
-            snprintf(err, errn, "TLS failed (-0x%04x)", (unsigned)-r);
-        }
-        tls_free(t);
-        return NULL;
-    }
-    t->nonblock = 1;
-    return t;
-}
-
-/* All of data, waiting a bounded time for the socket to take it. */
-int uber_tls_send(void *vt, const void *data, size_t len);
-
-int uber_tls_send(void *vt, const void *data, size_t len)
-{
-    tls_conn *t = vt;
-    const unsigned char *b = data;
-    long long deadline = now_ms() + IO_MS;
-    size_t done = 0;
-    while (done < len) {
-        int r = mbedtls_ssl_write(&t->ssl, b + done, len - done);
-        if (r > 0) { done += (size_t)r; continue; }
-        if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) {
-            short ev = r == MBEDTLS_ERR_SSL_WANT_WRITE ? POLLOUT : POLLIN;
-            if (wait_fd(t->fd, ev, deadline) < 0) return -1;
-            continue;
-        }
-#ifdef MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET
-        if (r == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) continue;
-#endif
-        return -1;
-    }
-    return (int)len;
-}
-
-/* What has arrived: >0 bytes, 0 nothing yet, -1 the connection is gone. */
-int uber_tls_recv(void *vt, void *data, size_t len);
-
-int uber_tls_recv(void *vt, void *data, size_t len)
-{
-    tls_conn *t = vt;
-    for (;;) {
-        int r = mbedtls_ssl_read(&t->ssl, data, len);
-        if (r > 0) return r;
-        if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) return 0;
-#ifdef MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET
-        if (r == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) continue;
-#endif
-        if (r == 0) return -1;
-        if (r == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) return -1;
-        return -1;
-    }
-}
-
-void uber_tls_close(void *vt);
-
-void uber_tls_close(void *vt)
-{
-    tls_conn *t = vt;
-    if (!t) return;
-    mbedtls_ssl_close_notify(&t->ssl);
-    tls_free(t);
-}
-
-#endif /* UBER_TLS */
 
 /* ---------- the connection ---------- */
 
 static void conn_close(conn *c)
 {
     if (!c) return;
-#ifdef UBER_TLS
-    if (c->t) uber_tls_close(c->t);
-#endif
-    if (c->fd >= 0) close(c->fd);
+    if (c->fd >= 0) {
+        if (c->tls) t48_tls_close(c->fd);
+        else close(c->fd);
+    }
     c->fd = -1;
-    c->t = NULL;
+    c->tls = 0;
 }
 
 static void conn_free(conn *c)
@@ -433,32 +207,22 @@ static int conn_open(conn *c, const http_url *u, char *err, size_t errn)
         else snprintf(err, errn, "Cannot connect (%s)", strerror(last));
         return -1;
     }
-    c->fd = fd;
     if (u->scheme == 's') {
-#ifdef UBER_TLS
-        c->t = uber_tls_open(fd, u->host, TLS_MS, err, errn);
-        if (!c->t) {
-            conn_close(c);
-            return -1;
-        }
+        /* the firmware's TLS helper takes the connection over, against the phone's CA list */
+        t48_tls_opts o = {0};
+        o.timeout_s = TLS_MS / 1000;
+        int t = t48_tls_wrap(fd, u->host, &o, NULL, err, errn);
+        if (t < 0) { close(fd); return -1; }
+        fd = t;
+        fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
         c->tls = 1;
-#else
-        conn_close(c);
-        snprintf(err, errn, "TLS is only on the phone");
-        return -1;
-#endif
     }
+    c->fd = fd;
     return 0;
 }
 
 static int conn_write(conn *c, const char *b, size_t n)
 {
-#ifdef UBER_TLS
-    if (c->tls) {
-        int r = uber_tls_send(c->t, b, n);
-        return r == (int)n ? 0 : -1;
-    }
-#endif
     long long deadline = now_ms() + IO_MS;
     while (n) {
         ssize_t r = send(c->fd, b, n, MSG_NOSIGNAL);
@@ -479,18 +243,6 @@ static int conn_fill(conn *c)
     long long deadline = now_ms() + IO_MS;
     c->in_pos = 0;
     for (;;) {
-#ifdef UBER_TLS
-        if (c->tls) {
-            int r = uber_tls_recv(c->t, c->in, sizeof c->in);
-            if (r > 0) {
-                c->in_have = (size_t)r;
-                return 1;
-            }
-            if (r < 0) return -1;
-            if (wait_fd(c->fd, POLLIN, deadline) < 0) return -1;
-            continue;
-        }
-#endif
         if (wait_fd(c->fd, POLLIN, deadline) < 0) return -1;
         ssize_t r = recv(c->fd, c->in, sizeof c->in, 0);
         if (r > 0) {

@@ -1,9 +1,10 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
  *
- * ws: an RFC 6455 client for ws://, and wss:// on the phone. The frame decoder
+ * ws: an RFC 6455 client for ws://, and wss:// through the firmware's TLS
+ * helper (t48_tls_wrap, app API 12). The frame decoder
  * is adapted from the SDK's share/t48/libt48/src/ws.c (also AGPL), which came
- * from M0LTE/esp32-knob-pages; the transport here is either plain TCP or
- * mbedTLS, so the same frames serve both sockets. The handshake is HTTP/1.1
+ * from M0LTE/esp32-knob-pages; the transport is a plain socket either way (for
+ * wss:// the helper's, which does the TLS), so the same frames serve both. The handshake is HTTP/1.1
  * Upgrade with a client key and version 13, Origin and User-Agent, and an
  * optional password in the query.
  *
@@ -26,13 +27,7 @@
 #include <unistd.h>
 #include "sdr.h"
 
-#ifdef UBER_TLS
-/* HTTP's TLS, shared here rather than written twice. */
-void *uber_tls_open(int fd, const char *host, int timeout_ms, char *err, size_t errn);
-int uber_tls_send(void *t, const void *data, size_t len);
-int uber_tls_recv(void *t, void *data, size_t len);
-void uber_tls_close(void *t);
-#endif
+#include "t48.h"
 
 #define OP_CONT 0x0
 #define OP_TEXT 0x1
@@ -49,10 +44,7 @@ void uber_tls_close(void *t);
 
 struct uber_ws {
     int fd;
-    int tls;
-#ifdef UBER_TLS
-    void *t;
-#endif
+    int tls;                    /* fd is the firmware's TLS helper's plain socket (wss://) */
     int closing;
     unsigned char *buf;         /* one message being reassembled, and a NUL */
     size_t cap, len;
@@ -117,9 +109,6 @@ static void random_bytes(unsigned char *p, size_t n)
 /* >0 bytes, 0 nothing yet, -1 gone. */
 static int tr_read(uber_ws *ws, unsigned char *b, size_t n)
 {
-#ifdef UBER_TLS
-    if (ws->tls) return uber_tls_recv(ws->t, b, n);
-#endif
     ssize_t r = recv(ws->fd, b, n, MSG_DONTWAIT);
     if (r > 0) return (int)r;
     if (r == 0) return -1;
@@ -129,9 +118,6 @@ static int tr_read(uber_ws *ws, unsigned char *b, size_t n)
 
 static int tr_write(uber_ws *ws, const void *data, size_t n)
 {
-#ifdef UBER_TLS
-    if (ws->tls) return uber_tls_send(ws->t, data, n) == (int)n ? 0 : -1;
-#endif
     const unsigned char *b = data;
     long long deadline = now_ms() + IO_MS;
     while (n) {
@@ -484,19 +470,18 @@ uber_ws *ws_open(const char *url, const char *ua, const char *password, char *er
     }
     ws->fd = fd;
     if (!strcmp(scheme, "wss")) {
-#ifdef UBER_TLS
-        ws->t = uber_tls_open(fd, host, TLS_MS, err, errn);
-        if (!ws->t) {
-            ws_close(ws);
+        /* the firmware's TLS helper takes the connection over, against the phone's CA list */
+        t48_tls_opts o = {0};
+        o.timeout_s = TLS_MS / 1000;
+        int t = t48_tls_wrap(fd, host, &o, NULL, err, errn);
+        if (t < 0) {
+            close(fd);
+            free(ws);
             return NULL;
         }
+        fcntl(t, F_SETFL, fcntl(t, F_GETFL) | O_NONBLOCK);
+        ws->fd = t;
         ws->tls = 1;
-#else
-        close(fd);
-        free(ws);
-        snprintf(err, errn, "TLS is only on the phone");
-        return NULL;
-#endif
     }
 
     random_bytes(rnd, sizeof rnd);
@@ -579,10 +564,10 @@ void ws_close(uber_ws *ws)
         send_frame(ws, OP_CLOSE, "\x03\xe8", 2);   /* 1000: normal */
         ws->closing = 1;
     }
-#ifdef UBER_TLS
-    if (ws->t) uber_tls_close(ws->t);
-#endif
-    if (ws->fd >= 0) close(ws->fd);
+    if (ws->fd >= 0) {
+        if (ws->tls) t48_tls_close(ws->fd);
+        else close(ws->fd);
+    }
     ws->fd = -1;
     free(ws->buf);
     free(ws);

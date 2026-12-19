@@ -40,7 +40,7 @@ Bands: 160, 80, 60, 40, 30, 20, 17, 15, 12 and 10 m, plus MW and SW for broadcas
 - `POST /connection` with a session UUID, then `/ws?frequency=&mode=&bandwidthLow=&bandwidthHigh=&user_session_id=&format=opus&version=2` for control and audio, and `/ws/user-spectrum?...&mode=binary8` for the spectrum. The audio is Opus, 12 kHz mono, 20 ms packets with a 21-byte header; the spectrum is a gzipped JSON config then `SPEC` binary8 rows and deltas. The bins arrive in radiod's FFT order, positive half then negative, so the app rotates them by half before drawing.
 - Control is JSON: `tune` carries the frequency, mode and both filter edges; `zoom` the centre and Hz per bin; `pan` the centre; `set_mute` the mute. The server does the DSP.
 - One session, two sockets, both closed on PAUSE and reopened on RESUME. A refusal is shown with the receiver's reason; there is no reconnect loop.
-- On the phone `https://` and `wss://` use the SDK's mbedTLS and check the certificate against the phone's CA store. The simulator uses `file://` and plain `http://`/`ws://` only.
+- `https://` and `wss://` go through the firmware's TLS helper (`t48-tls`, app API 12), which checks the certificate against the phone's CA store: the app carries no TLS of its own. The simulator's tests use `file://` and plain `http://`/`ws://`.
 - The waterfall keeps its rendered rows, so a new frame costs one row and a copy; the screen is drawn only when its contents change. The passband is a translucent slice over the waterfall.
 
 ## On the phone
@@ -65,4 +65,4 @@ No transmit, no recording, no IQ stream, no background listening. Audio needs a 
 
 ## Licence
 
-AGPL-3.0-or-later, as libt48 is. The phone build links the SDK's mbedTLS (Apache-2.0), libopus (BSD-3-Clause) and zlib (the zlib licence). The UberSDR protocol and the receivers belong to their owners; the app ships no server code, and the directory's contents are fetched when the app runs.
+AGPL-3.0-or-later, as libt48 is. The phone build links libopus (BSD-3-Clause) and zlib (the zlib licence); its TLS is the firmware's. The UberSDR protocol and the receivers belong to their owners; the app ships no server code, and the directory's contents are fetched when the app runs.

@@ -8,10 +8,9 @@ LDLIBS = -pthread -lz
 include ../../lib/sdr/sdr.mk
 include $(T48_SDK)/share/t48/app.mk
 
-# https:// and wss:// on the phone, with the SDK's mbedTLS; the simulator's
-# build has file:// and plain http/ws, so it needs nothing the PC may not have.
-$(O)/arm/$(APP)/$(APP): CFLAGS += -DUBER_TLS
-$(O)/arm/$(APP)/$(APP): LDLIBS += -lmbedtls -lmbedx509 -lmbedcrypto -lopus
+# https:// and wss:// through the firmware's TLS helper (app API 12,
+# t48_tls_wrap): the app carries no TLS of its own.
+$(O)/arm/$(APP)/$(APP): LDLIBS += -lopus
 $(O)/host/$(APP)/$(APP): CFLAGS += -DUBER_HOST
 $(O)/host/$(APP)/$(APP): LDLIBS += -lopus
 
