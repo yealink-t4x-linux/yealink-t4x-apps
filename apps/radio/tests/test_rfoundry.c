@@ -5,7 +5,8 @@
  * time, echo, hang-up), then the link against the stand-in radio
  * (tools/rfradio) on a pseudo-terminal: what it is, its view, channel and
  * talk target requests, a call heard, a DMR transmission it checks, FM
- * refused, a hang-up from the radio and a new link.
+ * refused by a radio without FM transmit audio and taken by one with it, a
+ * hang-up from the radio and a new link.
  *   test_rfoundry RFRADIO */
 #include <fcntl.h>
 #include <math.h>
@@ -287,15 +288,31 @@ static void test_link(void)
     CHECK(strstr(out, "ignored while transmitting 0"), "nothing asked while transmitting: %s", out);
     printf("ok talked: %s\n", out);
 
-    /* FM: refused by the radio */
+    /* FM: refused by a radio without FM transmit audio, which still answers: one look during the transmission says so */
     rf_radio8(&L, RF_OP_CHANNEL_STEP, 2);
     run(1500, NULL);
     CHECK(!strcmp(L.view.mode, "fm"), "an FM channel: %s", L.view.channel_name);
     transmit(1);
     run(500, NULL);
     ctl("stats", out, sizeof out);
-    CHECK(strstr(out, "refused 0;") == NULL && strstr(out, "refused ") != NULL, "FM transmit refused: %s", out);
+    CHECK(strstr(out, "refused 1;") != NULL, "FM transmit refused, once: %s", out);
+    CHECK(L.tx_refused && L.fm_refused, "the refusal seen during it: %d %d", L.tx_refused, L.fm_refused);
+    CHECK(L.view.usrp_have && L.view.usrp_refused == 1 && L.view.usrp_keyed && !L.view.usrp_tx,
+          "usrp section: keyed %d tx %d refused %ld", L.view.usrp_keyed, L.view.usrp_tx, L.view.usrp_refused);
     printf("ok FM refused by the radio\n");
+
+    /* FM taken by a radio with FM transmit audio: it transmits, answers nothing meanwhile, and nothing is refused */
+    ctl("fm accept", out, sizeof out);
+    transmit(2);
+    run(800, NULL);
+    ctl("stats", out, sizeof out);
+    CHECK(strstr(out, "on fm to ") != NULL && (strstr(out, "about 1000 Hz") || strstr(out, "about 99") || strstr(out, "about 100")),
+          "FM taken: %s", out);
+    CHECK(strstr(out, "refused 1;") != NULL, "no more refusals: %s", out);
+    CHECK(!L.tx_refused, "no refusal seen");
+    CHECK(strstr(out, "ignored while transmitting 1;") != NULL, "one look, unanswered: %s", out);
+    ctl("fm refuse", out, sizeof out);
+    printf("ok FM taken by the radio\n");
 
     /* the radio hangs up; a new link */
     ctl("kick", out, sizeof out);

@@ -9,22 +9,25 @@
  *   - a frame starting 0x7E: PPP, passively, the radio 12.<ID> and the host
  *     13.<ID>; LCP Terminate gives the cable back to the debug link;
  *   - over PPP, the debug link on UDP 3334: VERSION, GET_VIEW (sections 0
- *     core, 2 dmr, 3 dmr_call, 7 features, the whole section each time, as a
- *     default build answers) and RADIO (channel step, zone position, zone,
+ *     core, 2 dmr, 3 dmr_call, 7 features, 18 usrp, the whole section each
+ *     time, as a default build answers) and RADIO (channel step, zone position, zone,
  *     VFO frequency, power, squelch, monitor, DMR talk target, volume);
  *     nothing at all while the host transmits, as the radio does;
  *   - USRP on UDP 34001: ADPCM frames with keyup key it: on a DMR channel a
- *     transmission it checks (frames, level, the tone's frequency); on FM it
- *     refuses them, as a DM-32UV without an FM transmit tap does. 300 ms
- *     without keyup unkeys it. What it "hears" goes to the host on 32001.
+ *     transmission it checks (frames, level, the tone's frequency). On FM it
+ *     refuses them and counts them in usrp.refused, as a DM-32UV without an FM
+ *     transmit tap does, still answering; with -f (or "fm accept") it takes
+ *     them as on DMR, as one with the tap does. 300 ms without keyup unkeys
+ *     it. What it "hears" goes to the host on 32001.
  *
  * Two zones of channels, DMR and FM. Commands, on 127.0.0.1 CTLPORT:
  *   call SRC TG SECONDS [NAME]   a DMR group call heard: a 1 kHz tone as ADPCM, keyup, then keyup 0
  *   stats                        the link, the last transmission checked, what was refused
  *   kick                         LCP Terminate: the radio hangs up
+ *   fm accept|refuse             FM transmit audio taken, or refused (the default without -f)
  *   mute on|off                  stop answering anything, as if unplugged
  *
- *   rfradio DIR [-c CTLPORT] [-i DMRID]     DIR/pty names the terminal, DIR/ready says it is there
+ *   rfradio DIR [-c CTLPORT] [-i DMRID] [-f]     DIR/pty names the terminal, DIR/ready says it is there
  *   rfradio ctl [-c CTLPORT] COMMAND...
  * Every line it prints starts with "rfradio:". */
 #include <arpa/inet.h>
@@ -43,7 +46,7 @@
 #include "../rfoundry.h"
 #include "../rfppp.h"
 
-static int pty = -1, ctl = -1, muted;
+static int pty = -1, ctl = -1, muted, fm_tx;
 static struct ppp P;
 static int in_ppp;
 static struct rf_dl_rx dlrx;
@@ -87,6 +90,8 @@ static struct {
     struct rf_adpcm enc; long long rx_next; uint32_t rx_seq; unsigned rx_phase;
     /* what the host sends */
     int keyed; long long keyed_at, last_key; unsigned tx_frames, tx_calls, refused, ignored_while_tx, bad;
+    long long host_keyup_at;           /* the last frame with keyup, taken or refused: usrp.keyed */
+    int fm_refusing;                   /* this keyup was refused (counted once, as the radio counts a keyup) */
     double tx_energy; long tx_crossings; int tx_last_sign; long tx_samples; char last_tx[200];
     unsigned ops;
 } R = {.power = 1, .squelch = 3, .volume = 8};
@@ -114,6 +119,10 @@ static void view_text(int section, char *t, size_t n)
                  R.rx ? R.call_src : 0, R.rx ? R.call_dst : 0, R.rx ? R.call_name : "", R.rx && R.call_dst == 2350 ? "UK Wide" : "");
     else if (section == 7)
         snprintf(t, n, "section=features\nbattery=ok\nbattery_pct=87\nbattery_mv=7900\nvolume.step=%d\n", R.volume);
+    else if (section == 18)
+        snprintf(t, n, "section=usrp\nusrp.peer=%u.%u.%u.%u\nusrp.keyed=%d\nusrp.tx=%d\nusrp.cos=%d\nusrp.rx_on=1\nusrp.refused=%u\n",
+                 host_ip >> 24, (host_ip >> 16) & 255, (host_ip >> 8) & 255, host_ip & 255,
+                 R.host_keyup_at && now_ms() - R.host_keyup_at <= 300, R.keyed, R.rx, R.refused);
     else
         snprintf(t, n, "section=other\n");
 }
@@ -239,11 +248,16 @@ static void on_udp(void *ctx, uint32_t src, uint16_t sport, uint16_t dport, cons
     size_t pn;
     if (rf_usrp_parse(d, n, &useq, &keyup, &type, &p, &pn) < 0) { R.bad++; return; }
     if (!keyup) {
+        R.fm_refusing = 0;
         if (R.keyed) tx_end("unkeyed");
         return;
     }
     if (type != RF_USRP_ADPCM || pn != RF_ADPCM_BYTES) { R.bad++; return; }
-    if (!strcmp(cur_mode(), "fm")) { if (!R.keyed) say("refused: FM transmit audio is not linked on this radio"); R.refused++; return; }
+    R.host_keyup_at = now_ms();
+    if (!strcmp(cur_mode(), "fm") && !fm_tx) {
+        if (!R.fm_refusing) { R.fm_refusing = 1; R.refused++; say("refused: FM transmit audio is not linked on this radio"); }
+        return;
+    }
     if (!R.keyed) {
         R.keyed = 1; R.keyed_at = now_ms(); R.tx_frames = 0; R.tx_calls++;
         R.tx_energy = 0; R.tx_crossings = 0; R.tx_samples = 0; R.tx_last_sign = 0;
@@ -330,6 +344,9 @@ static void command(char *line, char *reply, size_t n)
     } else if (!strcmp(argv[0], "kick")) {
         if (in_ppp) { ppp_close(&P); in_ppp = 0; }
         snprintf(reply, n, "ok");
+    } else if (!strcmp(argv[0], "fm") && argc > 1) {
+        fm_tx = !strcmp(argv[1], "accept");
+        snprintf(reply, n, "ok: FM transmit audio %s", fm_tx ? "taken" : "refused");
     } else if (!strcmp(argv[0], "mute") && argc > 1) {
         muted = !strcmp(argv[1], "on");
         snprintf(reply, n, "ok");
@@ -373,10 +390,11 @@ int main(int argc, char **argv)
     for (; i < argc && argv[i][0] == '-'; i++) {
         if (!strcmp(argv[i], "-c") && i + 1 < argc) ctlport = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-i") && i + 1 < argc) dmr_id = (unsigned)atoi(argv[++i]);
-        else { fprintf(stderr, "usage: rfradio DIR [-c CTLPORT] [-i DMRID] | rfradio ctl [-c CTLPORT] COMMAND\n"); return 2; }
+        else if (!strcmp(argv[i], "-f")) fm_tx = 1;
+        else { fprintf(stderr, "usage: rfradio DIR [-c CTLPORT] [-i DMRID] [-f] | rfradio ctl [-c CTLPORT] COMMAND\n"); return 2; }
     }
     if (client) return ctl_client(ctlport, argc - i, argv + i);
-    if (!dir) { fprintf(stderr, "usage: rfradio DIR [-c CTLPORT] [-i DMRID]\n"); return 2; }
+    if (!dir) { fprintf(stderr, "usage: rfradio DIR [-c CTLPORT] [-i DMRID] [-f]\n"); return 2; }
     radio_ip = 12u << 24 | (dmr_id & 0xFFFFFF);
     host_ip = 13u << 24 | (dmr_id & 0xFFFFFF);
 
@@ -398,7 +416,8 @@ int main(int argc, char **argv)
     if (f) fclose(f);
     ctl = bind_udp("127.0.0.1", ctlport);
     fcntl(pty, F_SETFL, fcntl(pty, F_GETFL) | O_NONBLOCK);
-    say("a DM-32UV, DMR ID %u, on %s; commands on 127.0.0.1:%d", dmr_id, name, ctlport);
+    say("a DM-32UV, DMR ID %u, on %s, FM transmit audio %s; commands on 127.0.0.1:%d", dmr_id, name,
+        fm_tx ? "taken" : "refused", ctlport);
     int slave_open = 1;
     for (;;) {
         struct pollfd p[2] = {{pty, POLLIN, 0}, {ctl, POLLIN, 0}};
@@ -442,5 +461,6 @@ int main(int argc, char **argv)
             }
         }
         if (R.keyed && now - R.last_key > 300) tx_end("timed out: no keyup for 300 ms");
+        if (R.fm_refusing && now - R.host_keyup_at > 300) R.fm_refusing = 0;
     }
 }

@@ -3,7 +3,8 @@
 # T48S, a RadioFoundry radio on its cable (the stand-in DM-32UV, tools/rfradio, beside the DVstick):
 # Radio finds its port, links (VERSION, then PPP) and shows its channel; channel up and down, a
 # channel by number, the VFO typed with * as its point, the zones, a talkgroup; a call heard; talking,
-# which the radio checks; FM refused here; the radio hangs up, and Radio links to it again.
+# which the radio checks; FM refused by a radio without FM transmit audio, then refused at once; the radio
+# hangs up, Radio links to it again, and a radio with FM transmit audio takes FM.
 waitframe 5000
 expect app
 waitlog radio: setup Radio Foundry radio
@@ -60,12 +61,20 @@ waitlog radio: TX ended
 wait 800
 run sh -c "$RF stats | grep -q 'tx DMR Local on dmr to TG 91: '"
 run sh -c "$RF stats | grep -q 'ignored while transmitting 0'"
-# FM: no audio over the cable, so no TX
+# FM on a radio without FM transmit audio: it refuses the frames and says so; Radio unkeys
 key 3
 key hash
 waitlog radio: rfoundry: FM Simplex, 145.5000 MHz fm
 wait 300
+keydown mute
+waitlog radio: TX confirmed
+waitlog radio: rfoundry: the radio refused FM audio
+waitlog radio: TX ended: receive_only
+keyup mute
+wait 300
 shot build/t48-rf-fm.png
+run sh -c "$RF stats | grep -q 'refused 1;'"
+# and refuses the next press at once, on this link
 keydown mute
 waitlog radio: PTT refused: receive_only
 keyup mute
@@ -78,3 +87,17 @@ run $RF kick
 waitlog radio: rfoundry: the radio hung up
 wait 3500
 waitlog radio: rfoundry: DM-32UV test, DMR ID 2345678
+# a radio with FM transmit audio: FM taken, as DMR is
+run $RF fm accept
+key 3
+key hash
+waitlog radio: rfoundry: FM Simplex, 145.5000 MHz fm
+wait 300
+keydown mute
+waitlog radio: TX confirmed
+wait 1500
+keyup mute
+waitlog radio: TX ended
+wait 800
+run sh -c "$RF stats | grep -q 'tx FM Simplex on fm'"
+run sh -c "$RF stats | grep -q 'refused 1;'"

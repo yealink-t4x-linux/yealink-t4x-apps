@@ -2,7 +2,9 @@
 # codeplug: rfemu
 # T48S, the real RadioFoundry firmware for the DM-32UV running in DM32EMU, its programming cable a terminal:
 # Radio links (VERSION, then the firmware's PPP), shows its channel (its six built-in FM channels, with a
-# DMR ID set on the radio), steps through them, takes a channel by number and the VFO, and refuses TX on FM.
+# DMR ID set on the radio), steps through them, takes a channel by number and the VFO, and talks on FM: a
+# firmware without FM transmit audio refuses it (Radio unkeys, "FM audio stays on the radio"), one with it
+# takes it (its usrp and board view sections show it afterwards: RADIOFOUNDRY.md, Testing).
 # Run only with RFEMU_PTY set (see MODULES.md, "Testing against the real firmware").
 waitframe 5000
 expect app
@@ -33,8 +35,11 @@ waitlog radio: rfoundry: VFO, 145.5375 MHz fm
 wait 500
 shot build/t48-rfemu-vfo.png
 keydown mute
-waitlog radio: PTT refused: receive_only
+waitlog radio: TX confirmed
+wait 1500
 keyup mute
+waitlog radio: TX ended
+wait 800
 key 1
 key hash
 waitlog radio: rfoundry: Simplex 145.500, 145.5000 MHz fm

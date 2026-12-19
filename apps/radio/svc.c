@@ -401,10 +401,11 @@ static const char *tx_refusal(const char **text)
     if (is_sdr()) { *text = "Receive only"; return "receive_only"; }
     if (!S.tx_enabled) { *text = "TX disabled"; return "tx_disabled"; }
     if (is_rf() && S.rf.state == RF_UP && S.rf.view.have) {
-        /* what the radio can take: DMR over its cable; FM audio is not linked on a radio with a serial host port */
+        /* what the radio can take: DMR over its cable, and FM where its board has FM transmit audio. Whether it
+         * has is the radio's to say: it refuses FM frames it can't send, and once it has on this link, so do we */
         static char why[48];
-        if (!strcmp(S.rf.view.mode, "fm")) { *text = "FM audio stays on the radio"; return "receive_only"; }
-        if (strcmp(S.rf.view.mode, "dmr")) { *text = "Only DMR is linked"; return "receive_only"; }
+        if (!strcmp(S.rf.view.mode, "fm") && S.rf.fm_refused) { *text = "FM audio stays on the radio"; return "receive_only"; }
+        if (strcmp(S.rf.view.mode, "dmr") && strcmp(S.rf.view.mode, "fm")) { *text = "Only DMR and FM are linked"; return "receive_only"; }
         if (strcmp(S.rf.view.tx_deny, "none") && S.rf.view.tx_deny[0]) {
             snprintf(why, sizeof why, "The radio says no: %s", S.rf.view.tx_deny);
             *text = why;
@@ -1800,6 +1801,10 @@ static void on_rf_view(void *ctx)
 {
     (void)ctx;
     const struct rf_view *v = &S.rf.view;
+    if (S.rf.tx_refused && (S.ptt == P_KEYING || S.ptt == P_TX)) {
+        logf_("rfoundry: the radio refused FM audio (usrp.refused %ld)", v->usrp_refused);
+        tx_force_end("receive_only", "FM audio stays on the radio");
+    }
     char seen[sizeof S.rf_seen], f[24];
     rf_mhz(v->rx_hz, f, sizeof f);
     if (!strcmp(v->mode, "dmr")) snprintf(seen, sizeof seen, "%s, %s MHz dmr to %s%u", v->channel_name, f, v->target_private ? "private " : "", v->target_id);

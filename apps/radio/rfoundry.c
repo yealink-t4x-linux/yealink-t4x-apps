@@ -288,6 +288,13 @@ static void take_view(struct rf *r, int section, const char *t, size_t n)
         v->call_have = v->call_src != 0;
     } else if (section == 7) {
         v->battery_pct = (int)kv_int(t, n, "battery_pct", -1);
+    } else if (section == RF_VIEW_USRP) {
+        v->usrp_keyed = (int)kv_int(t, n, "usrp.keyed", 0);
+        v->usrp_tx = (int)kv_int(t, n, "usrp.tx", 0);
+        v->usrp_refused = (long)kv_int(t, n, "usrp.refused", 0);
+        v->usrp_have = 1;
+        /* our frames reached it (keyed) but it isn't transmitting for us: FM audio it can't take (usb-audio.md 9.1) */
+        if (r->keyed && v->usrp_keyed && !v->usrp_tx) r->tx_refused = r->fm_refused = 1;
     }
     if (r->on_view) r->on_view(r->ctx);
 }
@@ -469,6 +476,18 @@ int rf_read(struct rf *r, long long now_ms)
     return 0;
 }
 
+static void send_request(struct rf *r, uint8_t cmd, const uint8_t *payload, size_t pn, int section, long long now_ms)
+{
+    uint8_t f[RF_DL_REQ_MAX + 8];
+    size_t n = rf_dl_build(f, cmd, ++r->seq, payload, pn);
+    r->wait_cmd = cmd;
+    r->wait_seq = r->seq;
+    r->wait_section = section;
+    r->waiting = 1;
+    r->wait_at = now_ms;
+    ppp_send_udp(&r->ppp, r->ppp.peer_ip, RF_DL_LOCAL_PORT, RF_DL_PORT, f, n);
+}
+
 void rf_tick(struct rf *r, long long now_ms)
 {
     r->now = now_ms;
@@ -495,16 +514,16 @@ void rf_tick(struct rf *r, long long now_ms)
     /* a request: one at a time, never while we transmit (the radio answers nothing then) */
     if (r->waiting && now_ms - r->wait_at > 1500) { r->waiting = 0; r->udprx.n = 0; }
     if (!r->waiting && r->qn > 0 && !r->keyed) {
-        uint8_t f[RF_DL_REQ_MAX + 8];
-        size_t n = rf_dl_build(f, r->q[0].cmd, ++r->seq, r->q[0].payload, r->q[0].n);
-        r->wait_cmd = r->q[0].cmd;
-        r->wait_seq = r->seq;
-        r->wait_section = r->q[0].section;
-        r->waiting = 1;
-        r->wait_at = now_ms;
+        send_request(r, r->q[0].cmd, r->q[0].payload, r->q[0].n, r->q[0].section, now_ms);
         memmove(&r->q[0], &r->q[1], sizeof r->q[0] * (size_t)(r->qn - 1));
         r->qn--;
-        ppp_send_udp(&r->ppp, r->ppp.peer_ip, RF_DL_LOCAL_PORT, RF_DL_PORT, f, n);
+    }
+    /* but once during an FM transmission: a radio without FM transmit audio refused the frames, isn't transmitting
+     * and still answers; one that took them answers nothing, and the request just lapses */
+    if (r->keyed && !r->tx_probed && !r->waiting && !strcmp(r->view.mode, "fm") && now_ms - r->keyed_at >= 400) {
+        uint8_t s = RF_VIEW_USRP;
+        r->tx_probed = 1;
+        send_request(r, RF_CMD_GET_VIEW, &s, 1, RF_VIEW_USRP, now_ms);
     }
     /* the view, now and then: less while the cable carries speech */
     if (!r->keyed && r->qn == 0 && now_ms >= r->poll_at) {
@@ -528,7 +547,10 @@ int rf_send(struct rf *r, const int16_t *pcm)
     if (r->state != RF_UP) return -1;
     if (pcm) {
         uint8_t a[RF_ADPCM_BYTES];
-        if (!r->keyed) { r->keyed = 1; r->enc.pred = r->enc.index = 0; r->keyed_at = r->now; }   /* from rest, each transmission */
+        if (!r->keyed) {   /* from rest, each transmission */
+            r->keyed = 1; r->enc.pred = r->enc.index = 0; r->keyed_at = r->now;
+            r->tx_probed = r->tx_refused = 0;
+        }
         rf_adpcm_encode(&r->enc, pcm, a);
         n = rf_usrp_build(u, r->tx_seq++, 1, RF_USRP_ADPCM, a, sizeof a);
         r->tx_frames++;

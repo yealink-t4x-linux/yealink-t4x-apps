@@ -10,7 +10,10 @@
  *      (RADIO: channel, zone, VFO, talk target, power, squelch, monitor);
  *   4. USRP over UDP: what the radio receives, as IMA ADPCM frames with
  *      keyup while it hears something (COS); frames we send with keyup key
- *      its transmitter, DMR to the channel's talk target.
+ *      its transmitter, DMR to the channel's talk target, and FM on a radio
+ *      whose board has FM transmit audio. One without refuses FM frames and
+ *      counts them (usrp.refused): tx_refused says so during the transmission,
+ *      fm_refused for the rest of the link.
  *
  * Non-blocking, as ambe.h: feed it what the port says with rf_read() and call
  * rf_tick() every few ms. The view comes back through on_view, received
@@ -60,6 +63,7 @@ int rf_kv(const char *text, size_t n, const char *key, char *out, size_t on);
 #define RF_CMD_VERSION 0x02
 #define RF_CMD_GET_VIEW 0x09
 #define RF_CMD_RADIO 0x0A
+#define RF_VIEW_USRP 18
 
 /* RADIO operations (debuglink.md 3.8) */
 enum {
@@ -88,6 +92,9 @@ struct rf_view {
     int call_have; unsigned call_src, call_dst; int call_group, call_to_us;
     char call_src_name[32], call_dst_name[32];
     int battery_pct;                   /* -1: not known */
+    /* USRP (section 18): the peer's keyup as the radio saw it, whether it transmits for us, refusals */
+    int usrp_have, usrp_keyed, usrp_tx;
+    long usrp_refused;
 };
 
 enum rf_state { RF_CLOSED, RF_PROBING, RF_PPP, RF_UP, RF_FAILED };
@@ -115,6 +122,8 @@ struct rf {
     int qn;
     int waiting; uint8_t wait_seq, wait_cmd; int wait_section; long long wait_at; int wait_tries;
     long long poll_at; unsigned poll_n;
+    /* FM transmit: one look at the usrp section during it (a radio that took the frames answers nothing then) */
+    int tx_probed, tx_refused, fm_refused;
     /* USRP */
     uint32_t tx_seq;
     struct rf_adpcm enc;

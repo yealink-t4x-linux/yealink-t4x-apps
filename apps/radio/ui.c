@@ -1467,7 +1467,7 @@ static void menu_rows(void)
         snprintf(r->sub, sizeof r->sub, "End the QSO with %s and wait for calls", U.callsign);
     }
     r = &U.rows[U.nrows++]; memset(r, 0, sizeof *r); snprintf(r->title, sizeof r->title, "Vocoder"); r->value = 6;
-    if (rf()) snprintf(r->sub, sizeof r->sub, "The radio's own: DMR through it; FM stays on its speaker");
+    if (rf()) snprintf(r->sub, sizeof r->sub, "The radio's own: DMR through it, and FM where it links FM");
     else if (m17()) snprintf(r->sub, sizeof r->sub, "Codec2, in software");
     else if (el()) snprintf(r->sub, sizeof r->sub, "GSM, in software");
     else if (as()) snprintf(r->sub, sizeof r->sub, "G.711: none needed");
