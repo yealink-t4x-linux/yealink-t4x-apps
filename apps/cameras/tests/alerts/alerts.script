@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Alerts (level 12): the agent, let run as the owner would, watches two cameras on a stand-in ONVIF camera
+# Alerts (level 12), with stills from the cameras' picture URLs: the agent, let run as the owner would, watches two cameras on a stand-in ONVIF camera
 # (fakeonvif.py, whose clock is an hour ahead and whose login is a WS-Security digest). The doorbell is urgent:
 # CCTV opens by itself on that camera, and closes again when left alone. Movement on the porch is an alert: a
 # banner, and OK opens that camera. A second alert of a kind within 30 s is not sent again. Switched off, the
@@ -26,8 +26,10 @@ key x
 expect idle
 # movement on the porch: a banner; OK opens that camera
 run sh -c 'echo "porch motion true" >> build/sim/onvif-events'
-waitlog cameras-agent: Porch: Movement: notified (alert)
+waitlog cameras-agent: Porch: still, from 1280 x 720
+waitlog cameras-agent: Porch: Movement: notified (alert, with a still)
 waitstate notify.banner Porch
+expectstate notify.picture 240x135
 shot build/alert-banner.png
 key ok
 waitlog cameras: opened for Porch: Movement
@@ -39,7 +41,7 @@ key x
 expect idle
 # a person at the door: an alert; the porch does not watch for people
 run sh -c 'echo "door people true" >> build/sim/onvif-events'
-waitlog cameras-agent: Doorbell: A person: notified (alert)
+waitlog cameras-agent: Doorbell: A person: notified (alert, with a still)
 waitstate notify.banner Doorbell
 key x
 run sh -c 'echo "door people false" >> build/sim/onvif-events'

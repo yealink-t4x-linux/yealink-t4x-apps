@@ -22,6 +22,7 @@ The addresses are long, so they are easiest to paste in on the phone's web page 
 | `cam1_alerts` to `cam4_alerts` | empty | what each camera should [alert](#alerts) on: `visitor` (a doorbell pressed), `people`, `vehicle`, `animal`, `face`, `package`, `motion`, with commas between, or `all`. Empty: no alerts from it |
 | `cam1_onvif` to `cam4_onvif` | empty | its ONVIF address, `http://user:password@host:port/onvif/device_service`. Empty: the stream address's host and login, on port 8000 (Reolink's) |
 | `alert_urgent` | `visitor` | the kinds that open CCTV by themselves; the rest are alerts, with a banner |
+| `alert_still` | on | an alert's banner shows the camera's picture at that moment, from its picture URL |
 | `alert_stay` | `60` | seconds CCTV stays open after an alert opened it, if nobody touches it; 0 stays |
 
 An address can be `http://` or `https://`, with a login in it as `http://user:password@host/path` (Basic or Digest, whichever the camera asks for), or the login in its query as Reolink's are:
@@ -70,7 +71,7 @@ The phone's processor decodes the pictures, and a big one takes time: four tiles
 CCTV has an agent (firmware with app API 12): a small second program, `cameras-agent`, that the phone runs in the background once the owner lets it (Settings, App settings, CCTV, Run in the background). It watches each camera with something in its "Alert on" setting, over ONVIF, and sends what it sees to the phone as notifications:
 
 - **A doorbell pressed** (`visitor`, urgent by `alert_urgent`): the doorbell sound, and from the idle screen CCTV opens by itself on that camera, saying what happened and when. Left alone, it closes after `alert_stay` seconds.
-- **A person, a vehicle, movement** (alerts): a sound and a banner over the phone's own screens; OK on the banner opens that camera. Over another app, just the sound; it is listed.
+- **A person, a vehicle, movement** (alerts): a sound and a banner over the phone's own screens, with the camera's still beside the words (`alert_still`: its picture URL fetched the moment the alert comes, fitted to 240 x 135, and small in the list too); OK on the banner opens that camera live. Over another app, just the sound; it is listed. The doorbell has no still: CCTV opens on it anyway.
 - **Each is listed** on the Notifications screen (the Message key) for 6 hours, or until opened. The same camera and kind alert at most once every 30 seconds.
 - **The phone decides the rest**, as the owner set it for CCTV in Settings, App settings: Notifications (All, Alerts, Quiet, Off) and Interrupt other apps. Calls and Do not disturb always win.
 
@@ -89,7 +90,7 @@ Only the addresses in its settings, while it is on the screen; and its agent, th
 - `tests/small`: four cameras from files on a T46S's screen, one of them a grey 4:3 picture.
 - `tests/single`: one camera, which opens on the whole screen, a picture first and then its stream.
 
-`make test-onvif` checks the ONVIF parts on their own: SHA-1 and the login digest, addresses, and a Reolink doorbell's own answers (in `tests/alerts`, its address and our login taken out). `make check-alerts` runs the agent against a stand-in ONVIF camera (`tests/alerts/fakeonvif.py`, with a clock an hour ahead and two pull points): a doorbell press opens CCTV on that camera and it closes when left alone, movement gives a banner that opens its camera, a second alert within 30 s is not sent, and switched off the agent gives its subscriptions back. Both are part of `make check`.
+`make test-onvif` checks the ONVIF parts on their own: SHA-1 and the login digest, addresses, and a Reolink doorbell's own answers (in `tests/alerts`, its address and our login taken out). `make check-alerts` runs the agent against a stand-in ONVIF camera (`tests/alerts/fakeonvif.py`, with a clock an hour ahead and two pull points): a doorbell press opens CCTV on that camera and it closes when left alone, movement gives a banner with the camera's still that opens its camera, a second alert within 30 s is not sent, and switched off the agent gives its subscriptions back. Both are part of `make check`.
 
 The test pictures are drawings made for these tests; the test stream (`stream.h264`) is FFmpeg's test pattern, made with `ffmpeg -f lavfi -i testsrc2=size=640x480:rate=7 -t 8 -c:v libx264 -profile:v high -bf 0 -g 28 -b:v 300k -f h264`.
 

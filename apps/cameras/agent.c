@@ -5,8 +5,9 @@
  * (onvif.c), and turns what they see into notifications: the doorbell is
  * urgent, so the phone opens that camera by itself; a person, a vehicle or
  * movement is an alert, with a banner. Opening one opens CCTV on that camera
- * (OPENED's action, "cam=N KIND"). One thread a camera; the main thread
- * alone talks to the shell. */
+ * (OPENED's action, "cam=N KIND"). An alert can carry a still: the camera's
+ * picture at that moment, from its picture URL (alert_still). One thread a
+ * camera, which decides and fetches; the main thread alone talks to the shell. */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
@@ -18,7 +19,9 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include "fetch.h"
 #include "onvif.h"
+#include "picture.h"
 #include "t48.h"
 
 #define MAXCAM 4
@@ -26,12 +29,18 @@
 #define RETRY_MAX_S 60
 #define COOLDOWN_MS 30000       /* the same camera and kind alert at most this often */
 #define TTL_S (6 * 3600)        /* listed this long unless seen */
+#define STILL_W 240             /* the shell shows a notification's picture this big (NOTE_PIC_W x NOTE_PIC_H) */
+#define STILL_H 135
 
 struct watch {
     int num;                    /* the camera's number in the settings, 1 to 4 */
     char name[64];
     char kinds[128];            /* "Alert on": short names, comma separated; "all" for every kind */
+    char url[256];              /* its picture URL, for a still; "" for none */
     onvif_cam *oc;
+    fetcher *f;
+    picture *pic;
+    uint32_t *still;
     pthread_t th;
     long long last[16];         /* when each kind last alerted (by kind_index) */
 };
@@ -40,8 +49,14 @@ static struct watch w[MAXCAM];
 static int nw, pipe_fd[2] = {-1, -1};
 static volatile int quitting;
 static char urgent[128];
+static int with_still = 1;
 
-struct msg { int cam; struct onvif_event ev; };
+/* from a camera's thread: what it saw, and whether to tell the owner */
+struct msg {
+    int cam;
+    struct onvif_event ev;
+    int notify, urgent, still;   /* still: a picture written as still-N.ppm for it */
+};
 
 static long long now_ms(void)
 {
@@ -75,6 +90,60 @@ static int kind_index(const char *k)
     return 15;   /* any other: one slot for them all */
 }
 
+/* The camera's picture now, fitted to the notification's size, as still-N.ppm in our folder:
+ * written whole and then renamed, as the shell reads it when the notification comes. */
+static int take_still(struct watch *wt)
+{
+    unsigned char *jpg;
+    size_t len;
+    char err[96], path[600], tmp[620];
+    int jw, jh, sc;
+    if (!wt->url[0] || !wt->f) return 0;
+    if (fetch_get(wt->f, &jpg, &len, err, sizeof err) < 0 ||
+        picture_make(wt->pic, jpg, len, wt->still, STILL_W, STILL_H, 0, &jw, &jh, &sc, err, sizeof err) < 0) {
+        fetch_close(wt->f);
+        fprintf(stderr, "cameras-agent: %s: no still: %s\n", wt->name, err);
+        return 0;
+    }
+    fetch_close(wt->f);   /* not kept open: the next may be hours away */
+    snprintf(path, sizeof path, "%s/still-%d.ppm", getenv("T48_APP_DATA") ? getenv("T48_APP_DATA") : ".", wt->num);
+    snprintf(tmp, sizeof tmp, "%s.part", path);
+    FILE *f = fopen(tmp, "wb");
+    if (!f) return 0;
+    fprintf(f, "P6\n%d %d\n255\n", STILL_W, STILL_H);
+    unsigned char row[STILL_W * 3];
+    for (int y = 0; y < STILL_H; y++) {
+        for (int x = 0; x < STILL_W; x++) {
+            uint32_t p = wt->still[y * STILL_W + x];
+            row[x * 3] = (unsigned char)(p >> 16);
+            row[x * 3 + 1] = (unsigned char)(p >> 8);
+            row[x * 3 + 2] = (unsigned char)p;
+        }
+        fwrite(row, 1, sizeof row, f);
+    }
+    int ok = fclose(f) == 0 && rename(tmp, path) == 0;
+    if (ok) fprintf(stderr, "cameras-agent: %s: still, from %d x %d\n", wt->name, jw, jh);
+    return ok;
+}
+
+/* one event: tell the owner if it is a kind they want and not too soon after the last;
+ * an alert's still is fetched here, so a slow camera holds up no other */
+static void decide(struct watch *wt, const struct onvif_event *ev, struct msg *m)
+{
+    memset(m, 0, sizeof *m);
+    m->cam = (int)(wt - w);
+    m->ev = *ev;
+    int k = kind_index(ev->kind);
+    if (!ev->on || !listed(wt->kinds, ev->kind)) return;
+    long long now = now_ms();
+    if (wt->last[k] && now - wt->last[k] < COOLDOWN_MS) return;
+    wt->last[k] = now;
+    m->notify = 1;
+    m->urgent = listed(urgent, ev->kind);
+    /* an urgent one opens CCTV on the camera itself: no still to wait for */
+    if (!m->urgent && with_still) m->still = take_still(wt);
+}
+
 static void *watcher(void *arg)
 {
     struct watch *wt = arg;
@@ -100,7 +169,8 @@ static void *watcher(void *arg)
                 break;
             }
             for (int i = 0; i < n; i++) {
-                struct msg m = {(int)(wt - w), ev[i]};
+                struct msg m;
+                decide(wt, &ev[i], &m);
                 if (write(pipe_fd[1], &m, sizeof m) < 0 && errno != EAGAIN) break;
             }
         }
@@ -110,32 +180,31 @@ static void *watcher(void *arg)
     return NULL;
 }
 
-/* one event from a camera: a notification, if the owner wants this kind and it is not too soon */
+/* one event from a camera, as its thread decided */
 static void event(const struct msg *m)
 {
     struct watch *wt = &w[m->cam];
     const char *kind = m->ev.kind;
-    int k = kind_index(kind);
+    int k = kind_index(kind), is_urgent = m->urgent;
     fprintf(stderr, "cameras-agent: %s: %s %s\n", wt->name, kind, m->ev.on ? "on" : "off");
-    if (!m->ev.on || !listed(wt->kinds, kind)) return;
-    long long now = now_ms();
-    if (wt->last[k] && now - wt->last[k] < COOLDOWN_MS) return;
-    wt->last[k] = now;
-    int is_urgent = listed(urgent, kind);
-    char text[96], action[64];
+    if (!m->notify) return;
+    char text[96], action[64], still[32];
+    snprintf(still, sizeof still, "still-%d.ppm", wt->num);
     snprintf(text, sizeof text, "%s", k < NKINDS ? words[k] : kind);
     snprintf(action, sizeof action, "cam=%d %s", wt->num, kind);
     /* the same id for the same camera and kind: a new one replaces the last */
     unsigned id = (unsigned)(wt->num * 16 + k);
     t48_note(id, is_urgent ? T48_NOTE_URGENT : T48_NOTE_ALERT,
-             !strcmp(kind, "visitor") ? T48_NOTE_SOUND_DOORBELL : T48_NOTE_SOUND_DEFAULT, wt->name, text, action, TTL_S);
-    fprintf(stderr, "cameras-agent: %s: %s: notified (%s)\n", wt->name, text, is_urgent ? "urgent" : "alert");
+             !strcmp(kind, "visitor") ? T48_NOTE_SOUND_DOORBELL : T48_NOTE_SOUND_DEFAULT, wt->name, text, action, TTL_S,
+             m->still ? still : NULL);
+    fprintf(stderr, "cameras-agent: %s: %s: notified (%s%s)\n", wt->name, text, is_urgent ? "urgent" : "alert", m->still ? ", with a still" : "");
 }
 
 int main(void)
 {
     if (t48_agent_init() < 0) return 1;
     snprintf(urgent, sizeof urgent, "%s", t48_setting("alert_urgent", "visitor"));
+    with_still = strcmp(t48_setting("alert_still", "true"), "false") != 0;
     for (int i = 0; i < MAXCAM; i++) {
         char key[24], url[512], def[16];
         snprintf(key, sizeof key, "cam%d_alerts", i + 1);
@@ -157,6 +226,16 @@ int main(void)
         wt->num = i + 1;
         snprintf(wt->name, sizeof wt->name, "%s", *name ? name : def);
         snprintf(wt->kinds, sizeof wt->kinds, "%s", kl);
+        snprintf(key, sizeof key, "cam%d_url", i + 1);
+        const char *pu = t48_setting(key, "");
+        while (*pu == ' ') pu++;
+        snprintf(wt->url, sizeof wt->url, "%s", pu);
+        if (with_still && wt->url[0]) {
+            wt->f = fetch_new(wt->url);
+            wt->pic = picture_new();
+            wt->still = malloc((size_t)STILL_W * STILL_H * 4);
+            if (!wt->f || !wt->pic || !wt->still) { wt->url[0] = 0; }
+        }
         if (!(wt->oc = onvif_new(url))) { fprintf(stderr, "cameras-agent: %s: not an http:// address\n", wt->name); continue; }
         nw++;
     }

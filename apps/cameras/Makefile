@@ -69,17 +69,18 @@ check-pictures check-small check-single: $(O)/host/$(APP)/$(APP)
 .PHONY: check-pictures check-small check-single
 
 # The agent (level 12): a second program, run by the shell in the background, that
-# watches the cameras over ONVIF and sends notifications. Small: no pictures, no TLS.
+# watches the cameras over ONVIF and sends notifications, with a still from a camera's
+# picture URL (fetch.c and picture.c, as the app's; https:// on the phone).
 AGENT = cameras-agent
-AGENT_SRC = agent.c onvif.c
+AGENT_SRC = agent.c onvif.c fetch.c picture.c tjpgd/tjpgd.c
 all: $(O)/arm/$(APP)/$(AGENT) $(O)/host/$(APP)/$(AGENT)
 package: $(O)/arm/$(APP)/$(AGENT)
-$(O)/arm/$(APP)/$(AGENT): $(AGENT_SRC) onvif.h Makefile
+$(O)/arm/$(APP)/$(AGENT): $(AGENT_SRC) onvif.h fetch.h picture.h Makefile
 	@mkdir -p $(@D)
-	$(ARM_CC) -Os $(T48_FLAGS) -static -s -Wl,--gc-sections -o $@ $(AGENT_SRC) -lt48 -pthread
-$(O)/host/$(APP)/$(AGENT): $(AGENT_SRC) onvif.h Makefile $(HOST_LIB)
+	$(ARM_CC) -Os $(T48_FLAGS) -DCAM_TLS -static -s -Wl,--gc-sections -o $@ $(AGENT_SRC) -lt48 -lmbedtls -lmbedx509 -lmbedcrypto -pthread -lm
+$(O)/host/$(APP)/$(AGENT): $(AGENT_SRC) onvif.h fetch.h picture.h Makefile $(HOST_LIB)
 	@mkdir -p $(@D)
-	$(HOST_CC) -O2 -g $(T48_FLAGS) -I$(T48_SHARE)/libt48/include -o $@ $(AGENT_SRC) $(HOST_LIB) -pthread
+	$(HOST_CC) -O2 -g $(T48_FLAGS) -I$(T48_SHARE)/libt48/include -o $@ $(AGENT_SRC) $(HOST_LIB) -pthread -lm
 
 # ONVIF's parts on their own: the login digest, the events in a camera's answer, the time
 $(O)/test_onvif: tests/test_onvif.c onvif.c onvif.h

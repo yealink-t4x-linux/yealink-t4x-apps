@@ -41,6 +41,7 @@
     { "key": "fill", "label": "Fill the screen", "group": "Screen", "type": "bool", "default": "false", "hint": "Cuts the edges" },
     { "key": "deblock", "label": "Deblocking", "group": "Screen", "type": "bool", "default": "true", "hint": "Streams: off is faster, blockier" },
     { "key": "alert_urgent", "label": "Urgent", "group": "Alerts", "type": "text", "default": "visitor", "hint": "These open CCTV by themselves" },
+    { "key": "alert_still", "label": "Still", "group": "Alerts", "type": "bool", "default": "true", "hint": "A picture from the camera in the banner" },
     { "key": "alert_stay", "label": "Stay open", "group": "Alerts", "type": "number", "default": "60", "hint": "s after an alert if untouched, 0 stays" }
   ]
 }
