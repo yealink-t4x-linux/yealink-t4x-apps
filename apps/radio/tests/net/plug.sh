@@ -1,26 +1,30 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# The stand-in DVstick going in, in the folders the simulator is pointed at
-# (T48_SYS, T48_DEV): sysfs as the kernel lays it out for an FTDI FT-X adapter
-# (0403:6015) calling itself DVstick-33, and the device, fakeambe.py's terminal.
-#   plug.sh SIMDIR in|out
+# A stand-in device going in, in the folders the simulator is pointed at
+# (T48_SYS, T48_DEV): sysfs as the kernel lays it out for a USB serial
+# adapter, and the device, a stand-in's terminal. By default the DVstick
+# (fakeambe.py's): an FTDI FT-X (0403:6015) calling itself DVstick-33, as
+# ttyUSB0. With more arguments, another: the RadioFoundry radio's programming
+# cable (tools/rfradio's), a CH340 (1a86:7523), as ttyUSB1.
+#   plug.sh SIMDIR in|out [PTYDIR TTY VID PID PRODUCT DRIVER BUS]
 set -e
 S=$1/sys D=$1/dev
+PTYDIR=${3:-$1/ambe} TTY=${4:-ttyUSB0} VID=${5:-0403} PID=${6:-6015} PRODUCT=${7:-DVstick-33} DRIVER=${8:-ftdi_sio} BUS=${9:-1-1}
 case $2 in
 in)
-    mkdir -p "$S/class/tty" "$D" "$S/bus/usb-serial/drivers/ftdi_sio"
-    usb=$S/devices/usb1/1-1; port=$usb/1-1:1.0/ttyUSB0
+    mkdir -p "$S/class/tty" "$D" "$S/bus/usb-serial/drivers/$DRIVER"
+    usb=$S/devices/usb1/$BUS; port=$usb/$BUS:1.0/$TTY
     mkdir -p "$port"
-    echo 00 > "$usb/1-1:1.0/bInterfaceNumber"
-    printf '0403\n' > "$usb/idVendor"; printf '6015\n' > "$usb/idProduct"
-    printf 'FTDI\n' > "$usb/manufacturer"; printf 'DVstick-33\n' > "$usb/product"; printf 'FAKE0001\n' > "$usb/serial"
+    echo 00 > "$usb/$BUS:1.0/bInterfaceNumber"
+    printf '%s\n' "$VID" > "$usb/idVendor"; printf '%s\n' "$PID" > "$usb/idProduct"
+    printf 'FTDI\n' > "$usb/manufacturer"; printf '%s\n' "$PRODUCT" > "$usb/product"; printf 'FAKE%s\n' "$PID" > "$usb/serial"
     echo 16 > "$port/latency_timer"
-    ln -sfn "$(cd "$S/bus/usb-serial/drivers/ftdi_sio" && pwd)" "$port/driver"
-    mkdir -p "$S/class/tty/ttyUSB0"
-    ln -sfn "$(cd "$port" && pwd)" "$S/class/tty/ttyUSB0/device"
-    ln -sfn "$(cat "$1/ambe/pty")" "$D/ttyUSB0"
+    ln -sfn "$(cd "$S/bus/usb-serial/drivers/$DRIVER" && pwd)" "$port/driver"
+    mkdir -p "$S/class/tty/$TTY"
+    ln -sfn "$(cd "$port" && pwd)" "$S/class/tty/$TTY/device"
+    ln -sfn "$(cat "$PTYDIR/pty")" "$D/$TTY"
     ;;
 out)
-    rm -rf "$S/class/tty/ttyUSB0" "$D/ttyUSB0"
+    rm -rf "$S/class/tty/$TTY" "$D/$TTY"
     ;;
 esac

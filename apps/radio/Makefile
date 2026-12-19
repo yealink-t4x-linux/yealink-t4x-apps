@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 APP = radio
-SRC = radio.c ui.c svc.c net.c m17.c ysf.c dstar.c echolink.c allstar.c md5.c ambe.c vmod.c dmr.c codeplug.c audio.c ipc.c jw.c sha256.c
+SRC = radio.c ui.c svc.c net.c m17.c ysf.c dstar.c echolink.c allstar.c md5.c ambe.c vmod.c rfoundry.c rfppp.c dmr.c codeplug.c audio.c ipc.c jw.c sha256.c
 CFLAGS = -pthread
 LDLIBS = -lpthread
 # the code plug's schemas go in the app's folder, beside the program (schema/README.md)
@@ -176,7 +176,7 @@ check-schema:
 	@sed 's/@PORT@/62031/; s/@YSFPORT@/42000/; s/@AMBEPORT@/2460/' tests/net/codeplug-amb.json > $(O)/codeplug-amb.json
 	@sed 's/@PORT@/62031/; s/@DSXPORT@/30001/; s/@DSDPORT@/30051/' tests/net/codeplug-ds.json > $(O)/codeplug-ds.json
 	@sed 's/@PORT@/62031/; s/@SDRPORT@/8073/' tests/net/codeplug-sdr.json > $(O)/codeplug-sdr.json
-	@python3 tools/check-codeplug.py schema/example.json $(O)/codeplug-m17.json $(O)/codeplug-el.json $(O)/codeplug-el-proxy.json $(O)/codeplug-as.json $(O)/codeplug-ysf.json $(O)/codeplug-amb.json $(O)/codeplug-ds.json $(O)/codeplug-sdr.json; r=$$?; if [ $$r = 2 ]; then echo "check-schema: no jsonschema 4.18 or later, skipped"; elif [ $$r != 0 ]; then exit 1; fi
+	@python3 tools/check-codeplug.py schema/example.json $(O)/codeplug-m17.json $(O)/codeplug-el.json $(O)/codeplug-el-proxy.json $(O)/codeplug-as.json $(O)/codeplug-ysf.json $(O)/codeplug-amb.json $(O)/codeplug-ds.json $(O)/codeplug-sdr.json tests/net/codeplug-rf.json; r=$$?; if [ $$r = 2 ]; then echo "check-schema: no jsonschema 4.18 or later, skipped"; elif [ $$r != 0 ]; then exit 1; fi
 
 # codec modules: finding them, the Codec2 module against Codec2 here, and modules that go wrong
 $(O)/host/tests/test_vmod: tests/test_vmod.c vmod.c vmod.h jw.c jw.h $(O)/c2-host/libcodec2.a $(HOST_LIB)
@@ -185,8 +185,25 @@ $(O)/host/tests/test_vmod: tests/test_vmod.c vmod.c vmod.h jw.c jw.h $(O)/c2-hos
 test-vmod: $(O)/host/tests/test_vmod $(O)/codec2mod/host/radio.codec2/radio.codec2
 	$(O)/host/tests/test_vmod $(abspath $(O))/codec2mod/host/radio.codec2 $(C2)/raw/hts1a.raw
 
-check: test-dmr test-ysf test-dstar test-m17 test-echolink test-allstar test-codeplug test-vmod check-schema check-net
-check-net: $(O)/host/$(APP)/$(APP) $(O)/codec2mod/host/radio.codec2/radio.codec2 $(O)/host/tools/dmrmaster $(O)/host/tools/ysfrefl $(O)/host/tools/dsrefl $(O)/host/tools/m17refl $(O)/host/tools/elnode $(O)/host/tools/asnode
+# a RadioFoundry radio on its cable: ADPCM and checksums against their vectors, PPP end to end, and the link against the stand-in radio
+$(O)/host/tools/rfradio: tools/rfradio.c rfoundry.c rfoundry.h rfppp.c rfppp.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -O2 -g $(T48_FLAGS) -o $@ tools/rfradio.c rfoundry.c rfppp.c -lm -lutil
+# rfcheck: a RadioFoundry radio through the app's link alone, for a real radio (on the phone) or DM32EMU
+$(O)/host/tools/rfcheck: tools/rfcheck.c rfoundry.c rfoundry.h rfppp.c rfppp.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -O2 -g $(T48_FLAGS) -o $@ tools/rfcheck.c rfoundry.c rfppp.c -lm
+$(O)/arm/tools/rfcheck: tools/rfcheck.c rfoundry.c rfoundry.h rfppp.c rfppp.h
+	@mkdir -p $(@D)
+	$(ARM_CC) -O2 $(T48_FLAGS) -static -s -o $@ tools/rfcheck.c rfoundry.c rfppp.c -lm
+$(O)/host/tests/test_rfoundry: tests/test_rfoundry.c rfoundry.c rfoundry.h rfppp.c rfppp.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -O1 -g $(T48_FLAGS) -fsanitize=address,undefined -o $@ tests/test_rfoundry.c rfoundry.c rfppp.c -lm
+test-rfoundry: $(O)/host/tests/test_rfoundry $(O)/host/tools/rfradio
+	$(O)/host/tests/test_rfoundry $(O)/host/tools/rfradio
+
+check: test-dmr test-ysf test-dstar test-m17 test-echolink test-allstar test-codeplug test-vmod test-rfoundry check-schema check-net
+check-net: $(O)/host/$(APP)/$(APP) $(O)/codec2mod/host/radio.codec2/radio.codec2 $(O)/host/tools/rfradio $(O)/host/tools/dmrmaster $(O)/host/tools/ysfrefl $(O)/host/tools/dsrefl $(O)/host/tools/m17refl $(O)/host/tools/elnode $(O)/host/tools/asnode
 	sh tests/net/net-test.sh $(O) "$(SIM)" $(abspath $(O))/codec2mod/host/radio.codec2
 all: tools
 # the Codec2 module, for this PC, for the tests: M17 needs it
@@ -194,7 +211,7 @@ $(O)/codec2mod/host/radio.codec2/radio.codec2: FORCE
 	$(MAKE) -C ../radio.codec2 O=$(abspath $(O))/codec2mod $(abspath $(O))/codec2mod/host/radio.codec2/radio.codec2
 FORCE:
 
-.PHONY: test-vmod tools test-dmr test-ysf test-dstar test-m17 test-echolink test-allstar test-codeplug check-schema check-net
+.PHONY: test-vmod test-rfoundry tools test-dmr test-ysf test-dstar test-m17 test-echolink test-allstar test-codeplug check-schema check-net
 
 # the smoke test looks in an empty sysfs, not this PC's
 export T48_SYS = $(abspath $(O))/nosys

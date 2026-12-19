@@ -64,6 +64,7 @@
 #include "net.h"
 #include "svc.h"
 #include "t48.h"
+#include "rfoundry.h"
 #include "vmod.h"
 #include "ysf.h"
 
@@ -76,7 +77,7 @@
 #define CH_DEC ambe_dec_channel(&S.ambe)
 
 enum { P_IDLE, P_RX, P_KEYING, P_TX, P_ERROR };
-enum { SETUP_NONE, SETUP_DMR, SETUP_YSF, SETUP_DS, SETUP_M17, SETUP_EL, SETUP_AS, SETUP_SDR, SETUPS };
+enum { SETUP_NONE, SETUP_DMR, SETUP_YSF, SETUP_DS, SETUP_M17, SETUP_EL, SETUP_AS, SETUP_SDR, SETUP_RF, SETUPS };
 /* each setup: its device (and the module that speaks to its servers) and its mode */
 static const struct { const char *device, *server_module, *mode, *label; } setups[] = {
     {NULL, NULL, NULL, NULL},
@@ -87,6 +88,7 @@ static const struct { const char *device, *server_module, *mode, *label; } setup
     {"echolink-net", "echolink-net", "echolink", "EchoLink"},
     {"allstar-net", "allstar-net", "allstar", "AllStarLink"},
     {"sdr", "sdr", "sdr", "SDR receiver"},   /* servers: any whose module is an SDR service (server_fits) */
+    {"rfoundry", "", "rfoundry", "Radio Foundry radio"},   /* no server: a radio on its cable (rfoundry.h) */
 };
 static const char *ptt_names[] = {"idle", "rx", "keying", "tx", "error"};
 static const char *route_names[] = {"speaker", "handset", "headset"};
@@ -160,6 +162,11 @@ static struct {
     int nmods;
     struct vmod vm;
     long long vm_next;            /* when to start it (again) */
+    /* a RadioFoundry radio on its cable: the app as its control head (rfoundry.h) */
+    struct rf rf;
+    int rf_fd, rf_close_pending, port_for;   /* port_for: what the port asked for is for, 0 the vocoder, 1 the radio */
+    long long rf_next;            /* when to ask for its port (again) */
+    char rf_seen[96];             /* its channel last logged */
     /* GSM for EchoLink: made when EchoLink is chosen */
     gsm gsm_enc, gsm_dec;
     /* audio */
@@ -325,6 +332,13 @@ static int voc_encode(const int16_t *pcm)
     return ambe_encode(&S.ambe, CH_ENC, pcm);
 }
 static int is_sdr(void) { return S.selected == SETUP_SDR; }
+static int is_rf(void) { return S.selected == SETUP_RF; }
+/* the code plug's RadioFoundry radio: a device whose module is rfoundry */
+static struct cp_device *rf_device(void)
+{
+    for (int i = 0; i < S.cp.ndevices; i++) if (!strcmp(S.cp.devices[i].module, "rfoundry")) return &S.cp.devices[i];
+    return NULL;
+}
 
 /* a server the setup's device can speak to: for an SDR receiver, any of an SDR service */
 static int server_fits(int setup, const struct cp_server *s)
@@ -343,6 +357,7 @@ static const char *codec_missing_text(int setup)
 static int setup_available(int setup)
 {
     if (!setup_has_codec(setup)) return 0;   /* no vocoder for it */
+    if (setup == SETUP_RF) return rf_device() != NULL;
     for (int k = 0; k < S.cp.nservers; k++) if (server_fits(setup, &S.cp.servers[k])) return 1;
     if (setup == SETUP_SDR && (!S.cp.sdr_directory_set || S.cp.sdr_directory[0]))
         for (int i = 0; sdr_service_at(i); i++) if (sdr_service_at(i)->list) return 1;
@@ -385,6 +400,17 @@ static const char *tx_refusal(const char **text)
     if (!S.selected) { *text = "No radio"; return "device_lost"; }
     if (is_sdr()) { *text = "Receive only"; return "receive_only"; }
     if (!S.tx_enabled) { *text = "TX disabled"; return "tx_disabled"; }
+    if (is_rf() && S.rf.state == RF_UP && S.rf.view.have) {
+        /* what the radio can take: DMR over its cable; FM audio is not linked on a radio with a serial host port */
+        static char why[48];
+        if (!strcmp(S.rf.view.mode, "fm")) { *text = "FM audio stays on the radio"; return "receive_only"; }
+        if (strcmp(S.rf.view.mode, "dmr")) { *text = "Only DMR is linked"; return "receive_only"; }
+        if (strcmp(S.rf.view.tx_deny, "none") && S.rf.view.tx_deny[0]) {
+            snprintf(why, sizeof why, "The radio says no: %s", S.rf.view.tx_deny);
+            *text = why;
+            return "tx_denied";
+        }
+    }
     if ((uses_ambe() || uses_vmod()) && !voc_tx_ready()) { *text = "Vocoder missing"; return "vocoder_missing"; }
     if (is_el() && !S.gsm_enc) { *text = "Vocoder missing"; return "vocoder_missing"; }
     if (S.link != NET_UP) { *text = "Not linked"; return "link_down"; }
@@ -412,6 +438,40 @@ static void write_form(struct jw *w)
         jw_null(w);
     }
     jw_key(w, "fields"); jw_arr(w);
+
+    if (is_rf()) {
+        /* the radio: its channel, its frequency, and on DMR its talk target */
+        const struct rf_view *v = &S.rf.view;
+        jw_obj(w);
+        jw_kstr(w, "id", "server"); jw_kstr(w, "label", "Radio"); jw_kstr(w, "role", "channel"); jw_kstr(w, "type", "choice");
+        jw_kstr(w, "value", "radio"); jw_kstr(w, "value_label", S.rf.board[0] ? S.rf.board : "Radio Foundry radio");
+        jw_obj_end(w);
+        jw_obj(w);
+        jw_kstr(w, "id", "channel"); jw_kstr(w, "label", "Channel"); jw_kstr(w, "role", "channel"); jw_kstr(w, "type", "integer");
+        jw_kint(w, "min", 1); jw_kint(w, "max", v->zone_size > 0 ? v->zone_size : 1); jw_kint(w, "value", v->zone_pos + 1);
+        jw_kstr(w, "value_label", v->channel_name);
+        jw_obj_end(w);
+        jw_obj(w);
+        jw_kstr(w, "id", "frequency"); jw_kstr(w, "label", "Frequency"); jw_kstr(w, "role", "channel"); jw_kstr(w, "type", "frequency");
+        jw_kint(w, "value", v->rx_hz);
+        jw_obj_end(w);
+        if (!strcmp(v->mode, "dmr")) {
+            jw_obj(w);
+            jw_kstr(w, "id", "contact"); jw_kstr(w, "label", v->target_private ? "Private call" : "Talkgroup");
+            jw_kstr(w, "role", "destination"); jw_kstr(w, "type", "contact");
+            jw_key(w, "kinds"); jw_arr(w); jw_str(w, "group"); jw_str(w, "private"); jw_arr_end(w);
+            jw_kint(w, "min", 1); jw_kint(w, "max", 16777215);
+            jw_key(w, "value"); jw_obj(w);
+            jw_kstr(w, "kind", v->target_private ? "private" : "group");
+            jw_kint(w, "dmr_id", v->target_id);
+            if (v->target_name[0]) jw_kstr(w, "name", v->target_name);
+            else { contact_name(v->target_private ? CP_PRIVATE : CP_GROUP, v->target_id, name, sizeof name); jw_kstr(w, "name", name); }
+            jw_obj_end(w);
+            jw_obj_end(w);
+        }
+        jw_arr_end(w);
+        goto functions;
+    }
 
     jw_obj(w);
     jw_kstr(w, "id", "server"); jw_kstr(w, "label", "Server"); jw_kstr(w, "role", "channel"); jw_kstr(w, "type", "choice");
@@ -576,11 +636,30 @@ static void write_status(struct jw *w)
     jw_kint(w, "volume", S.volume); jw_kint(w, "volume_max", 15);
     jw_obj_end(w);
     if (uses_vmod()) jw_kstr(w, "vocoder", S.vm.state == VMOD_READY ? "ready" : S.vm.state == VMOD_STARTING || S.vm.state == VMOD_OPENING ? "starting" : "missing");   /* a codec module */
+    else if (is_rf()) jw_kstr(w, "vocoder", "ready");                             /* the radio's own */
     else if (is_el()) jw_kstr(w, "vocoder", S.gsm_enc ? "ready" : "missing");   /* GSM, in software */
     else if (is_as()) jw_kstr(w, "vocoder", "ready");                             /* G.711: no vocoder */
     else if (is_sdr()) jw_kstr(w, "vocoder", "ready");                            /* the receiver demodulates */
     else jw_kstr(w, "vocoder", S.ambe.state == AMBE_READY ? "ready" : S.ambe_fd >= 0 ? "starting" : "missing");
     jw_kint(w, "tx_timeout", S.cp.tx_timeout);
+    if (is_rf()) {
+        /* the radio, as its view says: what a control head shows */
+        const struct rf_view *v = &S.rf.view;
+        jw_key(w, "radio"); jw_obj(w);
+        jw_kstr(w, "board", S.rf.board); jw_kstr(w, "version", S.rf.version); jw_kint(w, "dmr_id", S.rf.dmr_id);
+        jw_kbool(w, "have", v->have && S.rf.state == RF_UP);
+        jw_kstr(w, "state", v->state); jw_kstr(w, "mode", v->mode); jw_kstr(w, "tx_deny", v->tx_deny);
+        jw_kint(w, "zone", v->zone_index + 1); jw_kint(w, "zones", v->zone_count); jw_kstr(w, "zone_name", v->zone_name);
+        jw_kint(w, "position", v->zone_pos + 1); jw_kint(w, "size", v->zone_size);
+        jw_kstr(w, "channel", v->channel_name); jw_kbool(w, "vfo", v->vfo);
+        jw_kint(w, "rx_hz", v->rx_hz); jw_kint(w, "tx_hz", v->tx_hz);
+        jw_kstr(w, "power", v->power_name); jw_kint(w, "squelch", v->squelch); jw_kbool(w, "monitor", v->monitor);
+        jw_kint(w, "rssi_dbm", v->rssi_dbm); jw_kint(w, "battery", v->battery_pct);
+        if (!strcmp(v->mode, "dmr")) {
+            jw_kint(w, "target", v->target_id); jw_kbool(w, "target_private", v->target_private); jw_kstr(w, "target_name", v->target_name);
+        }
+        jw_obj_end(w);
+    }
     if (is_sdr()) {
         pthread_mutex_lock(&S.sdr_lock);
         int have = S.sdr_have;
@@ -733,6 +812,37 @@ static void write_as_call(struct jw *w)
     jw_obj_end(w);
 }
 
+/* a call the radio heard: DMR with who and to whom, as its view says; FM just a signal on its channel */
+static void write_rf_call(struct jw *w)
+{
+    const struct rf_view *v = &S.rf.view;
+    char b[96], f[24];
+    int dmr = !strcmp(v->mode, "dmr");
+    rf_mhz(v->rx_hz, f, sizeof f);
+    jw_key(w, "items"); jw_arr(w);
+    jw_obj(w); jw_kstr(w, "role", "source"); jw_kstr(w, "label", "Caller");
+    jw_kstr(w, "value", S.rx.src_call[0] ? S.rx.src_call : dmr ? "DMR call" : "Signal"); jw_obj_end(w);
+    if (dmr && S.rx.src) snprintf(b, sizeof b, "DMR ID %u", S.rx.src);
+    else snprintf(b, sizeof b, "%s MHz", f);
+    jw_obj(w); jw_kstr(w, "role", "source_detail"); jw_kstr(w, "label", dmr ? "DMR ID" : "Frequency"); jw_kstr(w, "value", b); jw_obj_end(w);
+    jw_obj(w); jw_kstr(w, "role", "destination"); jw_kstr(w, "label", dmr ? "Talkgroup" : "Channel");
+    jw_kstr(w, "value", S.rx.dst_call[0] ? S.rx.dst_call : v->channel_name); jw_obj_end(w);
+    snprintf(b, sizeof b, "Heard by the radio on %s%s", v->channel_name, dmr ? "" : ": FM, on the radio's speaker");
+    jw_obj(w); jw_kstr(w, "role", "summary"); jw_kstr(w, "label", "Call"); jw_kstr(w, "value", b); jw_obj_end(w);
+    jw_obj(w); jw_kstr(w, "role", "detail"); jw_kstr(w, "label", "Channel"); jw_kstr(w, "value", v->channel_name); jw_obj_end(w);
+    snprintf(b, sizeof b, "%s MHz", f);
+    jw_obj(w); jw_kstr(w, "role", "detail"); jw_kstr(w, "label", "Frequency"); jw_kstr(w, "value", b); jw_obj_end(w);
+    jw_arr_end(w);
+    if (dmr && S.rx.dst) {
+        jw_key(w, "reply"); jw_obj(w);
+        jw_key(w, "contact"); jw_obj(w);
+        jw_kstr(w, "kind", S.rx.priv ? "private" : "group");
+        jw_kint(w, "dmr_id", S.rx.priv ? S.rx.src : S.rx.dst);
+        jw_obj_end(w);
+        jw_obj_end(w);
+    }
+}
+
 static void write_call(struct jw *w, const char *state)
 {
     char src[48], dst[48], b[64];
@@ -753,6 +863,7 @@ static void write_call(struct jw *w, const char *state)
     if (is_ds()) { write_ds_call(w); jw_obj_end(w); return; }
     if (is_el()) { write_el_call(w); jw_obj_end(w); return; }
     if (is_as()) { write_as_call(w); jw_obj_end(w); return; }
+    if (is_rf()) { write_rf_call(w); jw_obj_end(w); return; }
     contact_name(CP_PRIVATE, S.rx.src, src, sizeof src);
     if (S.rx.priv) {
         if (S.rx.dst == S.cp.dmr_id) snprintf(dst, sizeof dst, "You");
@@ -1245,8 +1356,20 @@ static void ds_connect(struct cp_server *s)
     dsnet_start(&S.ds, &c, now_us());
 }
 
+static void rf_close(void)
+{
+    if (S.rf_fd >= 0) {
+        rf_stop(&S.rf);
+        close(S.rf_fd);
+        S.rf_fd = -1;
+    }
+    S.rf.state = RF_CLOSED;
+    S.rf_close_pending = 0;
+}
+
 static void link_stop(void)
 {
+    rf_close();
     sdr_end();
     S.sdr_retry_at = 0;
     net_stop(&S.net);
@@ -1259,6 +1382,17 @@ static void link_stop(void)
 
 static void net_connect(void)
 {
+    if (is_rf()) {
+        /* the radio on its cable: the others' links down, its own afresh (rf_want asks for the port) */
+        link_stop();
+        S.rf_next = 0;
+        S.link = NET_CONNECTING;
+        snprintf(S.link_code, sizeof S.link_code, "rfoundry.connecting");
+        snprintf(S.link_text, sizeof S.link_text, "Looking for the radio");
+        S.status_dirty = 1;
+        return;
+    }
+    rf_close();
     struct cp_server *s = find_server(S.server);
     struct net_cfg c;
     memset(&c, 0, sizeof c);
@@ -1609,6 +1743,114 @@ static void tx_confirmed(void)
     S.status_dirty = 1;
 }
 
+/* ---------- a RadioFoundry radio ---------- */
+
+/* the call being heard, from the radio's view: who, to whom (DMR), or the channel (FM) */
+static int rf_call_fill(void)
+{
+    const struct rf_view *v = &S.rf.view;
+    char src[sizeof S.rx.src_call], dst[sizeof S.rx.dst_call];
+    unsigned was = S.rx.src;
+    if (!strcmp(v->mode, "dmr") && v->call_have) {
+        S.rx.src = v->call_src;
+        S.rx.dst = v->call_dst;
+        S.rx.priv = !v->call_group;
+        if (v->call_src_name[0]) snprintf(src, sizeof src, "%s", v->call_src_name);
+        else snprintf(src, sizeof src, "%u", v->call_src);
+        if (v->call_dst_name[0]) snprintf(dst, sizeof dst, "%s", v->call_dst_name);
+        else snprintf(dst, sizeof dst, "%s%u", S.rx.priv ? "" : "TG ", v->call_dst);
+    } else {
+        snprintf(src, sizeof src, "%s", strcmp(v->mode, "dmr") ? "Signal" : "");
+        snprintf(dst, sizeof dst, "%s", v->channel_name);
+    }
+    int changed = was != S.rx.src || strcmp(src, S.rx.src_call) || strcmp(dst, S.rx.dst_call);
+    snprintf(S.rx.src_call, sizeof S.rx.src_call, "%s", src);
+    snprintf(S.rx.dst_call, sizeof S.rx.dst_call, "%s", dst);
+    return changed;
+}
+
+static void on_rf_cos(void *ctx, int on)
+{
+    (void)ctx;
+    long long now = now_us();
+    if (!on) { if (is_rf()) rx_end(); return; }
+    if (S.ptt == P_KEYING || S.ptt == P_TX || S.paused || !is_rf()) return;
+    rx_end();
+    memset(&S.rx, 0, sizeof S.rx);
+    S.rx.active = 1;
+    S.rx.id = ++S.next_call_id;
+    S.rx.start = S.rx.last = now;
+    S.rx.audio = 1;
+    rf_call_fill();
+    play_flush();
+    send_call("start");
+    logf_("call %d: heard on %s", S.rx.id, S.rf.view.channel_name);
+    S.status_dirty = 1;
+}
+
+static void on_rf_pcm(void *ctx, const int16_t *pcm, int n)
+{
+    (void)ctx;
+    if (!S.rx.active || S.paused || S.ptt == P_KEYING || S.ptt == P_TX) return;
+    S.rx.last = now_us();
+    play_push(pcm, n);
+}
+
+static void on_rf_view(void *ctx)
+{
+    (void)ctx;
+    const struct rf_view *v = &S.rf.view;
+    char seen[sizeof S.rf_seen], f[24];
+    rf_mhz(v->rx_hz, f, sizeof f);
+    if (!strcmp(v->mode, "dmr")) snprintf(seen, sizeof seen, "%s, %s MHz dmr to %s%u", v->channel_name, f, v->target_private ? "private " : "", v->target_id);
+    else snprintf(seen, sizeof seen, "%s, %s MHz %s", v->channel_name, f, v->mode);
+    if (v->have && (strcmp(v->mode, "dmr") || v->target_fresh) && strcmp(seen, S.rf_seen)) {   /* a DMR channel once its talk target is read */
+        snprintf(S.rf_seen, sizeof S.rf_seen, "%s", seen);
+        logf_("rfoundry: %s", seen);
+        S.form_dirty = 1;
+    }
+    if (S.rx.active && rf_call_fill()) {
+        send_call("update");
+        if (S.rx.src) logf_("call %d: %s to %s", S.rx.id, S.rx.src_call, S.rx.dst_call);
+    }
+    S.status_dirty = 1;
+}
+
+static void on_rf_link(void *ctx, enum rf_state st, const char *why)
+{
+    (void)ctx;
+    if (st == RF_PROBING || st == RF_PPP) {
+        on_link(NULL, NET_CONNECTING, "rfoundry.connecting", st == RF_PROBING ? "Asking the radio" : "Linking to the radio");
+    } else if (st == RF_UP) {
+        logf_("rfoundry: %s %s, DMR ID %u, at %s", S.rf.board, S.rf.version, S.rf.dmr_id, why);
+        on_link(NULL, NET_UP, NULL, NULL);
+    } else if (st == RF_FAILED) {
+        logf_("rfoundry: %s", why);
+        if (S.rx.active) rx_end();
+        S.rf_close_pending = 1;   /* closed from the loop, not from inside the link's own read */
+        S.rf_next = now_us() + 3000000;
+        on_link(NULL, NET_DOWN, "rfoundry.failed", why);
+    }
+}
+
+/* the radio's port, when it is wanted and not open */
+static void rf_want(long long now)
+{
+    if (!is_rf() || S.paused || S.rf_fd >= 0 || S.port_pending || now < S.rf_next) return;
+    struct cp_device *d = rf_device();
+    if (!d) {
+        S.rf_next = now + 3600 * 1000000LL;
+        on_link(NULL, NET_DOWN, "not_configured", "No radio in the code plug");
+        return;
+    }
+    char b[256];
+    snprintf(b, sizeof b, "{\"type\":\"port_open\",\"vid\":%u,\"pid\":%u,\"product\":\"%s\"}\n", d->vid, d->pid, d->product);
+    host_send(b);
+    S.port_pending = 1;
+    S.port_for = 1;
+    S.rf_next = now + 5000000;
+}
+
 /* EchoLink: four GSM frames make a packet; what is left at the end is made up with silence */
 static void el_send(void)
 {
@@ -1743,6 +1985,7 @@ static void ds_send(const uint8_t *ambe, int last)
 
 static void tx_terminate(void)
 {
+    if (is_rf()) { rf_send(&S.rf, NULL); return; }   /* keyup 0: the radio unkeys */
     if (is_m17()) { m17_send_last(); return; }
     if (is_el()) { el_send_last(); return; }
     if (is_as()) { asnet_unkey(&S.as, now_us()); return; }   /* RADIO_UNKEY */
@@ -1865,6 +2108,20 @@ static void tx_tick(long long now)
     }
     cap_tick();
     long long due = (now - S.tx.t0) / 20000 + 1;
+    if (is_rf()) {
+        /* the radio's own vocoder: speech as ADPCM over its cable, a frame each 20 ms, with keyup */
+        for (int k = 0; S.tx.taken < due && k < 4; k++) {
+            int16_t pcm[RF_SAMPLES];
+            cap_frame(pcm);
+            if (cap_level() > S.tx.peak) S.tx.peak = cap_level();
+            if (cap_peak() > S.tx.meter) S.tx.meter = cap_peak();
+            S.tx.taken++;
+            if (rf_send(&S.rf, pcm) < 0) { tx_force_end("link_lost", "Radio not linked"); return; }
+            S.tx.bursts++;
+            tx_confirmed();
+        }
+        return;
+    }
     if (is_as()) {
         /* G.711: a frame each 20 ms, each its own packet; RADIO_KEY before the first */
         for (int k = 0; S.tx.taken < due && k < 4; k++) {
@@ -2043,6 +2300,7 @@ static void codec_want(long long now)
     snprintf(b, sizeof b, "{\"type\":\"port_open\",\"vid\":%u,\"pid\":%u,\"product\":\"%s\"}\n", d->vid, d->pid, d->product);
     host_send(b);
     S.port_pending = 1;
+    S.port_for = 0;
 }
 
 /* ---------- selecting and changing ---------- */
@@ -2050,7 +2308,7 @@ static void codec_want(long long now)
 static int setup_of_mode(const char *mode)
 {
     return !strcmp(mode, "m17") ? SETUP_M17 : !strcmp(mode, "dmr") ? SETUP_DMR : !strcmp(mode, "ysf") ? SETUP_YSF : !strcmp(mode, "dstar") ? SETUP_DS : !strcmp(mode, "sdr") ? SETUP_SDR : !strcmp(mode, "echolink") ? SETUP_EL
-         : !strcmp(mode, "allstar") ? SETUP_AS : SETUP_NONE;
+         : !strcmp(mode, "allstar") ? SETUP_AS : !strcmp(mode, "rfoundry") ? SETUP_RF : SETUP_NONE;
 }
 
 /* a server the setup's device can use */
@@ -2235,7 +2493,7 @@ static void list_items(long long seq, const char *src, int offset, int count)
     if (!strcmp(src, "setups")) {
         /* the one last used is "preferred": a UI starts with it */
         struct cp_memory *last = cp_memory_number(&S.cp, S.cp.memory);
-        int pref = last ? setup_of_mode(last->mode) : SETUP_DMR;
+        int pref = last ? setup_of_mode(last->mode) : rf_device() ? SETUP_RF : SETUP_DMR;   /* a radio in the code plug: it first */
         /* one with no vocoder is listed, not available, and not where a UI starts */
         if (!setup_has_codec(pref)) pref = SETUP_DMR;
         total = SETUPS - 1;
@@ -2245,7 +2503,7 @@ static void list_items(long long seq, const char *src, int offset, int count)
             jw_kstr(&w, "device", setups[setup].device); jw_kstr(&w, "mode", setups[setup].mode); jw_kstr(&w, "label", setups[setup].label);
             jw_kbool(&w, "available", avail);
             if (!avail && !setup_has_codec(setup)) { jw_kstr(&w, "code", "vocoder_missing"); jw_kstr(&w, "text", codec_missing_text(setup)); }
-            else if (!avail) { jw_kstr(&w, "code", "not_configured"); jw_kstr(&w, "text", "No server in the code plug"); }
+            else if (!avail) { jw_kstr(&w, "code", "not_configured"); jw_kstr(&w, "text", setup == SETUP_RF ? "No radio in the code plug" : "No server in the code plug"); }
             jw_kbool(&w, "preferred", setup == pref);
             jw_kbool(&w, "active", setup == S.selected);
             jw_obj_end(&w);
@@ -2474,6 +2732,39 @@ static int read_contact(const char *v, const char *e, int *kind, uint32_t *id)
     return 1;
 }
 
+/* a change to the radio: what it does shows in its next view */
+static void rf_set(long long seq, const char *field, const char *v, const char *e)
+{
+    const struct rf_view *rv = &S.rf.view;
+    double d = 0;
+    int r = -1;
+    if (S.rf.state != RF_UP) { nak(seq, "link_down", "Radio not linked"); return; }
+    if (!strcmp(field, "contact")) {
+        int kind;
+        uint32_t id;
+        if (!read_contact(v, e, &kind, &id) || id < 1 || id > 16777215) { nak(seq, "invalid_value", "1 to 16777215"); return; }
+        if (strcmp(rv->mode, "dmr")) { nak(seq, "unsupported", "Not a DMR channel"); return; }
+        r = rf_radio32(&S.rf, RF_OP_DMR_TARGET, id | (kind == CP_PRIVATE ? 1u << 24 : 0));
+    } else if (!strcmp(field, "frequency")) {
+        if (!t48_json_num(v, e, &d) || d < 30e6 || d > 1000e6) { nak(seq, "invalid_value", "30 to 1000 MHz"); return; }
+        r = rf_radio32(&S.rf, RF_OP_VFO_SET, (uint32_t)llround(d));
+    } else if (!strcmp(field, "zone")) {
+        int n = rv->zone_count > 0 ? rv->zone_count : 1;
+        if (!t48_json_num(v, e, &d)) { nak(seq, "invalid_value", "A step"); return; }
+        r = rf_radio16(&S.rf, RF_OP_ZONE, (unsigned)(((rv->zone_index + (int)d) % n + n) % n));
+    } else if (!strcmp(field, "power") || !strcmp(field, "squelch")) {
+        if (!t48_json_num(v, e, &d)) { nak(seq, "invalid_value", "A step"); return; }
+        r = rf_radio8(&S.rf, !strcmp(field, "power") ? RF_OP_POWER : RF_OP_SQUELCH, d < 0 ? -1 : 1);
+    } else if (!strcmp(field, "monitor")) {
+        r = rf_radio8(&S.rf, RF_OP_MONITOR, t48_json_true(v, e));
+    } else {
+        nak(seq, "not_found", "No such field");
+        return;
+    }
+    if (r < 0) { nak(seq, "busy", "Try again"); return; }
+    ack(seq);
+}
+
 static void ui_message(char *line, size_t len)
 {
     const char *e = line + len;
@@ -2513,10 +2804,17 @@ static void ui_message(char *line, size_t len)
         if (!setup || strcmp(dev, setups[setup].device)) { nak(seq, "not_found", "No such setup"); return; }
         int avail = setup_available(setup);
         if (!avail && !setup_has_codec(setup)) { nak(seq, "vocoder_missing", codec_missing_text(setup)); return; }
-        if (!avail) { nak(seq, "not_configured", "No server for it in the code plug"); return; }
+        if (!avail) { nak(seq, "not_configured", setup == SETUP_RF ? "No radio in the code plug" : "No server for it in the code plug"); return; }
         ack(seq);
         if (S.selected != setup) select_setup(setup, NULL);
         send_state();
+    } else if (!strcmp(type, "recall") && is_rf()) {
+        /* a channel number: its position in the radio's zone, from 1 as the radio shows it */
+        if (busy_tx(seq)) return;
+        long long n = jr_int_or(line, e, "number", -1);
+        if (n < 1 || (S.rf.view.zone_size > 0 && n > S.rf.view.zone_size)) { nak(seq, "not_found", "No such channel in this zone"); return; }
+        if (rf_radio16(&S.rf, RF_OP_ZONE_POS, (unsigned)(n - 1)) < 0) { nak(seq, "link_down", "Radio not linked"); return; }
+        ack(seq);
     } else if (!strcmp(type, "recall")) {
         if (busy_tx(seq)) return;
         struct cp_memory *m = cp_memory_number(&S.cp, (int)jr_int_or(line, e, "number", -1));
@@ -2530,6 +2828,11 @@ static void ui_message(char *line, size_t len)
         S.revision++;
         if (was != S.selected) send_state();   /* another setup: everything changes */
         else send_form();
+    } else if (!strcmp(type, "step") && is_rf()) {
+        if (busy_tx(seq)) return;
+        int delta = (int)jr_int_or(line, e, "delta", 1);
+        if (rf_radio8(&S.rf, RF_OP_CHANNEL_STEP, delta < 0 ? -1 : 1) < 0) { nak(seq, "link_down", "Radio not linked"); return; }
+        ack(seq);
     } else if (!strcmp(type, "step")) {
         if (busy_tx(seq)) return;
         int delta = (int)jr_int_or(line, e, "delta", 1);
@@ -2552,6 +2855,7 @@ static void ui_message(char *line, size_t len)
         jr_str(line, e, "field", field, sizeof field);
         const char *v = t48_json_get(line, e, "value");
         if (busy_tx(seq)) return;
+        if (is_rf()) { rf_set(seq, field, v, e); return; }   /* the radio's own: no revision of ours to match */
         if (jr_int_or(line, e, "revision", -1) != S.revision) { nak(seq, "stale_revision", "Settings have changed"); return; }
         if (!strcmp(field, "server")) {
             char id[CP_ID];
@@ -2783,7 +3087,23 @@ static void host_message(char *line, size_t len)
     const char *e = line + len;
     char type[24];
     if (!jr_str(line, e, "type", type, sizeof type)) return;
-    if (!strcmp(type, "port")) {
+    if (!strcmp(type, "port") && S.port_for == 1) {
+        /* the radio's cable */
+        int fd = ipc_take_fd(&S.host);
+        S.port_pending = 0;
+        S.port_for = 0;
+        if (jr_bool_or(line, e, "ok", 0) && fd >= 0 && is_rf() && S.rf_fd < 0) {
+            S.rf_fd = fd;
+            S.rf.on_link = on_rf_link; S.rf.on_view = on_rf_view; S.rf.on_pcm = on_rf_pcm; S.rf.on_cos = on_rf_cos; S.rf.ctx = NULL;
+            rf_start(&S.rf, fd, now_us() / 1000);
+            logf_("rfoundry: the radio's cable is open");
+        } else {
+            if (fd >= 0) close(fd);
+            if (is_rf() && S.link != NET_DOWN) on_link(NULL, NET_DOWN, "rfoundry.unplugged", "Radio not plugged in");
+            S.rf_next = now_us() + 3000000;
+        }
+        S.status_dirty = 1;
+    } else if (!strcmp(type, "port")) {
         int fd = ipc_take_fd(&S.host);
         S.port_pending = 0;
         if (jr_bool_or(line, e, "ok", 0) && fd >= 0) {
@@ -2798,6 +3118,7 @@ static void host_message(char *line, size_t len)
         S.status_dirty = 1;
     } else if (!strcmp(type, "ports_changed")) {
         S.port_next = 0;
+        if (S.rf_fd < 0) S.rf_next = 0;
     } else if (!strcmp(type, "pause")) {
         tx_force_end("session_ended", "Radio paused");
         rx_end();
@@ -2827,6 +3148,8 @@ int svc_main(int ui_fd, int host_fd, const char *codeplug_path)
     S.ambe_fd = -1;
     S.ambe.fd = -1;
     S.ambe.on_pcm = on_pcm;
+    S.rf_fd = -1;
+    rf_init(&S.rf);
     S.ambe.on_bits = on_bits;
     S.ambe.on_state = on_ambe_state;
     S.vm.on_pcm = on_vm_pcm;
@@ -2853,7 +3176,7 @@ int svc_main(int ui_fd, int host_fd, const char *codeplug_path)
     pthread_mutex_init(&S.dir.lock, NULL);
     sdr_state_init(&S.sdr_st);
     sdr_tuner_init(&S.sdr_t);
-    http_ua("t48s-radio/0.9");
+    http_ua("t48s-radio/0.10");
     if (pipe2(S.sdr_pipe, O_CLOEXEC | O_NONBLOCK) < 0) S.sdr_pipe[0] = S.sdr_pipe[1] = -1;
     dsnet_init(&S.ds);
     S.ds.on_link = on_link;
@@ -2878,8 +3201,8 @@ int svc_main(int ui_fd, int host_fd, const char *codeplug_path)
     volume_tell();
 
     for (;;) {
-        struct pollfd p[10 + ELNET_FDS + ASNET_FDS];
-        int n = 0, ni = -1, yi = -1, di = -1, qi = -1, mi = -1, ai = -1, vi = -1, wi = -1, ei, en, si, sn;
+        struct pollfd p[11 + ELNET_FDS + ASNET_FDS];
+        int n = 0, ni = -1, yi = -1, di = -1, qi = -1, mi = -1, ai = -1, vi = -1, ri = -1, wi = -1, ei, en, si, sn;
         p[n++] = (struct pollfd){S.ui.fd, POLLIN, 0};
         p[n++] = (struct pollfd){S.host.fd, POLLIN, 0};
         if (net_fd(&S.net) >= 0) { ni = n; p[n++] = (struct pollfd){net_fd(&S.net), POLLIN, 0}; }
@@ -2889,6 +3212,7 @@ int svc_main(int ui_fd, int host_fd, const char *codeplug_path)
         if (m17net_fd(&S.m17) >= 0) { mi = n; p[n++] = (struct pollfd){m17net_fd(&S.m17), POLLIN, 0}; }
         if (S.ambe_fd >= 0) { ai = n; p[n++] = (struct pollfd){S.ambe_fd, POLLIN, 0}; }
         if (S.vm.fd >= 0) { vi = n; p[n++] = (struct pollfd){S.vm.fd, POLLIN, 0}; }
+        if (S.rf_fd >= 0) { ri = n; p[n++] = (struct pollfd){S.rf_fd, POLLIN, 0}; }
         if (S.cp_watch >= 0) { wi = n; p[n++] = (struct pollfd){S.cp_watch, POLLIN, 0}; }
         ei = n;
         en = elnet_poll(&S.el, p + n);
@@ -2896,7 +3220,7 @@ int svc_main(int ui_fd, int host_fd, const char *codeplug_path)
         si = n;
         sn = asnet_poll(&S.as, p + n);
         n += sn;
-        int busy = S.ptt == P_KEYING || S.ptt == P_TX || S.rx.active || play_active();
+        int busy = S.ptt == P_KEYING || S.ptt == P_TX || S.rx.active || play_active() || (S.rf_fd >= 0 && S.rf.state != RF_UP);
         poll(p, (nfds_t)n, busy ? 5 : 100);
         long long now = now_us();
 
@@ -2941,6 +3265,10 @@ int svc_main(int ui_fd, int host_fd, const char *codeplug_path)
         if (S.ambe_fd >= 0) ambe_tick(&S.ambe, now);
         if (vi >= 0 && (p[vi].revents & (POLLIN | POLLHUP | POLLERR)) && S.vm.fd >= 0) vmod_read(&S.vm, now);
         vmod_tick(&S.vm, now);
+        if (ri >= 0 && (p[ri].revents & (POLLIN | POLLHUP | POLLERR)) && S.rf_fd >= 0) rf_read(&S.rf, now / 1000);
+        if (S.rf_fd >= 0) rf_tick(&S.rf, now / 1000);
+        if (S.rf_close_pending) rf_close();
+        rf_want(now);
         codec_want(now);
         tx_tick(now);
         if (wi >= 0 && (p[wi].revents & POLLIN)) codeplug_events();
@@ -2968,6 +3296,7 @@ int svc_main(int ui_fd, int host_fd, const char *codeplug_path)
         elnet_tick(&S.el, now_us());
     }
     vmod_stop(&S.vm);
+    rf_close();
     if (S.gsm_enc) gsm_destroy(S.gsm_enc);
     if (S.gsm_dec) gsm_destroy(S.gsm_dec);
     if (S.ambe_fd >= 0) close(S.ambe_fd);

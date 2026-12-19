@@ -1,0 +1,83 @@
+# A RadioFoundry radio as Radio's control head
+
+Radio can drive a radio running [RadioFoundry](https://github.com/RadioFoundry/RadioFoundry) firmware, plugged into
+the phone by its programming cable. The radio does the RF, its modes and its vocoder; the phone is its control head.
+The first target is the **DM-32UV**, whose only computer link is that cable (a USB serial adapter at 115200 baud).
+
+| | DMR | FM |
+|---|---|---|
+| Choose a channel, a zone, the VFO | yes | yes |
+| Talk target (talkgroup or private call) | yes | |
+| Power, squelch, monitor, signal, battery | yes | yes |
+| Hear what the radio hears, on the phone | yes | no: on the radio's speaker |
+| Talk through the radio (Mute) | yes, to the channel's talk target | no |
+
+FM audio is not linked over the cable on a DM-32UV: RadioFoundry has not built FM audio for its chip
+(the HR_C7000), and the radio refuses FM from the cable. Radio says so ("FM audio stays on the radio") and refuses
+PTT on FM. Audio needs RadioFoundry's USRP over ADPCM ([pull request 1402](https://github.com/RadioFoundry/RadioFoundry/pull/1402));
+a radio without it is still controlled, and heard on its own speaker.
+
+## The code plug
+
+The radio is a device whose module is `rfoundry`, found by its cable's USB ids, as the DVstick is:
+
+```json
+{ "id": "radio", "name": "DM-32UV", "module": "rfoundry", "connection": { "type": "usb", "vid": 6790, "pid": 29987 } }
+```
+
+6790:29987 is a CH340 (1a86:7523), the usual DM-32UV cable; an FTDI or CP210x cable has its own ids, and `product`
+narrows it to part of the adapter's name. The radio needs a DMR ID in its own codeplug: without one it gives no
+addresses on its link (RadioFoundry's ppp.md 3), and Radio says "the radio has no DMR ID". With a radio in the code
+plug and no channel used before, Radio starts on it.
+
+## On the phone
+
+| Key | |
+|---|---|
+| Up, Down | the radio's previous or next channel (in the VFO, its frequency by a step) |
+| Left, Right | the previous or next zone |
+| digits, then # | that channel in the zone, as the radio numbers them |
+| digits with * as the point, then # | the VFO: `145*525#` is 145.525 MHz |
+| OK | the talkgroup screen (DMR), as for DMR over IP |
+| Mute | talk (DMR) |
+| Menu | power, squelch, monitor; Reconnect links again |
+
+## How it works
+
+Everything is in the app, over the serial port the shell hands it (`rfoundry.c`, `rfppp.c`), written from
+RadioFoundry's specifications:
+
+1. **The debug link on the cable** (debuglink.md): VERSION, so Radio knows it is a RadioFoundry radio and which.
+2. **PPP on the same cable** (ppp.md: RFC 1662 framing, LCP, IPCP). The radio is 12.*DMR ID*, the phone 13.*DMR ID*.
+   No kernel PPP: the phone's kernel has none, and an app could not use it.
+3. **The debug link over UDP 3334**: the radio's view (GET_VIEW: the core section once a second, less while audio
+   flows; its talk target, the call heard, the battery) and its requests (RADIO: channel, zone, VFO, power, squelch,
+   monitor, talk target). Over UDP it is the serial port's byte stream: a reply longer than 512 bytes comes in more
+   than one datagram. Nothing is asked while the phone transmits: the radio answers nothing then.
+4. **USRP over UDP** (usb-audio.md 9.1, usrp-adpcm.md 5): what the radio hears, as IMA ADPCM frames with keyup while
+   it hears it; the phone's speech, as ADPCM frames with keyup, keys it.
+
+The link to the radio is checked as the DVstick's is: a radio that stops answering, hangs up or is unplugged is
+shown, and Radio links again when it comes back.
+
+## Testing
+
+- `make check` runs `tests/test_rfoundry.c`: the ADPCM frame against usrp-adpcm.md's test vectors, the checksums,
+  PPP end to end, and the link against **the stand-in radio** (`tools/rfradio`), a DM-32UV on a pseudo-terminal
+  answering as RadioFoundry's specifications say. The simulator scripts `tests/net/rfoundry.script` and
+  `rfoundry-t46.script` run the app with it: channels, zones, VFO, talk target, a call heard, talking (the stand-in
+  checks what it gets), FM refused, the radio hanging up.
+- **The real firmware, in [DM32EMU](https://github.com/SarahRoseLives/DM32EMU)**: an emulator of the DM-32UV that
+  runs RadioFoundry's image, its programming cable a terminal. Not part of `make check`, as it needs both:
+
+  ```
+  make BOARD=dm32                     # in RadioFoundry (its C-SKY toolchain image: tools/docker/csky-toolchain/run.sh)
+  dm32emu build/dm32/rfoundry_dm32.bin --uart-pty --steps 1000000000000     # prints: uart pty: /dev/pts/N
+  tools/rfemu_setid.py /dev/pts/N setid 2345678     # a DMR ID, on the radio, as its owner would set one
+  RFEMU_PTY=/dev/pts/N ONLY=rfoundry-emu make check-net
+  ```
+
+  The emulator has no DMR vocoder (its codec comes from a radio's own backup), so it checks everything but DMR
+  speech: the link, the view, the requests, USRP framing (its `usrp` view section counts our frames), FM refused.
+- **`tools/rfcheck PORT [STEP...]`**, built for the phone too (`build/arm/tools/rfcheck`): the link alone, printing
+  what the radio says and does, for a real radio on the phone's USB socket, the emulator or the stand-in.

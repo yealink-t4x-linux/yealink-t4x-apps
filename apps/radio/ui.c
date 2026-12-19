@@ -21,6 +21,7 @@
  * phone (2 is A, again B, again C), and the service connects again on it.
  * Like a talkgroup typed in DMR, it is a change to the memory until saved
  * (Menu, Save to memory). */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -44,7 +45,7 @@
 
 enum screen { SC_MAIN, SC_SERVERS, SC_MEMORIES, SC_LASTHEARD, SC_TALKGROUP, SC_MENU, SC_SETUPS, SC_MODULE, SC_WATERFALL, SC_BANDS, SC_FREQ };
 enum action { A_NONE, A_MEMORY, A_MODE, A_TALKGROUP, A_LASTHEARD, A_MENU, A_REPLY, A_BACK, A_USE, A_SET, A_KIND, A_MODULE, A_CONTACT,
-              A_CLEAR, A_SERVERS, A_WATERFALL, A_REFRESH, A_ROW };
+              A_CLEAR, A_SERVERS, A_WATERFALL, A_REFRESH, A_RF_ZONE, A_ROW };
 /* an SDR receiver's own, apart from the rows' numbers */
 enum { A_SDR = 100000, A_SDR_SAVE, A_SDR_FREQ };
 
@@ -118,6 +119,13 @@ static struct {
     long long hold_next;
     t48_kbd kbd;
     int soft_page;
+    /* a RadioFoundry radio: what its view says, from the service's status */
+    struct {
+        int have, zone, zones, position, size, vfo, squelch, monitor, rssi, battery, target_private;
+        unsigned target, dmr_id;
+        long long rx_hz, tx_hz;
+        char board[32], version[48], state[12], mode[8], zone_name[32], channel[32], power[16], target_name[32];
+    } rf;
 } U;
 
 static const t48_theme *th(void) { return t48_theme_now(); }
@@ -158,6 +166,10 @@ static int ds(void) { return !strcmp(U.mode, "dstar"); }
 static int sdr(void) { return !strcmp(U.mode, "sdr"); }
 static int el(void) { return !strcmp(U.mode, "echolink"); }
 static int as(void) { return !strcmp(U.mode, "allstar"); }
+static int rf(void) { return !strcmp(U.mode, "rfoundry"); }
+static int rf_dmr(void) { return rf() && !strcmp(U.rf.mode, "dmr"); }
+static void req_set_num(const char *field, long long v) { REQ("set"); jw_kint(&w_, "revision", U.revision); jw_kstr(&w_, "field", field); jw_kint(&w_, "value", v); SEND(); }
+static void req_set_bool(const char *field, int v) { REQ("set"); jw_kint(&w_, "revision", U.revision); jw_kstr(&w_, "field", field); jw_kbool(&w_, "value", v); SEND(); }
 static int node_mode(void) { return el() || as(); }     /* a node, connected to: EchoLink, AllStarLink */
 static int by_call(void) { return m17() || node_mode(); }   /* a destination chosen from callsign contacts */
 static void req_set_module(const char *mod) { REQ("set"); jw_kint(&w_, "revision", U.revision); jw_kstr(&w_, "field", "module"); jw_kstr(&w_, "value", mod); SEND(); }
@@ -284,6 +296,27 @@ static void read_status(const char *st, const char *e)
     U.sig_power = (int)jr_int_or(sig, e, "power_db", 0);
     U.sig_noise = (int)jr_int_or(sig, e, "noise_db", 0);
     U.tx_db = (int)jr_int_or(st, e, "tx_level_db", -90);
+    const char *rr = t48_json_get(st, e, "radio");
+    U.rf.have = rr && jr_bool_or(rr, e, "have", 0);
+    if (rr) {
+        jr_str(rr, e, "board", U.rf.board, sizeof U.rf.board);
+        jr_str(rr, e, "version", U.rf.version, sizeof U.rf.version);
+        jr_str(rr, e, "state", U.rf.state, sizeof U.rf.state);
+        jr_str(rr, e, "mode", U.rf.mode, sizeof U.rf.mode);
+        jr_str(rr, e, "zone_name", U.rf.zone_name, sizeof U.rf.zone_name);
+        jr_str(rr, e, "channel", U.rf.channel, sizeof U.rf.channel);
+        jr_str(rr, e, "power", U.rf.power, sizeof U.rf.power);
+        U.rf.target_name[0] = 0;
+        jr_str(rr, e, "target_name", U.rf.target_name, sizeof U.rf.target_name);
+        U.rf.dmr_id = (unsigned)jr_int_or(rr, e, "dmr_id", 0);
+        U.rf.zone = (int)jr_int_or(rr, e, "zone", 1); U.rf.zones = (int)jr_int_or(rr, e, "zones", 1);
+        U.rf.position = (int)jr_int_or(rr, e, "position", 1); U.rf.size = (int)jr_int_or(rr, e, "size", 0);
+        U.rf.vfo = jr_bool_or(rr, e, "vfo", 0); U.rf.monitor = jr_bool_or(rr, e, "monitor", 0);
+        U.rf.rx_hz = jr_int_or(rr, e, "rx_hz", 0); U.rf.tx_hz = jr_int_or(rr, e, "tx_hz", 0);
+        U.rf.squelch = (int)jr_int_or(rr, e, "squelch", 0); U.rf.rssi = (int)jr_int_or(rr, e, "rssi_dbm", -140);
+        U.rf.battery = (int)jr_int_or(rr, e, "battery", -1);
+        U.rf.target = (unsigned)jr_int_or(rr, e, "target", 0); U.rf.target_private = jr_bool_or(rr, e, "target_private", 0);
+    }
     if (U.tx_db >= U.tx_db_hold || t48_now_ms() - U.tx_db_hold_ms > 1500) { U.tx_db_hold = U.tx_db; U.tx_db_hold_ms = t48_now_ms(); }
     int tx = !strcmp(U.ptt, "tx") || !strcmp(U.ptt, "keying");
     if (tx && strcmp(was, "tx") && strcmp(was, "keying")) U.tx_start_ms = t48_now_ms() - jr_int_or(st, e, "tx_ms", 0);
@@ -499,10 +532,10 @@ static const t48_font *F(int big_face, int small_face)
     return faces[f];
 }
 
-static const char *mode_label(void) { return sdr() ? "SDR receiver" : m17() ? "M17 over IP" : ysf() ? "YSF over IP" : ds() ? "D-STAR over IP" : el() ? "EchoLink" : as() ? "AllStarLink" : "DMR over IP"; }
-static const char *mode_short(void) { return sdr() ? "SDR" : m17() ? "M17" : ysf() ? "YSF" : ds() ? "D-STAR" : el() ? "EchoLink" : as() ? "AllStar" : "DMR"; }
+static const char *mode_label(void) { return rf() ? "Radio Foundry radio" : sdr() ? "SDR receiver" : m17() ? "M17 over IP" : ysf() ? "YSF over IP" : ds() ? "D-STAR over IP" : el() ? "EchoLink" : as() ? "AllStarLink" : "DMR over IP"; }
+static const char *mode_short(void) { return rf() ? "Radio" : sdr() ? "SDR" : m17() ? "M17" : ysf() ? "YSF" : ds() ? "D-STAR" : el() ? "EchoLink" : as() ? "AllStar" : "DMR"; }
 /* the third key: what a call goes to. YSF has no destination: a reflector is a room, so it is the servers */
-static const char *contact_word(void) { return sdr() ? "Band" : m17() || ds() ? "Module" : ysf() ? "Reflector" : node_mode() ? "Node" : "Talkgroup"; }
+static const char *contact_word(void) { return rf() ? (rf_dmr() ? "Talkgroup" : "Monitor") : sdr() ? "Band" : m17() || ds() ? "Module" : ysf() ? "Reflector" : node_mode() ? "Node" : "Talkgroup"; }
 /* YSF's line: every call is to ALL, with the DG-ID if one is set */
 static void ysf_line(char *b, size_t n) { if (U.dg_id) snprintf(b, n, "To ALL  -  DG-ID %d", U.dg_id); else snprintf(b, n, "To ALL"); }
 
@@ -624,9 +657,106 @@ static void callsign(int cx, int y, const char *text, uint32_t ink, uint32_t gro
 
 static void draw_main_sdr(void);
 
+/* the radio's own line: its frequency and mode, and on DMR the talk target */
+static void rf_line(char *b, size_t n)
+{
+    char f[24];
+    snprintf(f, sizeof f, "%lld.%04lld", U.rf.rx_hz / 1000000, (U.rf.rx_hz % 1000000) / 100);
+    if (rf_dmr()) snprintf(b, n, "%s MHz  -  DMR  -  %s %u%s%s", f, U.rf.target_private ? "Private" : "TG", U.rf.target,
+                           U.rf.target_name[0] ? "  " : "", U.rf.target_name);
+    else snprintf(b, n, "%s MHz  -  %s%s", f, U.rf.mode[0] ? U.rf.mode : "?", !strcmp(U.rf.mode, "fm") ? "  -  audio on the radio" : "");
+    for (char *c = b; *c && !rf_dmr(); c++) if (*c >= 'a' && *c <= 'z' && (c == b || c[-1] == ' ') && !strncmp(c, "fm", 2)) { c[0] = 'F'; c[1] = 'M'; }
+}
+
+/* A RadioFoundry radio as its control head shows it: the radio and its link,
+ * the channel, frequency and talk target, the signal and the battery. */
+static void draw_main_rf(void)
+{
+    t48_surface *s = U.s;
+    const t48_theme *t = th();
+    int lamp, big = U.big, m = big ? 24 : 8;
+    const char *lw = link_word(&lamp);
+    const char *word = !strcmp(U.link, "up") ? (!strcmp(U.rf.state, "rx") ? "Receiving" : "Listening") : !strcmp(U.link, "connecting") ? "Connecting" : "No radio";
+    char what[64], b[96];
+    snprintf(what, sizeof what, "%s%s%s", U.rf.board[0] ? U.rf.board : "Radio Foundry", U.rf.version[0] ? "  -  " : "", U.rf.version);
+    header(word, what, t->head, t->on_head, t->on_head_dim, !strcmp(U.link, "up") ? T48_UI_GO : T48_UI_LIT, 0);
+    int hh = t48_ui_head_h();
+    int y = hh + (big ? 16 : 6), rh = big ? 56 : 32;
+    t48_ui_ink ink;
+    const t48_font *fs = F(T48_FACE_SMALL, T48_FACE_SMALL), *fb = F(T48_FACE_BOLD, T48_FACE_BOLD);
+    t48_ui_row(s, big ? 24 : 6, y, s->w - (big ? 48 : 12), rh, !big, &ink);
+    int x = t48_text(s, m + (big ? 18 : 6), y + (rh - fs->height) / 2, fs, ink.dim, "Zone");
+    snprintf(b, sizeof b, "%d  %s", U.rf.zone, U.rf.zone_name);
+    t48_text_fit(s, x + (big ? 34 : 10), y + (rh - fb->height) / 2, s->w / 2, fb, ink.text, b);
+    int tw = row_tag_width(lw);
+    row_tag(s->w - m - (big ? 8 : 4) - tw, y, rh, lw, lamp, ink.text);
+    hit(24, y, s->w - 48, rh, A_RF_ZONE);
+
+    y += rh + (big ? 16 : 8);
+    /* can it talk? on the right of the line above the channel */
+    if (!U.tx_allowed && U.selected && !strcmp(U.link, "up")) {
+        const char *word2 = !strcmp(U.tx_code, "tx_disabled") ? "TX off" : "No TX";
+        int w2 = t48_ui_tag_width(word2);
+        t48_ui_tag(s, s->w - m - w2, y - (t48_ui_tag_h() - fs->height) / 2, word2, T48_UI_LIT);
+        if (big) t48_text_right(s, s->w - m - w2 - 12, y, fs, t->dim, U.tx_text);
+    } else if (U.selected && big && !strcmp(U.link, "up")) {
+        t48_text_right(s, s->w - m, y, fs, t->dim, "Hold Mute to talk through the radio");
+    }
+    if (big) {
+        if (U.rf.vfo) snprintf(b, sizeof b, "VFO");
+        else snprintf(b, sizeof b, "Channel %d of %d", U.rf.position, U.rf.size);
+        t48_text(s, m, y, fs, t->dim, b);
+        y += fs->height + 4;
+        t48_text_fit(s, m, y, s->w - 2 * m, &t48_font_big, t->text, U.rf.have ? U.rf.channel : "...");
+        rf_line(b, sizeof b);
+        t48_text_fit(s, m, y + t48_font_big.height + 6, s->w - 2 * m, F(T48_FACE_NORMAL, T48_FACE_SMALL), t->dim, U.rf.have ? b : "");
+        y += t48_font_big.height + 6 + fs->height + 14;
+    } else {
+        rf_line(b, sizeof b);
+        t48_text_fit(s, m, y, s->w - 2 * m, fs, t->dim, b);
+        y += fs->height + 2;
+        t48_text_fit(s, m, y, s->w * 2 / 3, &t48_font_head, t->text, U.rf.have ? U.rf.channel : "...");
+        y += t48_font_head.height + 4;
+    }
+    /* the signal, the power and the battery, on one line */
+    if (U.rf.have) {
+        int sx = m, sw = big ? 200 : 120, shh = big ? 12 : 8;
+        int lvl = U.rf.rssi + 130;   /* -130 dBm nothing, -60 full */
+        if (lvl < 0) lvl = 0;
+        if (lvl > 70) lvl = 70;
+        x = t48_text(s, sx, y, fs, t->dim, "Signal") + 10;
+        t48_fill(s, x, y + (fs->height - shh) / 2, sw, shh, t->line);
+        t48_fill(s, x, y + (fs->height - shh) / 2, sw * lvl / 70, shh, lvl > 30 ? t->good : t->accent);
+        snprintf(b, sizeof b, "%d dBm   %s   Sq %d%s", U.rf.rssi, U.rf.power, U.rf.squelch, U.rf.monitor ? "   Monitor" : "");
+        x = t48_text(s, x + sw + 10, y, fs, t->dim, b);
+        if (U.rf.battery >= 0) { snprintf(b, sizeof b, "Battery %d%%", U.rf.battery); t48_text_right(s, s->w - m, y, fs, t->dim, b); }
+    }
+    /* last heard */
+    y = big ? 300 : 150;
+    t48_fill(s, m, y, s->w - 2 * m, 1, t->line);
+    y += big ? 8 : 4;
+    int lh = big ? 30 : 22;
+    int shown = 0;
+    for (int i = 0; i < U.ncalls && shown < (big ? 1 : 1); i++) {
+        struct call *k = &U.calls[i];
+        const t48_font *fn = F(T48_FACE_NORMAL, T48_FACE_SMALL);
+        t48_text(s, m, y, fn, t->dim, k->active ? "Now" : k->hhmm);
+        t48_text_fit(s, m + (big ? 72 : 52), y, big ? 170 : 110, F(T48_FACE_BOLD, T48_FACE_BOLD), t->text, k->source);
+        t48_text_fit(s, m + (big ? 250 : 170), y, big ? 250 : 160, fn, t->text, k->destination);
+        y += lh;
+        shown++;
+    }
+    if (!shown) t48_text(s, m, y, F(T48_FACE_NORMAL, T48_FACE_SMALL), t->faint, "Up and down: channel  -  number #: channel  -  145*525#: VFO");
+    const char *L[] = {"Zone", "Mode", contact_word(), "Last heard", "Menu"};
+    static const int A[] = {A_RF_ZONE, A_MODE, A_TALKGROUP, A_LASTHEARD, A_MENU};
+    buttons(L, A, 5);
+    softkeys("Zone", "Mode", contact_word(), "Menu");
+}
+
 static void draw_main_idle(void)
 {
     if (sdr()) { draw_main_sdr(); return; }
+    if (rf()) { draw_main_rf(); return; }
     t48_surface *s = U.s;
     const t48_theme *t = th();
     int lamp, big = U.big, m = big ? 24 : 8;
@@ -776,9 +906,10 @@ static void draw_main_tx(void)
     y += fs->height + 6;
     /* who it goes to; YSF and D-STAR go to a room, so the memory (or the server) as on the main screen */
     t48_text_fit(s, m, y, s->w - 2 * m, big ? &t48_font_big : &t48_font_head, t->text,
-                 ysf() || ds() ? (U.has_memory ? U.mem_name : U.server_name) : U.contact_name);
+                 rf() ? U.rf.channel : ysf() || ds() ? (U.has_memory ? U.mem_name : U.server_name) : U.contact_name);
     y += (big ? t48_font_big.height : t48_font_head.height) + 8;
-    if (m17()) snprintf(b, sizeof b, "To %s  -  Module %s%s", U.callsign, U.module, U.can ? "  -  CAN set" : "");
+    if (rf()) rf_line(b, sizeof b);
+    else if (m17()) snprintf(b, sizeof b, "To %s  -  Module %s%s", U.callsign, U.module, U.can ? "  -  CAN set" : "");
     else if (ysf()) ysf_line(b, sizeof b);
     else if (ds()) snprintf(b, sizeof b, "To %s  -  Module %s", U.callsign, U.module);
     else if (node_mode()) snprintf(b, sizeof b, "Node %s", U.callsign);
@@ -1315,19 +1446,29 @@ static void menu_rows(void)
     snprintf(r->sub, sizeof r->sub, "%s", U.tx_enabled ? "On: Mute keys the radio" : "Off: listen only");
     r = &U.rows[U.nrows++]; memset(r, 0, sizeof *r); snprintf(r->title, sizeof r->title, "Volume"); r->value = 2;
     snprintf(r->sub, sizeof r->sub, "Left and right");
+    if (rf()) {
+        r = &U.rows[U.nrows++]; memset(r, 0, sizeof *r); snprintf(r->title, sizeof r->title, "Power"); r->value = 20;
+        snprintf(r->sub, sizeof r->sub, "%s: left and right", U.rf.power[0] ? U.rf.power : "?");
+        r = &U.rows[U.nrows++]; memset(r, 0, sizeof *r); snprintf(r->title, sizeof r->title, "Squelch"); r->value = 21;
+        snprintf(r->sub, sizeof r->sub, "%d: left and right", U.rf.squelch);
+        r = &U.rows[U.nrows++]; memset(r, 0, sizeof *r); snprintf(r->title, sizeof r->title, "Monitor"); r->value = 22;
+        snprintf(r->sub, sizeof r->sub, "%s: OK to change", U.rf.monitor ? "On, squelch open" : "Off");
+    } else {
     r = &U.rows[U.nrows++]; memset(r, 0, sizeof *r); snprintf(r->title, sizeof r->title, "Servers"); r->value = 3;
     snprintf(r->sub, sizeof r->sub, "%s", U.server_name);
+    }
     r = &U.rows[U.nrows++]; memset(r, 0, sizeof *r); snprintf(r->title, sizeof r->title, "Last heard"); r->value = 4;
     snprintf(b, sizeof b, "%d call%s", U.ncalls, U.ncalls == 1 ? "" : "s");
     snprintf(r->sub, sizeof r->sub, "%s", b);
     r = &U.rows[U.nrows++]; memset(r, 0, sizeof *r); snprintf(r->title, sizeof r->title, "Reconnect"); r->value = 5;
-    snprintf(r->sub, sizeof r->sub, "Log in to the server again");
+    snprintf(r->sub, sizeof r->sub, "%s", rf() ? "Link to the radio again" : "Log in to the server again");
     if (el() && !strcmp(U.link, "up")) {
         r = &U.rows[U.nrows++]; memset(r, 0, sizeof *r); snprintf(r->title, sizeof r->title, "Disconnect"); r->value = 8;
         snprintf(r->sub, sizeof r->sub, "End the QSO with %s and wait for calls", U.callsign);
     }
     r = &U.rows[U.nrows++]; memset(r, 0, sizeof *r); snprintf(r->title, sizeof r->title, "Vocoder"); r->value = 6;
-    if (m17()) snprintf(r->sub, sizeof r->sub, "Codec2, in software");
+    if (rf()) snprintf(r->sub, sizeof r->sub, "The radio's own: DMR through it; FM stays on its speaker");
+    else if (m17()) snprintf(r->sub, sizeof r->sub, "Codec2, in software");
     else if (el()) snprintf(r->sub, sizeof r->sub, "GSM, in software");
     else if (as()) snprintf(r->sub, sizeof r->sub, "G.711: none needed");
     else if (ysf() && !strcmp(U.vocoder, "ready")) snprintf(r->sub, sizeof r->sub, "Ready: AMBE+2, as DMR");
@@ -1575,6 +1716,7 @@ static void use_row(int i)
         else if (r->value == 5) { req_function("reconnect"); toast("Reconnecting"); }
         else if (r->value == 8) { req_function("disconnect"); toast("Disconnected"); go(SC_MAIN); }
         else if (r->value == 7) { req_save(); toast("Saved to the memory"); go(SC_MAIN); }
+        else if (r->value == 22) req_set_bool("monitor", !U.rf.monitor);
         break;
     default: break;
     }
@@ -1588,7 +1730,8 @@ static void act(int a)
     case A_MODE: go(SC_SETUPS); break;
     case A_WATERFALL: go(SC_WATERFALL); break;
     case A_REFRESH: req_list_refresh("servers"); toast("Fetching the receiver list"); break;
-    case A_TALKGROUP: go(sdr() ? SC_BANDS : m17() || ds() ? SC_MODULE : ysf() ? SC_SERVERS : SC_TALKGROUP); break;
+    case A_RF_ZONE: req_set_num("zone", 1); break;
+    case A_TALKGROUP: if (rf() && !rf_dmr()) { req_set_bool("monitor", !U.rf.monitor); break; } go(sdr() ? SC_BANDS : m17() || ds() ? SC_MODULE : ysf() ? SC_SERVERS : SC_TALKGROUP); break;
     case A_MODULE: go(SC_MODULE); break;
     case A_CONTACT: go(SC_TALKGROUP); break;
     case A_LASTHEARD: go(SC_LASTHEARD); break;
@@ -1653,6 +1796,33 @@ static int key(int code, int down)
     if (!down) return 0;
     if (transmitting()) return 0;   /* nothing else while talking */
 
+    if (U.sc == SC_MAIN && rf()) {
+        /* the radio: a channel number, or a frequency with * as its point, then #; up and down step its channels,
+         * left and right its zones */
+        if ((code >= '0' && code <= '9') || (code == '*' && U.entry[0] && !strchr(U.entry, '.'))) {
+            size_t n = strlen(U.entry);
+            if (n < sizeof U.entry - 1) { U.entry[n] = code == '*' ? '.' : (char)code; U.entry[n + 1] = 0; }
+            return 0;
+        }
+        if (U.entry[0]) {
+            if (code == '#' || code == T48_KEY_OK) {
+                if (strchr(U.entry, '.')) req_set_num("frequency", llround(atof(U.entry) * 1e6));
+                else req_recall(atoi(U.entry));
+                U.entry[0] = 0;
+            } else if (code == T48_KEY_BACK) U.entry[strlen(U.entry) - 1] = 0;
+            return 0;
+        }
+        static const int sk[4] = {A_RF_ZONE, A_MODE, A_TALKGROUP, A_MENU};
+        if (soft >= 0) { act(sk[soft]); return 0; }
+        if (code == T48_KEY_UP) req_step(-1);
+        else if (code == T48_KEY_DOWN) req_step(1);
+        else if (code == T48_KEY_LEFT) req_set_num("zone", -1);
+        else if (code == T48_KEY_RIGHT) req_set_num("zone", 1);
+        else if (code == T48_KEY_OK && active_call()) reply_to(active_call());
+        else if (code == T48_KEY_OK && rf_dmr()) go(SC_TALKGROUP);
+        else if (code == T48_KEY_BACK) return 1;
+        return 0;
+    }
     if (U.sc == SC_MAIN) {
         if (code >= '0' && code <= '9') {
             size_t n = strlen(U.entry);
@@ -1711,6 +1881,9 @@ static int key(int code, int down)
     int count = U.sc == SC_LASTHEARD ? U.ncalls : U.nrows;
     if (code == T48_KEY_UP && U.sel > 0) U.sel--;
     else if (code == T48_KEY_DOWN && U.sel + 1 < count) U.sel++;
+    else if (U.sc == SC_MENU && (code == T48_KEY_LEFT || code == T48_KEY_RIGHT) && U.sel < U.nrows &&
+             (U.rows[U.sel].value == 20 || U.rows[U.sel].value == 21))
+        req_set_num(U.rows[U.sel].value == 20 ? "power" : "squelch", code == T48_KEY_RIGHT ? 1 : -1);
     else if (U.sc == SC_MENU && (code == T48_KEY_LEFT || code == T48_KEY_RIGHT) && U.sel < U.nrows && U.rows[U.sel].value == 2) {
         int v = U.volume + (code == T48_KEY_RIGHT ? 1 : -1);
         if (v >= 0 && v <= VOLUME_MAX) { U.volume = v; req_volume(v); }

@@ -85,7 +85,7 @@
       "properties": {
         "id": { "$ref": "#/$defs/id" },
         "name": { "$ref": "#/$defs/name" },
-        "module": { "type": "string", "maxLength": 23, "description": "The module that drives it, e.g. mmdvm-net (DMR network), m17-net (M17 network) or ambe (vocoder)." },
+        "module": { "type": "string", "maxLength": 23, "description": "The module that drives it, e.g. mmdvm-net (DMR network), m17-net (M17 network), ambe (vocoder) or rfoundry (a RadioFoundry radio on its programming cable, found by the cable's USB vid and pid: RADIOFOUNDRY.md)." },
         "server": { "$ref": "#/$defs/id", "description": "A network device's active server, by id." },
         "connection": {
           "type": "object",

@@ -18,7 +18,11 @@
 # "# codeplug: amb" from codeplug-amb.json, the same with the vocoder an AMBEserver (fakeambe.py's, on UDP); one with
 # "# codeplug: ds" from codeplug-ds.json, in D-STAR, with the test reflector (tools/dsrefl), "run $DS ...", logging to $DSLOG;
 # one with "# codeplug: sdr" from codeplug-sdr.json, an SDR receiver: the UberSDR app's stub receiver, its messages in $SDRLOG;
-# one with "# codeplug: mod" from codeplug-mod.json, DMR with no vocoder device.
+# one with "# codeplug: mod" from codeplug-mod.json, DMR with no vocoder device;
+# one with "# codeplug: rf" from codeplug-rf.json, a RadioFoundry radio on its cable: the stand-in DM-32UV
+# (tools/rfradio) plugged in beside the DVstick, reached with "run $RF ...", logging to $RFLOG; one with
+# "# codeplug: rfemu", the same code plug with the real firmware's radio instead: a DM-32UV in DM32EMU, its
+# cable the terminal RFEMU_PTY names (dm32emu --uart-pty); skipped without it (MODULES.md has the set-up).
 # Modules: each script runs with the Codec2 module installed beside Radio
 # (CODEC2_DIR, the module's folder for this PC), unless a line in its head says
 # "# modules: none" (no modules: no M17) or "# modules: fake" (fakecodec/, a
@@ -33,6 +37,7 @@ ELBIN=$(pwd)/$O/host/tools/elnode
 ASBIN=$(pwd)/$O/host/tools/asnode
 YSFBIN=$(pwd)/$O/host/tools/ysfrefl
 DSBIN=$(pwd)/$O/host/tools/dsrefl
+RFBIN=$(pwd)/$O/host/tools/rfradio
 PORT=$((40000 + $$ % 10000)) CTL=$((50000 + $$ % 10000))
 M17PORT=$((30000 + $$ % 10000)) M17CTL=$((20000 + $$ % 10000))
 ELDIR=$((10000 + $$ % 5000)) ELPORT=$((15000 + $$ % 5000 * 2)) ELRTP=$((25000 + $$ % 2500 * 2)) ELCTL=$((60000 + $$ % 5000))
@@ -42,6 +47,8 @@ ASPORT=$((41000 + $$ % 3000)) ASAPI=$((44000 + $$ % 3000)) ASCTL=$((47000 + $$ %
 YSFPORT=$((5000 + $$ % 1500)) YSFCTL=$((6500 + $$ % 1500)) AMBEPORT=$((8000 + $$ % 1500))
 # D-STAR from 1100 to 4999
 DSXPORT=$((1100 + $$ % 1300)) DSDPORT=$((2400 + $$ % 1300)) DSCTL=$((3700 + $$ % 1300))
+# the RadioFoundry radio's commands from 9950 to 9999
+RFCTL=$((9950 + $$ % 50))
 # the SDR receiver from 9500 to 9949
 SDRPORT=$((9500 + $$ % 450))
 export MASTER="$MASTERBIN ctl -c $CTL"
@@ -59,6 +66,8 @@ export DSLOG=$(pwd)/$O/dsrefl.log
 export SDRLOG=$(pwd)/$O/sdr-messages.log
 export CALLFILE=$(pwd)/$O/call.ambe
 export SIMLOG=$(pwd)/$O/sim.log
+export RF="$RFBIN ctl -c $RFCTL"
+export RFLOG=$(pwd)/$O/rfradio.log
 export FAKECODEC_STATS=$(pwd)/$O/fakecodec.stats
 # four seconds of AMBE silence for the master to play
 python3 -c "import sys; sys.stdout.buffer.write(bytes.fromhex('b9e881526173002a6b') * 200)" > "$CALLFILE"
@@ -77,6 +86,12 @@ for t in tests/net/${ONLY:-*}.script; do   # ONLY=echolink make check-net: that 
     sed -n '2p' "$t" | grep -q '^# codeplug: ds$' && plug=tests/net/codeplug-ds.json
     sed -n '2p' "$t" | grep -q '^# codeplug: sdr$' && plug=tests/net/codeplug-sdr.json
     sed -n '2p' "$t" | grep -q '^# codeplug: mod$' && plug=tests/net/codeplug-mod.json
+    rfdev=0
+    sed -n '2p' "$t" | grep -q '^# codeplug: rf$' && { plug=tests/net/codeplug-rf.json; rfdev=1; }
+    if sed -n '2p' "$t" | grep -q '^# codeplug: rfemu$'; then
+        [ -n "$RFEMU_PTY" ] || { echo "skipped: no RFEMU_PTY"; continue; }
+        plug=tests/net/codeplug-rf.json; rfdev=2
+    fi
     # the modules installed beside Radio, in a folder of apps of their own
     mkdir -p "$sim/mods"
     # the module runs as the app does, as its own user: its stats file is made for it
@@ -106,12 +121,23 @@ for t in tests/net/${ONLY:-*}.script; do   # ONLY=echolink make check-net: that 
     python3 tests/net/fakeambe.py "$sim/ambe" --udp "$AMBEPORT" & fake=$!
     i=0; until [ -e "$sim/ambe/ready" ]; do i=$((i + 1)); [ $i -lt 50 ] || { kill $master $refl $elnode $asnode $ysfrefl $dsrefl $sdrstub $fake; exit 1; }; sleep 0.1; done
     sh tests/net/plug.sh "$sim" in
+    rfradio=""
+    if [ $rfdev = 2 ]; then
+        mkdir -p "$sim/rf" && printf '%s' "$RFEMU_PTY" > "$sim/rf/pty"
+        sh tests/net/plug.sh "$sim" in "$sim/rf" ttyUSB1 1a86 7523 "USB Serial" ch341 1-2
+    fi
+    if [ $rfdev = 1 ]; then
+        mkdir -p "$sim/rf"
+        "$RFBIN" "$sim/rf" -c "$RFCTL" -i 2345678 > "$RFLOG" 2>&1 & rfradio=$!
+        i=0; until [ -e "$sim/rf/ready" ]; do i=$((i + 1)); [ $i -lt 50 ] || break; sleep 0.1; done
+        sh tests/net/plug.sh "$sim" in "$sim/rf" ttyUSB1 1a86 7523 "USB Serial" ch341 1-2
+    fi
     model=$(sed -n '1s/^# model: //p' "$t")
     extra=""
     [ -n "$model" ] && extra="--model $model"
     r=0
     T48_SYS=$sim/sys T48_DEV=$sim/dev $simrun $extra --app radio --script "$t" 2>"$O/sim.log" || r=$?
-    kill $master $refl $elnode $asnode $ysfrefl $dsrefl $sdrstub $fake 2>/dev/null; wait $master $refl $elnode $asnode $ysfrefl $dsrefl $sdrstub $fake 2>/dev/null || true
+    kill $master $refl $elnode $asnode $ysfrefl $dsrefl $sdrstub $fake $rfradio 2>/dev/null; wait $master $refl $elnode $asnode $ysfrefl $dsrefl $sdrstub $fake $rfradio 2>/dev/null || true
     grep "radio:\|script\|FAIL" "$O/sim.log" | tail -40 || true
     echo "-- master"; cat "$O/master.log"
     echo "-- reflector"; cat "$O/m17refl.log"
@@ -119,6 +145,7 @@ for t in tests/net/${ONLY:-*}.script; do   # ONLY=echolink make check-net: that 
     echo "-- allstar"; cat "$ASLOG"
     echo "-- ysf"; cat "$YSFLOG"
     echo "-- dstar"; cat "$DSLOG"
+    [ $rfdev = 1 ] && { echo "-- rfradio"; cat "$RFLOG"; }
     [ $r = 0 ] || { echo "$t failed: whole log in $O/sim.log"; fail=1; }
 done
 exit $fail

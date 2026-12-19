@@ -1,0 +1,80 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# codeplug: rf
+# T48S, a RadioFoundry radio on its cable (the stand-in DM-32UV, tools/rfradio, beside the DVstick):
+# Radio finds its port, links (VERSION, then PPP) and shows its channel; channel up and down, a
+# channel by number, the VFO typed with * as its point, the zones, a talkgroup; a call heard; talking,
+# which the radio checks; FM refused here; the radio hangs up, and Radio links to it again.
+waitframe 5000
+expect app
+waitlog radio: setup Radio Foundry radio
+waitlog radio: rfoundry: the radio's cable is open
+waitlog radio: rfoundry: DM-32UV test, DMR ID 2345678, at 12.35.202.206
+waitlog radio: rfoundry: DMR Local, 438.8000 MHz dmr to 9
+wait 800
+shot build/t48-rf-idle.png
+key down
+waitlog radio: rfoundry: DMR UK Wide, 439.4125 MHz dmr to 2350
+key up
+waitlog radio: rfoundry: DMR Local, 438.8000 MHz dmr to 9
+key 4
+key hash
+waitlog radio: rfoundry: FM Repeater, 145.6500 MHz fm
+key 1
+key hash
+waitlog radio: rfoundry: DMR Local
+key 1
+key 4
+key 5
+key star
+key 5
+key 2
+key 5
+key hash
+waitlog radio: rfoundry: VFO, 145.5250 MHz dmr to 9
+key right
+waitlog radio: rfoundry: Hotspot, 434.0000 MHz dmr to 9990
+key left
+waitlog radio: rfoundry: DMR Local, 438.8000 MHz dmr to 9
+# a talkgroup, typed on the talkgroup screen
+key ok
+key 9
+key 1
+key hash
+waitlog radio: rfoundry: DMR Local, 438.8000 MHz dmr to 91
+# a call heard: the radio's ADPCM, played
+run $RF call 2345001 91 3 Alice
+waitlog radio: call 1: heard on DMR Local
+waitlog radio: call 1: Alice to TG 91
+wait 600
+shot build/t48-rf-rx.png
+wait 2500
+waitlog radio: call 1 ended
+# talking: the radio checks what it gets
+wait 500
+keydown mute
+waitlog radio: TX confirmed
+wait 1500
+shot build/t48-rf-tx.png
+keyup mute
+waitlog radio: TX ended
+wait 800
+run sh -c "$RF stats | grep -q 'tx DMR Local on dmr to TG 91: '"
+run sh -c "$RF stats | grep -q 'ignored while transmitting 0'"
+# FM: no audio over the cable, so no TX
+key 3
+key hash
+waitlog radio: rfoundry: FM Simplex, 145.5000 MHz fm
+wait 300
+shot build/t48-rf-fm.png
+keydown mute
+waitlog radio: PTT refused: receive_only
+keyup mute
+# the menu: power and squelch, changed on the radio
+key 1
+key hash
+waitlog radio: rfoundry: DMR Local
+# the radio hangs up; linked again
+run $RF kick
+waitlog radio: rfoundry: the radio hung up
+wait 3500
+waitlog radio: rfoundry: DM-32UV test, DMR ID 2345678

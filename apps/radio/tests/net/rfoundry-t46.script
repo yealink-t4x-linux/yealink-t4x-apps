@@ -1,0 +1,17 @@
+# model: t46s
+# codeplug: rf
+# T46S, a RadioFoundry radio on its cable: linked, its channel on the small screen, a channel step, a call heard.
+waitframe 5000
+expect app
+waitlog radio: rfoundry: DM-32UV test, DMR ID 2345678
+waitlog radio: rfoundry: DMR Local, 438.8000 MHz dmr to 9
+wait 800
+shot build/t46-rf-idle.png
+key down
+waitlog radio: rfoundry: DMR UK Wide, 439.4125 MHz dmr to 2350
+run $RF call 2345001 2350 2 Bob
+waitlog radio: call 1: Bob to UK Wide
+wait 500
+shot build/t46-rf-rx.png
+wait 2000
+waitlog radio: call 1 ended
