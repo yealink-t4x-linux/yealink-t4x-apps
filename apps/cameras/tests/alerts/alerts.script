@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Alerts (level 12): the agent, let run as the owner would, watches two cameras on a stand-in ONVIF camera
+# (fakeonvif.py, whose clock is an hour ahead and whose login is a WS-Security digest). The doorbell is urgent:
+# CCTV opens by itself on that camera, and closes again when left alone. Movement on the porch is an alert: a
+# banner, and OK opens that camera. A second alert of a kind within 30 s is not sent again. Switched off, the
+# agent takes its subscriptions back.
+waitlog agent cameras started
+waitlog cameras-agent: 2 cameras to watch
+waitlog cameras-agent: Doorbell: watching for visitor, people
+waitlog cameras-agent: Porch: watching for motion
+expect idle
+# the doorbell
+run sh -c 'echo "door visitor true" >> build/sim/onvif-events'
+waitlog cameras-agent: Doorbell: Someone at the door: notified (urgent)
+waitlog notify: sound doorbell
+waitlog notify: opening cameras
+waitlog cameras: opened for Doorbell: Someone at the door
+waitscreen app
+waitlog cameras: Doorbell: 640 x 360 pictures
+wait 300
+shot build/alert-doorbell.png
+# left alone for alert_stay (3 s here): it closes
+waitlog cameras: alert left alone for 3 s: closing
+waitscreen launcher 5000
+key x
+expect idle
+# movement on the porch: a banner; OK opens that camera
+run sh -c 'echo "porch motion true" >> build/sim/onvif-events'
+waitlog cameras-agent: Porch: Movement: notified (alert)
+waitstate notify.banner Porch
+shot build/alert-banner.png
+key ok
+waitlog cameras: opened for Porch: Movement
+waitscreen app
+waitframe 5000
+key x 1000
+waitscreen launcher
+key x
+expect idle
+# a person at the door: an alert; the porch does not watch for people
+run sh -c 'echo "door people true" >> build/sim/onvif-events'
+waitlog cameras-agent: Doorbell: A person: notified (alert)
+waitstate notify.banner Doorbell
+key x
+run sh -c 'echo "door people false" >> build/sim/onvif-events'
+waitlog cameras-agent: Doorbell: people off
+run sh -c 'echo "door people true" >> build/sim/onvif-events'
+waitlog cameras-agent: Doorbell: people on
+wait 500
+expectstate notify.count 1
+run sh -c 'echo "porch people true" >> build/sim/onvif-events'
+waitlog cameras-agent: Porch: people on
+wait 500
+expectstate notify.count 1
+# switched off: it stops, and gives both subscriptions back
+run sh -c 'echo cameras=off > build/sim/agents'
+waitlog cameras-agent: stopped
+wait 500
+run sh -c 'grep -q "unsubscribe door" build/sim/fake.log && grep -q "unsubscribe porch" build/sim/fake.log'

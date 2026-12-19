@@ -26,6 +26,7 @@
 #define INTERVAL_MIN 100
 #define INFO_MS 5000
 #define TIMER_INFO 1
+#define TIMER_ALERT 2             /* opened by an alert, and left alone: closes after alert_stay */
 #define STREAM_RETRY_MS 20000   /* the longest wait before trying a failed stream again */
 
 enum { WAITING, SHOWING, FAILING };
@@ -33,6 +34,7 @@ enum { GRID, FULL };
 
 struct cam {
     char name[64], url[256], rtsp_url[256];
+    int num;                   /* its number in the settings, 1 to 4: an alert's action names it */
     fetcher *f;
     picture *pic;
     rtsp *rt;                  /* with an rtsp:// address */
@@ -68,6 +70,8 @@ static int view = GRID, cur, ring, info, paused;
  * the menu over a picture never flashes off between the picture and the menu
  * being drawn. A shell too old to flip gets damage as before. */
 static int flipping;
+static char alert_line[96];     /* opened by an alert (level 12): what it was, shown over the camera */
+static int alert_stay = 60;     /* seconds; 0: stays */
 static int full_shown;          /* pictures shown on the whole screen since full_since, for the log */
 static long long full_since;
 
@@ -152,7 +156,7 @@ static void *worker(void *arg)
     char err[64];
     int fails = 0, last_state = -1;
     long long stream_retry = 0;
-    int stream_fails = 0;
+    int stream_fails = 0, snap_gen = -1;
     for (;;) {
         pthread_mutex_lock(&mu);
         while (!c->want) {
@@ -165,7 +169,13 @@ static void *worker(void *arg)
         if (!stream) stream_retry = 0, stream_fails = 0;   /* a fresh try the next time it is opened */
         pthread_mutex_unlock(&mu);
 
-        if (stream && now_ms() >= stream_retry) {
+        /* a stream takes a while to its first key picture (seconds, on some cameras): one
+         * picture from the picture URL first, where there is one and nothing is showing yet */
+        pthread_mutex_lock(&mu);
+        int snap = stream && c->url[0] && snap_gen != gen && !c->shown;
+        pthread_mutex_unlock(&mu);
+        if (stream && c->url[0]) snap_gen = gen;
+        if (stream && !snap && now_ms() >= stream_retry) {
             int r = run_stream(c, gen, bw, bh, err, sizeof err);
             if (r == 0) { stream_fails = 0; continue; }   /* told to stop: see what is wanted now */
             fprintf(stderr, "cameras: %s: %s (%s)\n", c->name, err, rtsp_where(c->rt));
@@ -229,6 +239,7 @@ static void *worker(void *arg)
             last_state = st;
         }
         if (write(wake[1], "", 1) < 0 && errno != EAGAIN) break;
+        if (snap) continue;   /* now the stream */
 
         /* until the next is due: the interval, or longer while it fails */
         long long delay = every;
@@ -427,7 +438,9 @@ static void draw_info(void)
     x = t48_text(s, x, (hh - nf->height) / 2, nf, INK, c->name) + (small ? 10 : 16);
     pthread_mutex_lock(&mu);
     int state = c->state;
-    if (c->streaming && c->shown) {
+    if (alert_line[0]) {
+        snprintf(line, sizeof line, "%s", alert_line);
+    } else if (c->streaming && c->shown) {
         if (small) snprintf(line, sizeof line, "Stream");
         else snprintf(line, sizeof line, "Stream, %d x %d%s", c->jw, c->jh, deblock ? "" : ", no deblocking");
     } else if (c->stream && !c->smsg[0]) snprintf(line, sizeof line, "Opening the stream");
@@ -600,6 +613,44 @@ static int on_tap(int x, int y)
     return 0;
 }
 
+/* One of the agent's notifications was opened: "cam=N KIND". That camera, on the whole
+ * screen, with what it saw over it; left alone, the app closes after alert_stay. */
+static void opened(const char *action)
+{
+    static const char *const kinds[][2] = {{"visitor", "Someone at the door"}, {"people", "A person"}, {"vehicle", "A vehicle"},
+                                           {"animal", "An animal"}, {"face", "A face"}, {"package", "A parcel"}, {"motion", "Movement"}};
+    int num = 0;
+    char kind[24] = "";
+    if (sscanf(action, "cam=%d %23s", &num, kind) < 1) return;
+    int i = 0;
+    while (i < ncam && cams[i].num != num) i++;
+    if (i == ncam) return;
+    const char *what = kind;
+    for (size_t k = 0; k < sizeof kinds / sizeof kinds[0]; k++)
+        if (!strcmp(kinds[k][0], kind)) what = kinds[k][1];
+    time_t t = time(NULL);
+    struct tm tm;
+    char hm[8];
+    localtime_r(&t, &tm);
+    strftime(hm, sizeof hm, "%H:%M", &tm);
+    snprintf(alert_line, sizeof alert_line, "%s%s%s", *what ? what : "Alert", ", ", hm);
+    fprintf(stderr, "cameras: opened for %s: %s\n", cams[i].name, alert_line);
+    if (view == FULL && cur == i) { show_info(1); draw_all(); }
+    else go_full(i);
+    t48_timer(TIMER_INFO, 0, 0);   /* the alert stays up */
+    info = 1;
+    t48_timer(TIMER_ALERT, alert_stay * 1000, 0);
+    draw_all();
+}
+
+/* the owner did something: an alert's screen is theirs now */
+static void alert_over(void)
+{
+    if (!alert_line[0]) return;
+    alert_line[0] = 0;
+    t48_timer(TIMER_ALERT, 0, 0);
+}
+
 int main(void)
 {
     if (t48_app_init() < 0) return 1;
@@ -623,6 +674,7 @@ int main(void)
         struct cam *c = &cams[ncam++];
         snprintf(c->url, sizeof c->url, "%s", url);
         snprintf(c->rtsp_url, sizeof c->rtsp_url, "%s", rurl);
+        c->num = i + 1;
         snprintf(key, sizeof key, "cam%d_name", i + 1);
         snprintf(def, sizeof def, "Camera %d", i + 1);
         const char *name = t48_setting(key, def);
@@ -634,6 +686,7 @@ int main(void)
     if (interval_tiles < INTERVAL_MIN) interval_tiles = INTERVAL_MIN;
     crop = !strcmp(t48_setting("fill", "false"), "true");
     deblock = strcmp(t48_setting("deblock", "true"), "false") != 0;
+    alert_stay = atoi(t48_setting("alert_stay", "60"));
 
     if (ncam) {
         pthread_condattr_t ca;
@@ -660,10 +713,20 @@ int main(void)
         }
     }
     if (ncam == 1) { view = FULL; info = 1; t48_timer(TIMER_INFO, INFO_MS, 0); full_since = now_ms(); }
-    arrange(1);
-    draw_all();
-
+    /* started for an alert: OPENED is already waiting, right behind START. Taken before the
+     * first picture, so the tiles never flash up first. */
     t48_event ev;
+    char first[T48_NOTE_ACTION + 1] = "";
+    while (t48_poll(&ev, 0) > 0) {
+        if (ev.type == T48_EV_QUIT) return 0;
+        if (ev.type == T48_EV_OPENED) snprintf(first, sizeof first, "%s", t48_opened_action());
+    }
+    if (first[0]) opened(first);
+    else {
+        arrange(1);
+        draw_all();
+    }
+
     while (t48_poll(&ev, -1) >= 0) {
         switch (ev.type) {
         case T48_EV_FD: {
@@ -685,11 +748,21 @@ int main(void)
         }
         case T48_EV_TIMER:
             if (ev.id == TIMER_INFO && info) { info = 0; draw_all(); }
+            if (ev.id == TIMER_ALERT && alert_line[0] && alert_stay > 0) {
+                fprintf(stderr, "cameras: alert left alone for %d s: closing\n", alert_stay);
+                full_report();
+                return 0;
+            }
+            break;
+        case T48_EV_OPENED:
+            opened(t48_opened_action());
             break;
         case T48_EV_KEY:
+            if (ev.state) alert_over();
             if (ev.state && on_key(ev.key)) { full_report(); return 0; }
             break;
         case T48_EV_TOUCH:
+            if (ev.state == T48_TOUCH_DOWN) alert_over();
             if (ev.state == T48_TOUCH_UP && on_tap(ev.x, ev.y)) return 0;
             break;
         case T48_EV_PAUSE:

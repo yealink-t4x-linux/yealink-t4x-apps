@@ -1,6 +1,6 @@
 # CCTV
 
-Up to four network cameras on the phone's screen, as tiles or one at a time on the whole screen. In the tiles each camera is shown by fetching its JPEG picture address again and again, which works with any camera that has one (most ONVIF cameras do, as do Reolink, Hikvision and Dahua). A camera on the whole screen plays its H.264 stream (RTSP) instead, if it has a stream address, and falls back to its pictures if the stream fails.
+Up to four network cameras on the phone's screen, as tiles or one at a time on the whole screen, and alerts from them while the phone is idle: the doorbell opens CCTV on that camera by itself. In the tiles each camera is shown by fetching its JPEG picture address again and again, which works with any camera that has one (most ONVIF cameras do, as do Reolink, Hikvision and Dahua). A camera on the whole screen plays its H.264 stream (RTSP) instead, if it has a stream address, and falls back to its pictures if the stream fails.
 
 ![four cameras, one refusing](screenshots/tiles.png)
 ![one camera's stream on the whole screen](screenshots/stream.png)
@@ -19,6 +19,10 @@ The addresses are long, so they are easiest to paste in on the phone's web page 
 | `interval_tiles` | `1000` | the same for each camera in the tiles, where four share the phone's processor |
 | `fill` | off | fill each box, cutting the edges off the picture, rather than showing all of it with black bars |
 | `deblock` | on | the H.264 deblocking filter for streams: off saves a fifth of the processor, for blockier pictures |
+| `cam1_alerts` to `cam4_alerts` | empty | what each camera should [alert](#alerts) on: `visitor` (a doorbell pressed), `people`, `vehicle`, `animal`, `face`, `package`, `motion`, with commas between, or `all`. Empty: no alerts from it |
+| `cam1_onvif` to `cam4_onvif` | empty | its ONVIF address, `http://user:password@host:port/onvif/device_service`. Empty: the stream address's host and login, on port 8000 (Reolink's) |
+| `alert_urgent` | `visitor` | the kinds that open CCTV by themselves; the rest are alerts, with a banner |
+| `alert_stay` | `60` | seconds CCTV stays open after an alert opened it, if nobody touches it; 0 stays |
 
 An address can be `http://` or `https://`, with a login in it as `http://user:password@host/path` (Basic or Digest, whichever the camera asks for), or the login in its query as Reolink's are:
 
@@ -61,9 +65,20 @@ The phone's processor decodes the pictures, and a big one takes time: four tiles
 
 `make bench` builds `build/arm/cameras-bench`. Copy it to the phone and run `cameras-bench URL [COUNT]` there over SSH to time one camera: each fetch and decode, and the rate one after another. With an `rtsp://` address it times the stream, and `cameras-bench URL COUNT 800 480 nodeblock` without deblocking.
 
+## Alerts
+
+CCTV has an agent (firmware with app API 12): a small second program, `cameras-agent`, that the phone runs in the background once the owner lets it (Settings, App settings, CCTV, Run in the background). It watches each camera with something in its "Alert on" setting, over ONVIF, and sends what it sees to the phone as notifications:
+
+- **A doorbell pressed** (`visitor`, urgent by `alert_urgent`): the doorbell sound, and from the idle screen CCTV opens by itself on that camera, saying what happened and when. Left alone, it closes after `alert_stay` seconds.
+- **A person, a vehicle, movement** (alerts): a sound and a banner over the phone's own screens; OK on the banner opens that camera. Over another app, just the sound; it is listed.
+- **Each is listed** on the Notifications screen (the Message key) for 6 hours, or until opened. The same camera and kind alert at most once every 30 seconds.
+- **The phone decides the rest**, as the owner set it for CCTV in Settings, App settings: Notifications (All, Alerts, Quiet, Off) and Interrupt other apps. Calls and Do not disturb always win.
+
+How it watches: ONVIF PullPoint, the events part of ONVIF. The phone subscribes to each camera's events and asks for them with a long-held request, which the camera answers the moment something happens; it renews the subscription every minute, and takes it back when it stops. The phone opens every connection, so it needs no open port. The login is ONVIF's WS-Security digest, with the camera's own clock. Reolink cameras send a doorbell press as `RuleEngine/MyRuleDetector/Visitor`, and their AI's people, vehicle and animal detection as `MyRuleDetector/PeopleDetect` and the like; other makes' own kinds can be named by the last part of their topic (`crossed` for `LineDetector/Crossed`). A camera has room for two subscriptions at most (Reolink): a recorder or Home Assistant may hold the other, and a third is refused until one goes; the agent tries again, waiting longer each time, up to a minute.
+
 ## What it fetches
 
-Only the addresses in its settings, while it is on the screen.
+Only the addresses in its settings, while it is on the screen; and its agent, the ONVIF address of each camera with alerts, all the time it runs.
 
 ## Tests
 
@@ -72,7 +87,9 @@ Only the addresses in its settings, while it is on the screen.
 - `tests/`: no cameras set.
 - `tests/pictures`: four cameras, from files and from a small web server the test starts, one refusing; and a stream from a small RTSP server (`rtsp-server.py`, with a Digest login and an audio track to skip), and one whose stream refuses.
 - `tests/small`: four cameras from files on a T46S's screen, one of them a grey 4:3 picture.
-- `tests/single`: one camera, which opens on the whole screen and plays its stream.
+- `tests/single`: one camera, which opens on the whole screen, a picture first and then its stream.
+
+`make test-onvif` checks the ONVIF parts on their own: SHA-1 and the login digest, addresses, and a Reolink doorbell's own answers (in `tests/alerts`, its address and our login taken out). `make check-alerts` runs the agent against a stand-in ONVIF camera (`tests/alerts/fakeonvif.py`, with a clock an hour ahead and two pull points): a doorbell press opens CCTV on that camera and it closes when left alone, movement gives a banner that opens its camera, a second alert within 30 s is not sent, and switched off the agent gives its subscriptions back. Both are part of `make check`.
 
 The test pictures are drawings made for these tests; the test stream (`stream.h264`) is FFmpeg's test pattern, made with `ffmpeg -f lavfi -i testsrc2=size=640x480:rate=7 -t 8 -c:v libx264 -profile:v high -bf 0 -g 28 -b:v 300k -f h264`.
 

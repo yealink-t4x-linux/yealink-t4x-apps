@@ -1,0 +1,9 @@
+cam1_name=Doorbell
+cam1_url=file://@DIR@/door.jpg
+cam1_alerts=visitor, people
+cam1_onvif=http://door:secret@127.0.0.1:18080/onvif/device_service
+cam2_name=Porch
+cam2_url=file://@DIR@/garden.jpg
+cam2_alerts=motion
+cam2_onvif=http://porch:secret@127.0.0.1:18080/onvif/device_service
+alert_stay=3

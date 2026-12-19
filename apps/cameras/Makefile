@@ -68,6 +68,37 @@ check-pictures check-small check-single: $(O)/host/$(APP)/$(APP)
 
 .PHONY: check-pictures check-small check-single
 
+# The agent (level 12): a second program, run by the shell in the background, that
+# watches the cameras over ONVIF and sends notifications. Small: no pictures, no TLS.
+AGENT = cameras-agent
+AGENT_SRC = agent.c onvif.c
+all: $(O)/arm/$(APP)/$(AGENT) $(O)/host/$(APP)/$(AGENT)
+package: $(O)/arm/$(APP)/$(AGENT)
+$(O)/arm/$(APP)/$(AGENT): $(AGENT_SRC) onvif.h Makefile
+	@mkdir -p $(@D)
+	$(ARM_CC) -Os $(T48_FLAGS) -static -s -Wl,--gc-sections -o $@ $(AGENT_SRC) -lt48 -pthread
+$(O)/host/$(APP)/$(AGENT): $(AGENT_SRC) onvif.h Makefile $(HOST_LIB)
+	@mkdir -p $(@D)
+	$(HOST_CC) -O2 -g $(T48_FLAGS) -I$(T48_SHARE)/libt48/include -o $@ $(AGENT_SRC) $(HOST_LIB) -pthread
+
+# ONVIF's parts on their own: the login digest, the events in a camera's answer, the time
+$(O)/test_onvif: tests/test_onvif.c onvif.c onvif.h
+	@mkdir -p $(O)
+	$(HOST_CC) -O1 -g $(T48_FLAGS) -fsanitize=address,undefined -o $@ tests/test_onvif.c onvif.c -pthread
+test-onvif: $(O)/test_onvif
+	$(O)/test_onvif tests/alerts
+
+# Alerts from a stand-in ONVIF camera (tests/alerts/fakeonvif.py), with the agent let run as
+# the owner would (the "agents" settings file): the doorbell opens CCTV on that camera by itself.
+check-alerts: $(O)/host/$(APP)/$(APP) $(O)/host/$(APP)/$(AGENT)
+	@for t in tests/alerts/*.script; do echo "== $$t"; rm -rf $(O)/sim; mkdir -p $(O)/sim/apps; \
+		sed "s#@DIR@#$(CURDIR)/tests/pictures#g" tests/alerts/cameras.conf.in > $(O)/sim/apps/cameras.conf; \
+		echo cameras=on > $(O)/sim/agents; \
+		python3 tests/alerts/fakeonvif.py 18080 $(O)/sim/onvif-events > $(O)/sim/fake.log 2>&1 & fake=$$!; sleep 0.5; \
+		$(SIM) --script $$t 2>$(O)/sim.log; r=$$?; kill $$fake; cat $(O)/sim.log $(O)/sim/fake.log; [ $$r = 0 ] || exit 1; done
+check: test-onvif check-alerts
+.PHONY: test-onvif check-alerts
+
 # how fast one camera can be, run by hand on the phone (see bench.c)
 bench: $(O)/arm/cameras-bench
 $(O)/arm/cameras-bench: bench.c fetch.c picture.c rtsp.c vdec.c tjpgd/tjpgd.c $(wildcard *.h) $(O)/ff-arm/lib/libavcodec.a
