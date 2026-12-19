@@ -1,0 +1,26 @@
+{
+  "format": "radio-codeplug",
+  "version": 1,
+  "station": { "callsign": "M0TST", "dmr_id": 2340001 },
+  "settings": { "tx_timeout": 180, "tx_audio": "tone", "memory": 3 },
+  "devices": [
+    { "id": "dmr-net", "name": "DMR network", "module": "mmdvm-net", "server": "test" }
+  ],
+  "servers": [
+    { "id": "test", "name": "Test master", "module": "mmdvm-net",
+      "host": "127.0.0.1", "port": @PORT@, "password": "passw0rd", "values": {} },
+    { "id": "wrong", "name": "Wrong password", "module": "mmdvm-net",
+      "host": "127.0.0.1", "port": @PORT@, "password": "nope", "values": {} }
+  ],
+  "contacts": [
+    { "id": "tg-parrot", "name": "Parrot", "dmr": { "kind": "group", "dmr_id": 9990 } },
+    { "id": "tg-uk", "name": "UK Wide", "dmr": { "kind": "group", "dmr_id": 2350 } },
+    { "id": "alice", "name": "G4ABC Alice", "dmr": { "kind": "private", "dmr_id": 2345678 } }
+  ],
+  "memories": [
+    { "id": "m1", "number": 1, "name": "Parrot", "mode": "dmr",
+      "values": { "contact": "tg-parrot", "slot": 2 } },
+    { "id": "m3", "number": 3, "name": "UK Wide", "mode": "dmr",
+      "values": { "contact": "tg-uk", "slot": 2 } }
+  ]
+}

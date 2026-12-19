@@ -52,7 +52,6 @@
 #include "ambe.h"
 #include "allstar.h"
 #include "audio.h"
-#include "codec2.h"
 #include "codeplug.h"
 #include "dmr.h"
 #include "dstar.h"
@@ -65,6 +64,7 @@
 #include "net.h"
 #include "svc.h"
 #include "t48.h"
+#include "vmod.h"
 #include "ysf.h"
 
 #define PROTO_VERSION 1
@@ -154,9 +154,12 @@ static struct {
     struct ambe ambe;
     int ambe_fd, port_pending;
     long long port_next;
-    /* Codec2 for M17: made when M17 is chosen */
-    struct CODEC2 *c2enc, *c2dec;
-    uint8_t c2_silence[M17_C2_BYTES];
+    /* a codec module (MODULES.md): the installed ones, and the one running,
+     * for M17's Codec2, or DMR's, YSF's and D-STAR's AMBE when no device has it */
+    struct vmod_info mods[VMOD_MAX];
+    int nmods;
+    struct vmod vm;
+    long long vm_next;            /* when to start it (again) */
     /* GSM for EchoLink: made when EchoLink is chosen */
     gsm gsm_enc, gsm_dec;
     /* audio */
@@ -267,7 +270,60 @@ static int is_dmr(void) { return S.selected == SETUP_DMR; }
 static int is_as(void) { return S.selected == SETUP_AS; }
 static int is_ysf(void) { return S.selected == SETUP_YSF; }
 static int is_ds(void) { return S.selected == SETUP_DS; }
-static int uses_ambe(void) { return is_dmr() || is_ysf() || is_ds(); }   /* the AMBE chip is the codec */
+/* the codec a setup's voice is in, or NULL for one with its own (GSM, G.711) or none */
+static const char *setup_codec(int setup)
+{
+    return setup == SETUP_DMR || setup == SETUP_YSF ? "dmr-ambe" : setup == SETUP_DS ? "dstar-ambe" : setup == SETUP_M17 ? "codec2-3200" : NULL;
+}
+static int have_ambe_device(void)
+{
+    for (int i = 0; i < S.cp.ndevices; i++) if (!strcmp(S.cp.devices[i].module, "ambe")) return 1;
+    return 0;
+}
+/* a module that offers the setup's codec, or NULL */
+static const struct vmod_info *setup_vmod(int setup)
+{
+    const char *c = setup_codec(setup);
+    return c ? vmod_find(S.mods, S.nmods, c) : NULL;
+}
+/* Who does the setup's codec: a configured AMBE device (a DVstick or an
+ * AMBEserver) comes first for AMBE; else a module that offers it. With
+ * neither, AMBE is still the device's, to say the vocoder is missing. */
+static int uses_vmod_for(int setup)
+{
+    if (setup == SETUP_M17) return 1;
+    if (!setup_codec(setup)) return 0;
+    return !have_ambe_device() && setup_vmod(setup);
+}
+static int uses_vmod(void) { return uses_vmod_for(S.selected); }
+/* Something can be the setup's codec: for AMBE a vocoder device in the code
+ * plug (which does every AMBE rate) or a module offering that codec; for
+ * Codec2 a module. A setup whose codec nothing provides is listed as not
+ * available, saying why: a module that does DMR's AMBE alone makes DMR and
+ * YSF available, not D-STAR. */
+static int setup_has_codec(int setup)
+{
+    if (!setup_codec(setup)) return 1;
+    if (!uses_vmod_for(setup) && have_ambe_device()) return 1;
+    return setup_vmod(setup) != NULL;
+}
+static int uses_ambe(void) { return (is_dmr() || is_ysf() || is_ds()) && !uses_vmod(); }   /* the AMBE chip is the codec */
+/* the vocoder can encode now, and decode */
+static int voc_tx_ready(void) { return uses_vmod() ? S.vm.state == VMOD_READY && S.vm.enc_ok : S.ambe.state == AMBE_READY; }
+static int voc_rx_ready(void) { return uses_vmod() ? S.vm.state == VMOD_READY && S.vm.dec_ok : S.ambe.state == AMBE_READY; }
+static long long now_us(void);
+/* a frame to decode: the speech comes back through on_pcm or on_vm_pcm */
+static void voc_decode(const uint8_t *bits)
+{
+    if (uses_vmod()) { if (voc_rx_ready()) vmod_decode(&S.vm, bits, now_us()); }
+    else if (S.ambe.state == AMBE_READY) ambe_decode(&S.ambe, CH_DEC, bits);
+}
+/* speech to encode: the frame comes back through on_bits or on_vm_bits. -1: no vocoder */
+static int voc_encode(const int16_t *pcm)
+{
+    if (uses_vmod()) return voc_tx_ready() ? vmod_encode(&S.vm, pcm, now_us()) : -1;
+    return ambe_encode(&S.ambe, CH_ENC, pcm);
+}
 static int is_sdr(void) { return S.selected == SETUP_SDR; }
 
 /* a server the setup's device can speak to: for an SDR receiver, any of an SDR service */
@@ -279,8 +335,14 @@ static int server_fits(int setup, const struct cp_server *s)
 
 /* a setup can be chosen: a server for it in the code plug, or for an SDR
  * receiver a public list to choose one from */
+/* why a setup whose codec nothing provides cannot be used, for its row in the list */
+static const char *codec_missing_text(int setup)
+{
+    return setup == SETUP_M17 ? "Needs a Codec2 module" : "Needs a vocoder";
+}
 static int setup_available(int setup)
 {
+    if (!setup_has_codec(setup)) return 0;   /* no vocoder for it */
     for (int k = 0; k < S.cp.nservers; k++) if (server_fits(setup, &S.cp.servers[k])) return 1;
     if (setup == SETUP_SDR && (!S.cp.sdr_directory_set || S.cp.sdr_directory[0]))
         for (int i = 0; sdr_service_at(i); i++) if (sdr_service_at(i)->list) return 1;
@@ -323,8 +385,7 @@ static const char *tx_refusal(const char **text)
     if (!S.selected) { *text = "No radio"; return "device_lost"; }
     if (is_sdr()) { *text = "Receive only"; return "receive_only"; }
     if (!S.tx_enabled) { *text = "TX disabled"; return "tx_disabled"; }
-    if (uses_ambe() && S.ambe.state != AMBE_READY) { *text = "Vocoder missing"; return "vocoder_missing"; }
-    if (is_m17() && !S.c2enc) { *text = "Vocoder missing"; return "vocoder_missing"; }
+    if ((uses_ambe() || uses_vmod()) && !voc_tx_ready()) { *text = "Vocoder missing"; return "vocoder_missing"; }
     if (is_el() && !S.gsm_enc) { *text = "Vocoder missing"; return "vocoder_missing"; }
     if (S.link != NET_UP) { *text = "Not linked"; return "link_down"; }
     uint8_t a[6];
@@ -514,7 +575,7 @@ static void write_status(struct jw *w)
     jw_key(w, "routes"); jw_arr(w); for (int i = 0; i < 3; i++) jw_str(w, route_names[i]); jw_arr_end(w);
     jw_kint(w, "volume", S.volume); jw_kint(w, "volume_max", 15);
     jw_obj_end(w);
-    if (is_m17()) jw_kstr(w, "vocoder", S.c2enc ? "ready" : "missing");   /* Codec2, in software */
+    if (uses_vmod()) jw_kstr(w, "vocoder", S.vm.state == VMOD_READY ? "ready" : S.vm.state == VMOD_STARTING || S.vm.state == VMOD_OPENING ? "starting" : "missing");   /* a codec module */
     else if (is_el()) jw_kstr(w, "vocoder", S.gsm_enc ? "ready" : "missing");   /* GSM, in software */
     else if (is_as()) jw_kstr(w, "vocoder", "ready");                             /* G.711: no vocoder */
     else if (is_sdr()) jw_kstr(w, "vocoder", "ready");                            /* the receiver demodulates */
@@ -1291,8 +1352,7 @@ static void on_dmrd(void *ctx, const struct hb_dmrd *d)
     if (d->ftype == HB_FT_VOICE || d->ftype == HB_FT_VOICE_SYNC) {
         uint8_t a[3][DMR_AMBE];
         dmr_get_ambe(d->burst, a);
-        if (S.ambe.state == AMBE_READY)
-            for (int i = 0; i < 3; i++) ambe_decode(&S.ambe, CH_DEC, a[i]);
+        for (int i = 0; i < 3; i++) voc_decode(a[i]);
     }
 }
 
@@ -1337,7 +1397,7 @@ static void on_ysf_packet(void *ctx, const struct ysf_packet *k)
         uint8_t a[DMR_AMBE];
         for (int i = 0; i < YSF_VOICE; i++) {
             ysf_vch_get(k->frame, i, a);
-            if (S.ambe.state == AMBE_READY) ambe_decode(&S.ambe, CH_DEC, a);
+            voc_decode(a);
         }
     } else if (!S.rx.noted) {
         S.rx.noted = 1;
@@ -1407,7 +1467,7 @@ static void on_ds_frame(void *ctx, const struct ds_frame *f)
     }
     if (ds_slow_add(&S.ds_text, f->seq, f->slow)) send_call("update");
     S.rx.audio = 1;
-    if (S.ambe.state == AMBE_READY) ambe_decode(&S.ambe, CH_DEC, f->ambe);
+    voc_decode(f->ambe);
 }
 
 /* An M17 stream packet from the reflector: a call is the packets with one
@@ -1436,20 +1496,16 @@ static void on_m17_stream(void *ctx, const struct m17_stream *m)
         S.rx.fn = 0xFFFF;
         S.rx.start = S.rx.last = now;
         play_flush();
-        if (S.c2dec) codec2_destroy(S.c2dec);   /* a fresh decoder for each call */
-        S.c2dec = codec2_create(CODEC2_MODE_3200);
+        vmod_reset(&S.vm);   /* a fresh decoder for each call */
         send_call("start");
         logf_("call %d: %s to %s, CAN %d", S.rx.id, S.rx.src_call, S.rx.dst_call, S.rx.can);
         S.status_dirty = 1;
     }
     S.rx.last = now;
     uint16_t fn = m->fn & ~M17_FN_LAST;
-    if (fn != S.rx.fn && S.rx.audio && S.c2dec) {   /* a frame sent twice is played once */
-        int16_t pcm[2][160];
-        codec2_decode(S.c2dec, pcm[0], m->payload);
-        codec2_decode(S.c2dec, pcm[1], m->payload + M17_C2_BYTES);
-        play_push(pcm[0], 160);
-        play_push(pcm[1], 160);
+    if (fn != S.rx.fn && S.rx.audio) {   /* a frame sent twice is played once; the speech comes back from the module */
+        voc_decode(m->payload);
+        voc_decode(m->payload + M17_C2_BYTES);
     }
     S.rx.fn = fn;
     if (last) rx_end();
@@ -1585,8 +1641,11 @@ static void m17_send(int last)
 /* the last packet: what is left, made up with silence, or silence alone */
 static void m17_send_last(void)
 {
-    if (S.tx.qn == 0) memcpy(S.tx.c2q, S.c2_silence, M17_C2_BYTES);
-    memcpy(S.tx.c2q + M17_C2_BYTES, S.c2_silence, M17_C2_BYTES);
+    /* the module's encoding of silence, asked for when it opened; nothing better if it is not there */
+    static const uint8_t none[M17_C2_BYTES];
+    const uint8_t *quiet = S.vm.silence_ok ? S.vm.silence : none;
+    if (S.tx.qn == 0) memcpy(S.tx.c2q, quiet, M17_C2_BYTES);
+    memcpy(S.tx.c2q + M17_C2_BYTES, quiet, M17_C2_BYTES);
     m17_send(1);
 }
 
@@ -1774,6 +1833,7 @@ static void tx_finish(void)
     }
     tx_terminate();
     logf_("TX ended: %lu bursts, loudest %d%%", S.tx.bursts, S.tx.peak);
+    if (uses_vmod()) logf_("codec module %s: slowest answer %d ms", S.vm.name, vmod_slowest(&S.vm));
     S.ptt = S.selected ? P_RX : P_IDLE;
     S.tx.ending = 0;
     S.status_dirty = S.form_dirty = 1;
@@ -1805,20 +1865,6 @@ static void tx_tick(long long now)
     }
     cap_tick();
     long long due = (now - S.tx.t0) / 20000 + 1;
-    if (is_m17()) {
-        /* Codec2 here, on this thread: a frame each 20 ms, a packet each two.
-         * No more than four at a go, so a slow moment does not starve the rest. */
-        for (int k = 0; S.tx.taken < due && k < 4; k++) {
-            int16_t pcm[160];
-            cap_frame(pcm);
-            if (cap_level() > S.tx.peak) S.tx.peak = cap_level();
-            if (cap_peak() > S.tx.meter) S.tx.meter = cap_peak();
-            codec2_encode(S.c2enc, S.tx.c2q + S.tx.qn * M17_C2_BYTES, pcm);
-            S.tx.taken++;
-            if (++S.tx.qn == 2) m17_send(0);
-        }
-        return;
-    }
     if (is_as()) {
         /* G.711: a frame each 20 ms, each its own packet; RADIO_KEY before the first */
         for (int k = 0; S.tx.taken < due && k < 4; k++) {
@@ -1844,12 +1890,14 @@ static void tx_tick(long long now)
         }
         return;
     }
+    /* the rest: a vocoder elsewhere, a DVstick, an AMBEserver or a codec module,
+     * a frame each 20 ms, the frames coming back through on_bits */
     while (S.tx.taken < due && S.tx.pending < 6) {
         int16_t pcm[AMBE_SAMPLES];
         cap_frame(pcm);
         if (cap_level() > S.tx.peak) S.tx.peak = cap_level();
         if (cap_peak() > S.tx.meter) S.tx.meter = cap_peak();
-        if (ambe_encode(&S.ambe, CH_ENC, pcm) < 0) { tx_force_end("vocoder_missing", "Vocoder missing"); return; }
+        if (voc_encode(pcm) < 0) { tx_force_end("vocoder_missing", "Vocoder missing"); return; }
         S.tx.pending++;
         S.tx.taken++;
     }
@@ -1863,11 +1911,16 @@ static void on_pcm(void *ctx, int ch, const int16_t *pcm, int n)
     if (ch == CH_DEC && S.rx.active && !S.paused) play_push(pcm, n);
 }
 
-static void on_bits(void *ctx, int ch, const uint8_t *bits)
+/* an encoded frame, from whichever vocoder */
+static void got_bits(const uint8_t *bits)
 {
-    (void)ctx;
-    if (ch != CH_ENC || (S.ptt != P_KEYING && S.ptt != P_TX)) return;
+    if (S.ptt != P_KEYING && S.ptt != P_TX) return;
     S.tx.pending--;
+    if (is_m17()) {   /* two Codec2 frames to a stream packet */
+        memcpy(S.tx.c2q + S.tx.qn * M17_C2_BYTES, bits, M17_C2_BYTES);
+        if (++S.tx.qn == 2) m17_send(0);
+        return;
+    }
     if (is_ds()) {   /* each frame as it comes, 20 ms apart */
         ds_send(bits, 0);
         S.tx.bursts++;
@@ -1885,6 +1938,37 @@ static void on_bits(void *ctx, int ch, const uint8_t *bits)
         return;
     }
     if (S.tx.qn == 3) tx_burst();
+}
+
+static void on_bits(void *ctx, int ch, const uint8_t *bits)
+{
+    (void)ctx;
+    if (ch == CH_ENC) got_bits(bits);
+}
+
+/* a codec module's results: speech is played unless we are transmitting,
+ * as the last of a call can come back after the call has ended */
+static void on_vm_pcm(void *ctx, int ch, const int16_t *pcm, int n)
+{
+    (void)ctx; (void)ch;
+    if (!S.paused && S.ptt != P_KEYING && S.ptt != P_TX) play_push(pcm, n);
+}
+
+static void on_vm_bits(void *ctx, int ch, const uint8_t *bits, int n)
+{
+    (void)ctx; (void)ch; (void)n;
+    got_bits(bits);
+}
+
+static void on_vm_state(void *ctx, enum vmod_state st, const char *why)
+{
+    (void)ctx;
+    logf_("codec module %s: %s (%s)", S.vm.name, vmod_state_name(st), why ? why : "");
+    if (st == VMOD_FAILED) {
+        if (S.ptt == P_KEYING || S.ptt == P_TX) tx_force_end("vocoder_missing", "Vocoder missing");
+        S.vm_next = now_us() + 3000000;
+    }
+    S.status_dirty = S.form_dirty = 1;
 }
 
 static void codec_close(long long retry_ms)
@@ -1938,6 +2022,14 @@ static void codec_net(struct cp_device *d, long long now)
 
 static void codec_want(long long now)
 {
+    if (uses_vmod()) {
+        if ((S.vm.state == VMOD_CLOSED || S.vm.state == VMOD_FAILED) && now >= S.vm_next && S.selected && !S.paused) {
+            const struct vmod_info *m = setup_vmod(S.selected);
+            if (m) vmod_start(&S.vm, m, setup_codec(S.selected), now);
+            else S.vm_next = now + 3600 * 1000000LL;
+        }
+        return;
+    }
     if (!uses_ambe() || S.ambe_fd >= 0 || S.port_pending || now < S.port_next) return;
     struct cp_device *d = NULL;
     for (int i = 0; i < S.cp.ndevices; i++) if (!strcmp(S.cp.devices[i].module, "ambe")) d = &S.cp.devices[i];
@@ -2010,14 +2102,11 @@ static void select_setup(int setup, struct cp_memory *want)
         rx_end();
         link_stop();
         if (S.ambe_fd >= 0) codec_close(0);   /* closed between DMR and YSF too: the next one starts it afresh */
+        vmod_stop(&S.vm);
+        S.vm_next = 0;
         S.selected = SETUP_NONE;
     }
     if (setup == SETUP_EL && !S.gsm_enc) S.gsm_enc = gsm_create();
-    if (setup == SETUP_M17 && !S.c2enc) {
-        int16_t zero[160] = {0};
-        S.c2enc = codec2_create(CODEC2_MODE_3200);
-        if (S.c2enc) codec2_encode(S.c2enc, S.c2_silence, zero);
-    }
     struct cp_device *dev = cp_device(&S.cp, setups[setup].device);
     S.selected = setup;
     S.ptt = P_RX;
@@ -2147,35 +2236,48 @@ static void list_items(long long seq, const char *src, int offset, int count)
         /* the one last used is "preferred": a UI starts with it */
         struct cp_memory *last = cp_memory_number(&S.cp, S.cp.memory);
         int pref = last ? setup_of_mode(last->mode) : SETUP_DMR;
+        /* one with no vocoder is listed, not available, and not where a UI starts */
+        if (!setup_has_codec(pref)) pref = SETUP_DMR;
         total = SETUPS - 1;
         for (int i = offset; i < total && i < offset + count && ROOM(w); i++) {
             int setup = i + 1, avail = setup_available(setup);
             jw_obj(&w);
             jw_kstr(&w, "device", setups[setup].device); jw_kstr(&w, "mode", setups[setup].mode); jw_kstr(&w, "label", setups[setup].label);
             jw_kbool(&w, "available", avail);
-            if (!avail) { jw_kstr(&w, "code", "not_configured"); jw_kstr(&w, "text", "No server in the code plug"); }
+            if (!avail && !setup_has_codec(setup)) { jw_kstr(&w, "code", "vocoder_missing"); jw_kstr(&w, "text", codec_missing_text(setup)); }
+            else if (!avail) { jw_kstr(&w, "code", "not_configured"); jw_kstr(&w, "text", "No server in the code plug"); }
             jw_kbool(&w, "preferred", setup == pref);
             jw_kbool(&w, "active", setup == S.selected);
             jw_obj_end(&w);
         }
     } else if (!strcmp(src, "modules")) {
-        static const char *m[18][4] = {{"mmdvm-net", "MMDVM network", "device", "0.1.0"}, {"ambe", "AMBE vocoder", "device", "0.1.0"},
+        static const char *m[17][4] = {{"mmdvm-net", "MMDVM network", "device", "0.1.0"}, {"ambe", "AMBE vocoder", "device", "0.1.0"},
                                       {"dmr", "DMR", "mode", "0.1.0"}, {"m17-net", "M17 reflector", "device", "0.3.0"},
-                                      {"codec2", "Codec2 3200, in software", "codec", "0.3.0"}, {"m17", "M17", "mode", "0.3.0"},
+                                      {"m17", "M17", "mode", "0.3.0"},
                                       {"echolink-net", "EchoLink", "device", "0.4.0"}, {"gsm", "GSM 06.10, in software", "codec", "0.4.0"},
                                       {"echolink", "EchoLink", "mode", "0.4.0"}, {"allstar-net", "AllStarLink, as an app", "device", "0.5.0"},
                                       {"g711", "G.711", "codec", "0.5.0"}, {"allstar", "AllStarLink", "mode", "0.5.0"},
                                       {"ysf-net", "YSF reflector", "device", "0.6.0"}, {"ysf", "System Fusion, V/D mode 2", "mode", "0.6.0"},
                                       {"dstar-net", "D-STAR reflector, DExtra or DCS", "device", "0.7.0"}, {"dstar", "D-STAR", "mode", "0.7.0"},
                                       {"ubersdr", "UberSDR receiver", "device", "0.8.0"}, {"sdr", "SDR receiver, receive only", "mode", "0.8.0"}};
-        total = 18;
+        /* what is built in, then the codec modules installed */
+        total = 17 + S.nmods;
         for (int i = offset; i < total && i < offset + count && ROOM(w); i++) {
             jw_obj(&w);
-            jw_kstr(&w, "name", m[i][0]); jw_kstr(&w, "label", m[i][1]); jw_kstr(&w, "role", m[i][2]);
-            jw_kstr(&w, "version", m[i][3]);
-            int avail = i != 1 || S.ambe.state == AMBE_READY;
-            jw_kbool(&w, "available", avail);
-            if (!avail) jw_kstr(&w, "code", "device_lost");
+            if (i < 17) {
+                jw_kstr(&w, "name", m[i][0]); jw_kstr(&w, "label", m[i][1]); jw_kstr(&w, "role", m[i][2]);
+                jw_kstr(&w, "version", m[i][3]);
+                int avail = i != 1 || S.ambe.state == AMBE_READY;
+                jw_kbool(&w, "available", avail);
+                if (!avail) jw_kstr(&w, "code", "device_lost");
+            } else {
+                const struct vmod_info *x = &S.mods[i - 17];
+                int failed = S.vm.state == VMOD_FAILED && !strcmp(S.vm.name, x->id);
+                jw_kstr(&w, "name", x->id); jw_kstr(&w, "label", x->name); jw_kstr(&w, "role", "codec");
+                jw_kstr(&w, "version", x->version);
+                jw_kbool(&w, "available", !failed);
+                if (failed) jw_kstr(&w, "code", "failed");
+            }
             jw_obj_end(&w);
         }
     } else if (!strcmp(src, "servers") && is_sdr()) {
@@ -2410,6 +2512,7 @@ static void ui_message(char *line, size_t len)
         int setup = setup_of_mode(mode);
         if (!setup || strcmp(dev, setups[setup].device)) { nak(seq, "not_found", "No such setup"); return; }
         int avail = setup_available(setup);
+        if (!avail && !setup_has_codec(setup)) { nak(seq, "vocoder_missing", codec_missing_text(setup)); return; }
         if (!avail) { nak(seq, "not_configured", "No server for it in the code plug"); return; }
         ack(seq);
         if (S.selected != setup) select_setup(setup, NULL);
@@ -2418,6 +2521,7 @@ static void ui_message(char *line, size_t len)
         if (busy_tx(seq)) return;
         struct cp_memory *m = cp_memory_number(&S.cp, (int)jr_int_or(line, e, "number", -1));
         if (!m || !setup_of_mode(m->mode)) { nak(seq, "not_found", "No such memory"); return; }
+        if (!setup_has_codec(setup_of_mode(m->mode))) { nak(seq, "vocoder_missing", codec_missing_text(setup_of_mode(m->mode))); return; }
         ack(seq);
         int was = S.selected;
         recall(m);
@@ -2725,6 +2829,22 @@ int svc_main(int ui_fd, int host_fd, const char *codeplug_path)
     S.ambe.on_pcm = on_pcm;
     S.ambe.on_bits = on_bits;
     S.ambe.on_state = on_ambe_state;
+    S.vm.on_pcm = on_vm_pcm;
+    S.vm.on_bits = on_vm_bits;
+    S.vm.on_state = on_vm_state;
+    vmod_init(&S.vm);
+    S.nmods = vmod_scan(getenv("T48_MODULES"), S.mods, VMOD_MAX);
+    for (int i = 0; i < S.nmods; i++) {
+        char list[VMOD_CODECS * 26] = "";
+        for (int k = 0; k < S.mods[i].ncodecs; k++) snprintf(list + strlen(list), sizeof list - strlen(list), "%s%s", k ? ", " : "", S.mods[i].codecs[k]);
+        logf_("codec module %s %s: %s", S.mods[i].id, S.mods[i].version, list);
+    }
+    {   /* the modes there is a vocoder for: the others are listed as needing one */
+        char list[200] = "";
+        for (int k = 1; k < SETUPS; k++)
+            if (setup_has_codec(k)) snprintf(list + strlen(list), sizeof list - strlen(list), "%s%s", list[0] ? ", " : "", setups[k].label);
+        logf_("modes with a vocoder: %s", list);
+    }
     net_init(&S.net);
     S.net.on_link = on_link;
     S.net.on_dmrd = on_dmrd;
@@ -2733,7 +2853,7 @@ int svc_main(int ui_fd, int host_fd, const char *codeplug_path)
     pthread_mutex_init(&S.dir.lock, NULL);
     sdr_state_init(&S.sdr_st);
     sdr_tuner_init(&S.sdr_t);
-    http_ua("t48s-radio/0.8");
+    http_ua("t48s-radio/0.9");
     if (pipe2(S.sdr_pipe, O_CLOEXEC | O_NONBLOCK) < 0) S.sdr_pipe[0] = S.sdr_pipe[1] = -1;
     dsnet_init(&S.ds);
     S.ds.on_link = on_link;
@@ -2758,8 +2878,8 @@ int svc_main(int ui_fd, int host_fd, const char *codeplug_path)
     volume_tell();
 
     for (;;) {
-        struct pollfd p[9 + ELNET_FDS + ASNET_FDS];
-        int n = 0, ni = -1, yi = -1, di = -1, qi = -1, mi = -1, ai = -1, wi = -1, ei, en, si, sn;
+        struct pollfd p[10 + ELNET_FDS + ASNET_FDS];
+        int n = 0, ni = -1, yi = -1, di = -1, qi = -1, mi = -1, ai = -1, vi = -1, wi = -1, ei, en, si, sn;
         p[n++] = (struct pollfd){S.ui.fd, POLLIN, 0};
         p[n++] = (struct pollfd){S.host.fd, POLLIN, 0};
         if (net_fd(&S.net) >= 0) { ni = n; p[n++] = (struct pollfd){net_fd(&S.net), POLLIN, 0}; }
@@ -2768,6 +2888,7 @@ int svc_main(int ui_fd, int host_fd, const char *codeplug_path)
         if (S.sdr_pipe[0] >= 0) { qi = n; p[n++] = (struct pollfd){S.sdr_pipe[0], POLLIN, 0}; }
         if (m17net_fd(&S.m17) >= 0) { mi = n; p[n++] = (struct pollfd){m17net_fd(&S.m17), POLLIN, 0}; }
         if (S.ambe_fd >= 0) { ai = n; p[n++] = (struct pollfd){S.ambe_fd, POLLIN, 0}; }
+        if (S.vm.fd >= 0) { vi = n; p[n++] = (struct pollfd){S.vm.fd, POLLIN, 0}; }
         if (S.cp_watch >= 0) { wi = n; p[n++] = (struct pollfd){S.cp_watch, POLLIN, 0}; }
         ei = n;
         en = elnet_poll(&S.el, p + n);
@@ -2818,6 +2939,8 @@ int svc_main(int ui_fd, int host_fd, const char *codeplug_path)
         elnet_tick(&S.el, now);
         asnet_tick(&S.as, now);
         if (S.ambe_fd >= 0) ambe_tick(&S.ambe, now);
+        if (vi >= 0 && (p[vi].revents & (POLLIN | POLLHUP | POLLERR)) && S.vm.fd >= 0) vmod_read(&S.vm, now);
+        vmod_tick(&S.vm, now);
         codec_want(now);
         tx_tick(now);
         if (wi >= 0 && (p[wi].revents & POLLIN)) codeplug_events();
@@ -2844,8 +2967,7 @@ int svc_main(int ui_fd, int host_fd, const char *codeplug_path)
         elnet_events(&S.el, p, k, now_us());
         elnet_tick(&S.el, now_us());
     }
-    if (S.c2enc) codec2_destroy(S.c2enc);
-    if (S.c2dec) codec2_destroy(S.c2dec);
+    vmod_stop(&S.vm);
     if (S.gsm_enc) gsm_destroy(S.gsm_enc);
     if (S.gsm_dec) gsm_destroy(S.gsm_dec);
     if (S.ambe_fd >= 0) close(S.ambe_fd);

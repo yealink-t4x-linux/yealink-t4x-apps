@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# codeplug: m17
+# modules: none
+# T48S, no Codec2 module: M17 is listed, not available, "Needs a Codec2
+# module". The code plug's last channel is M17's, so Radio starts in DMR
+# instead; choosing M17 in the mode list, or typing an M17 memory's number,
+# is refused.
+waitframe 5000
+expect app
+waitlog radio: modes with a vocoder: DMR over IP, YSF over IP, D-STAR over IP, EchoLink, AllStarLink, SDR receiver
+waitlog radio: setup DMR over IP
+waitlog radio: link up
+wait 300
+touch 247 423
+wait 500
+key down
+key down
+key down
+wait 200
+shot build/t48-nocodec-modes.png
+key ok
+wait 500
+shot build/t48-nocodec-refused.png
+key x
+wait 300
+key 1
+key 1
+key hash
+wait 1500
+run sh -c "! grep -q 'setup M17' $SIMLOG"
+run sh -c "! grep -q 'codec module' $SIMLOG"

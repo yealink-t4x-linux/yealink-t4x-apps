@@ -17,10 +17,16 @@
 # codeplug-ysf.json, in YSF, with the test YSF reflector (tools/ysfrefl), "run $YSF ...", logging to $YSFLOG; one with
 # "# codeplug: amb" from codeplug-amb.json, the same with the vocoder an AMBEserver (fakeambe.py's, on UDP); one with
 # "# codeplug: ds" from codeplug-ds.json, in D-STAR, with the test reflector (tools/dsrefl), "run $DS ...", logging to $DSLOG;
-# one with "# codeplug: sdr" from codeplug-sdr.json, an SDR receiver: the UberSDR app's stub receiver, its messages in $SDRLOG. Run from the app's folder by make check.
-#   net-test.sh BUILD_DIR "SIMULATOR COMMAND"
+# one with "# codeplug: sdr" from codeplug-sdr.json, an SDR receiver: the UberSDR app's stub receiver, its messages in $SDRLOG;
+# one with "# codeplug: mod" from codeplug-mod.json, DMR with no vocoder device.
+# Modules: each script runs with the Codec2 module installed beside Radio
+# (CODEC2_DIR, the module's folder for this PC), unless a line in its head says
+# "# modules: none" (no modules: no M17) or "# modules: fake" (fakecodec/, a
+# stand-in codec module offering DMR's AMBE, counting in $FAKECODEC_STATS).
+# $SIMLOG is the simulator's log, for a script to look in. Run from the app's folder by make check.
+#   net-test.sh BUILD_DIR "SIMULATOR COMMAND" CODEC2_DIR
 set -e
-O=$1 SIM=$2
+O=$1 SIM=$2 CODEC2_DIR=$3
 MASTERBIN=$(pwd)/$O/host/tools/dmrmaster
 M17BIN=$(pwd)/$O/host/tools/m17refl
 ELBIN=$(pwd)/$O/host/tools/elnode
@@ -52,6 +58,8 @@ export DS="$DSBIN ctl -c $DSCTL"
 export DSLOG=$(pwd)/$O/dsrefl.log
 export SDRLOG=$(pwd)/$O/sdr-messages.log
 export CALLFILE=$(pwd)/$O/call.ambe
+export SIMLOG=$(pwd)/$O/sim.log
+export FAKECODEC_STATS=$(pwd)/$O/fakecodec.stats
 # four seconds of AMBE silence for the master to play
 python3 -c "import sys; sys.stdout.buffer.write(bytes.fromhex('b9e881526173002a6b') * 200)" > "$CALLFILE"
 fail=0
@@ -68,6 +76,18 @@ for t in tests/net/${ONLY:-*}.script; do   # ONLY=echolink make check-net: that 
     sed -n '2p' "$t" | grep -q '^# codeplug: amb$' && plug=tests/net/codeplug-amb.json
     sed -n '2p' "$t" | grep -q '^# codeplug: ds$' && plug=tests/net/codeplug-ds.json
     sed -n '2p' "$t" | grep -q '^# codeplug: sdr$' && plug=tests/net/codeplug-sdr.json
+    sed -n '2p' "$t" | grep -q '^# codeplug: mod$' && plug=tests/net/codeplug-mod.json
+    # the modules installed beside Radio, in a folder of apps of their own
+    mkdir -p "$sim/mods"
+    # the module runs as the app does, as its own user: its stats file is made for it
+    rm -f "$FAKECODEC_STATS" && : > "$FAKECODEC_STATS" && chmod 666 "$FAKECODEC_STATS"
+    mods=$(sed -n '1,4s/^# modules: //p' "$t")
+    case "$mods" in
+        none) ;;
+        fake) cp -r tests/net/fakecodec "$sim/mods/radio.fakecodec" ;;
+        *) cp -r "$CODEC2_DIR" "$sim/mods/radio.codec2" ;;
+    esac
+    simrun=$(echo "$SIM" | sed "s|--apps \([^ ]*\)|--apps \1:$sim/mods|")
     sed "s/@PORT@/$PORT/; s/@M17PORT@/$M17PORT/; s/@ELDIR@/$ELDIR/; s/@ELPORT@/$ELPORT/; s/@ELRTP@/$ELRTP/; s/@ELPX@/$ELPX/; s/@ASPORT@/$ASPORT/g; s/@ASAPI@/$ASAPI/g; s/@YSFPORT@/$YSFPORT/g; s/@AMBEPORT@/$AMBEPORT/g; s/@DSXPORT@/$DSXPORT/g; s/@DSDPORT@/$DSDPORT/g; s/@SDRPORT@/$SDRPORT/g" $plug > "$sim/radio/codeplug.json"
     # "# codeplug: bad" on a script's second line: it starts from a code plug that does not load, the good one beside it as .old
     if sed -n '2p' "$t" | grep -q '^# codeplug: bad'; then
@@ -90,7 +110,7 @@ for t in tests/net/${ONLY:-*}.script; do   # ONLY=echolink make check-net: that 
     extra=""
     [ -n "$model" ] && extra="--model $model"
     r=0
-    T48_SYS=$sim/sys T48_DEV=$sim/dev $SIM $extra --app radio --script "$t" 2>"$O/sim.log" || r=$?
+    T48_SYS=$sim/sys T48_DEV=$sim/dev $simrun $extra --app radio --script "$t" 2>"$O/sim.log" || r=$?
     kill $master $refl $elnode $asnode $ysfrefl $dsrefl $sdrstub $fake 2>/dev/null; wait $master $refl $elnode $asnode $ysfrefl $dsrefl $sdrstub $fake 2>/dev/null || true
     grep "radio:\|script\|FAIL" "$O/sim.log" | tail -40 || true
     echo "-- master"; cat "$O/master.log"

@@ -1,0 +1,12 @@
+{
+  "id": "radio.codec2",
+  "name": "Codec2",
+  "version": "0.1.0",
+  "description": "Codec2 3200 in software, for the Radio app: M17's voice. With it, Radio offers M17",
+  "api": 9,
+  "exec": "radio.codec2",
+  "module_of": "radio",
+  "category": "Radio",
+  "permissions": [],
+  "radio": { "role": "codec", "protocol": 1, "codecs": ["codec2-3200"] }
+}

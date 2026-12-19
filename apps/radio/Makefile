@@ -1,87 +1,19 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 APP = radio
-SRC = radio.c ui.c svc.c net.c m17.c ysf.c dstar.c echolink.c allstar.c md5.c ambe.c dmr.c codeplug.c audio.c ipc.c jw.c sha256.c
+SRC = radio.c ui.c svc.c net.c m17.c ysf.c dstar.c echolink.c allstar.c md5.c ambe.c vmod.c dmr.c codeplug.c audio.c ipc.c jw.c sha256.c
 CFLAGS = -pthread
 LDLIBS = -lpthread
 # the code plug's schemas go in the app's folder, beside the program (schema/README.md)
-# and Codec2's licence (LGPL-2.1) and libgsm's, from their releases (below)
-EXTRA = schema/codeplug-2.json schema/dmr-1.json schema/ysf-1.json schema/dstar-1.json schema/sdr-1.json schema/m17-1.json schema/echolink-1.json schema/allstar-1.json $(O)/LICENSE.codec2 $(O)/LICENSE.gsm
+# and libgsm's licence, from its release (below). Codec2 is in its module (../radio.codec2).
+EXTRA = schema/codeplug-2.json schema/dmr-1.json schema/ysf-1.json schema/dstar-1.json schema/sdr-1.json schema/m17-1.json schema/echolink-1.json schema/allstar-1.json $(O)/LICENSE.gsm
 # an SDR receiver: the session, the spectrum store, the waterfall and the
 # tuner, shared with the UberSDR app (lib/sdr)
 include ../../lib/sdr/sdr.mk
 include $(T48_SDK)/share/t48/app.mk
 
-# Codec2 3200 for M17 voice, from its release, built here as a static library
-# once for the phone and once for this PC. The phone has no other vocoder for
-# it, and no FPU: Codec2 is floating point, so it runs soft-float. Counted
-# under qemu-arm against the phone's measured speed (docs/aec.md's bench), a
-# 20 ms frame is about 5.1 million instructions to encode, some 14 ms on the
-# phone, and 4 million to decode: tight, so check it there with
-# tools/c2bench.c. Single-precision constants save 2 to 9% of that.
-# LGPL-2.1: its COPYING goes in the app folder as LICENSE.codec2. Needs curl. Only the speech codec's files are built, not the
-# modems; codebooks are made from their text files by its generate_codebook,
-# as its CMake build does.
-CODEC2_VERSION = 1.2.0
-CODEC2_SHA256 = cbccae52b2c2ecc5d2757e407da567eb681241ff8dadce39d779a7219dbcf449
-C2 = $(O)/codec2-$(CODEC2_VERSION)
-C2_FILES = codec2.c codec2_fft.c kiss_fft.c kiss_fftr.c lpc.c nlp.c postfilter.c sine.c interp.c lsp.c mbest.c phase.c \
-	quantise.c pack.c newamp1.c
-C2_BOOKS = codebook codebookd codebookjmv codebookge codebooknewamp1 codebooknewamp1_energy codebooknewamp2 codebooknewamp2_energy
-C2_CFLAGS = -O2 -fsingle-precision-constant -std=gnu99 -w -ffunction-sections -fdata-sections -I$(C2)/src -I$(O)/c2-gen
-ARM_AR ?= $(patsubst %gcc,%ar,$(ARM_CC))
-HOST_AR ?= ar
-
-$(O)/codec2-$(CODEC2_VERSION).tar.gz:
-	@mkdir -p $(@D)
-	curl -fsSL -o $@.part https://github.com/drowe67/codec2/archive/refs/tags/$(CODEC2_VERSION).tar.gz
-	echo "$(CODEC2_SHA256)  $@.part" | sha256sum -c -
-	mv $@.part $@
-
-$(C2)/src/codec2.h: $(O)/codec2-$(CODEC2_VERSION).tar.gz
-	tar -C $(O) -xzf $<
-	touch $@
-
-# what its CMake build would make: version.h, and the codebooks
-$(O)/c2-gen/codebook.c: $(C2)/src/codec2.h
-	@mkdir -p $(O)/c2-gen/codec2
-	sed -e 's/@CODEC2_VERSION_MAJOR@/1/; s/@CODEC2_VERSION_MINOR@/2/; s/#cmakedefine CODEC2_VERSION_PATCH .*/#define CODEC2_VERSION_PATCH 0/' \
-		-e 's/@CODEC2_VERSION@/$(CODEC2_VERSION)/' $(C2)/cmake/version.h.in > $(O)/c2-gen/codec2/version.h
-	$(HOST_CC) -O1 -o $(O)/c2-gen/generate_codebook $(C2)/src/generate_codebook.c -lm
-	cd $(C2)/src/codebook && G=$(abspath $(O))/c2-gen && \
-	$$G/generate_codebook lsp_cb lsp1.txt lsp2.txt lsp3.txt lsp4.txt lsp5.txt lsp6.txt lsp7.txt lsp8.txt lsp9.txt lsp10.txt > $$G/codebook.c.part && \
-	$$G/generate_codebook lsp_cbd dlsp1.txt dlsp2.txt dlsp3.txt dlsp4.txt dlsp5.txt dlsp6.txt dlsp7.txt dlsp8.txt dlsp9.txt dlsp10.txt > $$G/codebookd.c && \
-	$$G/generate_codebook lsp_cbjmv lspjmv1.txt lspjmv2.txt lspjmv3.txt > $$G/codebookjmv.c && \
-	$$G/generate_codebook ge_cb gecb.txt > $$G/codebookge.c && \
-	$$G/generate_codebook newamp1vq_cb train_120_1.txt train_120_2.txt > $$G/codebooknewamp1.c && \
-	$$G/generate_codebook newamp1_energy_cb newamp1_energy_q.txt > $$G/codebooknewamp1_energy.c && \
-	$$G/generate_codebook newamp2vq_cb codes_450.txt > $$G/codebooknewamp2.c && \
-	$$G/generate_codebook newamp2_energy_cb newamp2_energy_q.txt > $$G/codebooknewamp2_energy.c && \
-	mv $$G/codebook.c.part $$G/codebook.c
-
-C2_ARM_OBJ = $(addprefix $(O)/c2-arm/,$(C2_FILES:.c=.o) $(addsuffix .o,$(C2_BOOKS)))
-C2_HOST_OBJ = $(addprefix $(O)/c2-host/,$(C2_FILES:.c=.o) $(addsuffix .o,$(C2_BOOKS)))
-$(C2_ARM_OBJ) $(C2_HOST_OBJ): $(O)/c2-gen/codebook.c
-$(addprefix $(O)/c2-arm/,$(C2_FILES:.c=.o)): $(O)/c2-arm/%.o: $(C2)/src/%.c
-	@mkdir -p $(@D)
-	$(ARM_CC) $(C2_CFLAGS) -c -o $@ $<
-$(addprefix $(O)/c2-host/,$(C2_FILES:.c=.o)): $(O)/c2-host/%.o: $(C2)/src/%.c
-	@mkdir -p $(@D)
-	$(HOST_CC) $(C2_CFLAGS) -g -c -o $@ $<
-$(addprefix $(O)/c2-arm/,$(addsuffix .o,$(C2_BOOKS))): $(O)/c2-arm/%.o: $(O)/c2-gen/codebook.c
-	@mkdir -p $(@D)
-	$(ARM_CC) $(C2_CFLAGS) -c -o $@ $(O)/c2-gen/$*.c
-$(addprefix $(O)/c2-host/,$(addsuffix .o,$(C2_BOOKS))): $(O)/c2-host/%.o: $(O)/c2-gen/codebook.c
-	@mkdir -p $(@D)
-	$(HOST_CC) $(C2_CFLAGS) -g -c -o $@ $(O)/c2-gen/$*.c
-$(C2)/src/%.c: $(C2)/src/codec2.h ;
-$(O)/c2-arm/libcodec2.a: $(C2_ARM_OBJ)
-	rm -f $@ && $(ARM_AR) rcs $@ $^
-$(O)/c2-host/libcodec2.a: $(C2_HOST_OBJ)
-	rm -f $@ && $(HOST_AR) rcs $@ $^
-$(O)/LICENSE.codec2: $(C2)/src/codec2.h
-	cp $(C2)/COPYING $@
-
-C2_INC = -I$(C2)/src -I$(O)/c2-gen
+# Codec2: M17 voice is the Codec2 module's now (../radio.codec2); the test
+# reflector and c2bench still build it here
+include codec2.mk
 
 # GSM 06.10 full rate for EchoLink, from libgsm's release (Jutta Degener and
 # Carsten Bormann, TU Berlin), built here as a static library for the phone and
@@ -120,17 +52,17 @@ $(O)/LICENSE.gsm: $(GSM)/inc/gsm.h
 	cp $(GSM)/COPYRIGHT $@
 GSM_INC = -I$(GSM)/inc
 
-$(O)/arm/$(APP)/$(APP): $(O)/c2-arm/libcodec2.a $(O)/gsm-arm/libgsm.a $(O)/LICENSE.codec2 $(O)/LICENSE.gsm
-$(O)/arm/$(APP)/$(APP): CFLAGS += $(C2_INC) $(GSM_INC)
-$(O)/arm/$(APP)/$(APP): LDLIBS += $(O)/c2-arm/libcodec2.a $(O)/gsm-arm/libgsm.a
+$(O)/arm/$(APP)/$(APP): $(O)/gsm-arm/libgsm.a $(O)/LICENSE.gsm
+$(O)/arm/$(APP)/$(APP): CFLAGS += $(GSM_INC)
+$(O)/arm/$(APP)/$(APP): LDLIBS += $(O)/gsm-arm/libgsm.a
 # AllStarLink's token over https, with the SDK's mbedTLS, on the phone; the
 # simulator's build has http:// only, for the test API, so it needs nothing the PC may not have
 $(O)/arm/$(APP)/$(APP): CFLAGS += -DAS_TLS -DUBER_TLS
 $(O)/arm/$(APP)/$(APP): LDLIBS += -lmbedtls -lmbedx509 -lmbedcrypto -lopus -lz
 $(O)/host/$(APP)/$(APP): LDLIBS += -lopus -lz
-$(O)/host/$(APP)/$(APP): $(O)/c2-host/libcodec2.a $(O)/gsm-host/libgsm.a $(O)/LICENSE.codec2 $(O)/LICENSE.gsm
-$(O)/host/$(APP)/$(APP): CFLAGS += $(C2_INC) $(GSM_INC)
-$(O)/host/$(APP)/$(APP): LDLIBS += $(O)/c2-host/libcodec2.a $(O)/gsm-host/libgsm.a
+$(O)/host/$(APP)/$(APP): $(O)/gsm-host/libgsm.a $(O)/LICENSE.gsm
+$(O)/host/$(APP)/$(APP): CFLAGS += $(GSM_INC)
+$(O)/host/$(APP)/$(APP): LDLIBS += $(O)/gsm-host/libgsm.a
 
 # the tools: a test DMR master, a test YSF reflector, a test D-STAR reflector, a test M17 reflector, a test EchoLink node and vocoder checks, for the phone and this PC
 TOOLS_ARM = $(O)/arm/tools/dmrmaster $(O)/arm/tools/ysfrefl $(O)/arm/tools/dsrefl $(O)/arm/tools/m17refl $(O)/arm/tools/elnode $(O)/arm/tools/asnode $(O)/arm/tools/ambetest $(O)/arm/tools/c2bench
@@ -246,11 +178,23 @@ check-schema:
 	@sed 's/@PORT@/62031/; s/@SDRPORT@/8073/' tests/net/codeplug-sdr.json > $(O)/codeplug-sdr.json
 	@python3 tools/check-codeplug.py schema/example.json $(O)/codeplug-m17.json $(O)/codeplug-el.json $(O)/codeplug-el-proxy.json $(O)/codeplug-as.json $(O)/codeplug-ysf.json $(O)/codeplug-amb.json $(O)/codeplug-ds.json $(O)/codeplug-sdr.json; r=$$?; if [ $$r = 2 ]; then echo "check-schema: no jsonschema 4.18 or later, skipped"; elif [ $$r != 0 ]; then exit 1; fi
 
-check: test-dmr test-ysf test-dstar test-m17 test-echolink test-allstar test-codeplug check-schema check-net
-check-net: $(O)/host/$(APP)/$(APP) $(O)/host/tools/dmrmaster $(O)/host/tools/ysfrefl $(O)/host/tools/dsrefl $(O)/host/tools/m17refl $(O)/host/tools/elnode $(O)/host/tools/asnode
-	sh tests/net/net-test.sh $(O) "$(SIM)"
+# codec modules: finding them, the Codec2 module against Codec2 here, and modules that go wrong
+$(O)/host/tests/test_vmod: tests/test_vmod.c vmod.c vmod.h jw.c jw.h $(O)/c2-host/libcodec2.a $(HOST_LIB)
+	@mkdir -p $(@D)
+	$(HOST_CC) -O1 -g $(T48_FLAGS) $(C2_INC) -I$(T48_SHARE)/libt48/include -fsanitize=address,undefined -o $@ tests/test_vmod.c vmod.c jw.c $(O)/c2-host/libcodec2.a $(HOST_LIB) -lm
+test-vmod: $(O)/host/tests/test_vmod $(O)/codec2mod/host/radio.codec2/radio.codec2
+	$(O)/host/tests/test_vmod $(abspath $(O))/codec2mod/host/radio.codec2 $(C2)/raw/hts1a.raw
+
+check: test-dmr test-ysf test-dstar test-m17 test-echolink test-allstar test-codeplug test-vmod check-schema check-net
+check-net: $(O)/host/$(APP)/$(APP) $(O)/codec2mod/host/radio.codec2/radio.codec2 $(O)/host/tools/dmrmaster $(O)/host/tools/ysfrefl $(O)/host/tools/dsrefl $(O)/host/tools/m17refl $(O)/host/tools/elnode $(O)/host/tools/asnode
+	sh tests/net/net-test.sh $(O) "$(SIM)" $(abspath $(O))/codec2mod/host/radio.codec2
 all: tools
-.PHONY: tools test-dmr test-ysf test-dstar test-m17 test-echolink test-allstar test-codeplug check-schema check-net
+# the Codec2 module, for this PC, for the tests: M17 needs it
+$(O)/codec2mod/host/radio.codec2/radio.codec2: FORCE
+	$(MAKE) -C ../radio.codec2 O=$(abspath $(O))/codec2mod $(abspath $(O))/codec2mod/host/radio.codec2/radio.codec2
+FORCE:
+
+.PHONY: test-vmod tools test-dmr test-ysf test-dstar test-m17 test-echolink test-allstar test-codeplug check-schema check-net
 
 # the smoke test looks in an empty sysfs, not this PC's
 export T48_SYS = $(abspath $(O))/nosys

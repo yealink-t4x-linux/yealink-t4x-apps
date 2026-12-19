@@ -1,9 +1,9 @@
 {
   "id": "radio",
   "name": "Radio",
-  "version": "0.8.0",
-  "description": "A radio control head: DMR over IP to a DMR master, with a DVstick AMBE vocoder on the USB socket, M17 over IP to an M17 reflector, with Codec2 in software, EchoLink, with GSM in software, and AllStarLink as an app. Mute is PTT",
-  "api": 8,
+  "version": "0.9.0",
+  "description": "A radio control head: DMR over IP to a DMR master, YSF and D-STAR to reflectors, with a DVstick or AMBEserver vocoder, EchoLink, with GSM in software, AllStarLink as an app, and an SDR receiver. M17 over IP with the Codec2 module. Mute is PTT",
+  "api": 9,
   "exec": "radio",
   "icon": "icon.ppm",
   "category": "Radio",

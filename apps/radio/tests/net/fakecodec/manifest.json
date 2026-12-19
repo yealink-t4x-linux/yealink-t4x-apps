@@ -1,0 +1,11 @@
+{
+  "id": "radio.fakecodec",
+  "name": "Test codec",
+  "version": "0.0.1",
+  "description": "A stand-in software AMBE vocoder, for the tests",
+  "api": 9,
+  "exec": "fakecodec.py",
+  "module_of": "radio",
+  "permissions": [],
+  "radio": { "role": "codec", "protocol": 1, "codecs": ["dmr-ambe"] }
+}
