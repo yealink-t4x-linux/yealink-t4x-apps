@@ -127,7 +127,7 @@
         "rtp_port": { "type": "integer", "minimum": 1, "maximum": 65534, "description": "echolink-net, for testing: the UDP port the app listens on, RTCP the next. Missing: 5198, as EchoLink needs." },
         "peer_rtp_port": { "type": "integer", "minimum": 1, "maximum": 65534, "description": "echolink-net, for testing: the node's UDP port. Missing: 5198." },
         "login": { "enum": ["challenge", "plain"], "default": "challenge", "description": "echolink-net: challenge (the default) answers the server's challenge with an MD5 hash, so the password never travels; plain is the old login, which sends it as it is." },
-        "proxy_host": { "type": "string", "maxLength": 63, "description": "echolink-net: an EchoLink proxy to go through. All of EchoLink then travels over one TCP connection to it, so UDP 5198 and 5199 need not reach the phone." },
+        "proxy_host": { "type": "string", "maxLength": 63, "description": "echolink-net: an EchoLink proxy to go through. All of EchoLink then travels over one TCP connection to it, so UDP 5198 and 5199 need not reach the phone. Missing: a public proxy, chosen by the app from EchoLink's list as EchoLink's own program does, the nearest first; empty: none, direct, for a phone those ports reach." },
         "proxy_port": { "type": "integer", "minimum": 1, "maximum": 65535, "description": "echolink-net: the proxy's port. Missing: 8100." },
         "url": { "type": "string", "maxLength": 159, "description": "An SDR receiver's address, http:// or https://, as http://ubersdr.lan/." },
         "protocol": { "enum": ["dextra", "dcs"], "description": "dstar-net: how to reach the reflector. Missing: dcs if the designator starts DCS, else dextra (XRF and XLX reflectors)." },

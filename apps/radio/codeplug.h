@@ -42,7 +42,8 @@ struct cp_server {
     char url[160];                /* an SDR receiver (module: its service, as ubersdr): its address, http:// or https:// */
     int rtp_port, peer_port;      /* echolink-net, for testing: our UDP port and the node's; 0 is EchoLink's 5198 */
     int plain_login;              /* echolink-net: "login": "plain", the old login that sends the password as it is */
-    char proxy_host[64];          /* echolink-net: an EchoLink proxy to go through, or "" */
+    char proxy_host[64];          /* echolink-net: an EchoLink proxy to go through; "" with proxy_host_set: none (direct); not set: a public one, chosen by the app */
+    int proxy_host_set;
     int proxy_port;               /* 0: 8100 */
     char proxy_password[64];
     int as_iax_auth;              /* allstar-net: "auth": "iax", a fixed IAX user the node gave us (password: its secret) */

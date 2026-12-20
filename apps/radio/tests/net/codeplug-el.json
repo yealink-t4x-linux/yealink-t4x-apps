@@ -8,7 +8,7 @@
   ],
   "servers": [
     { "id": "el", "name": "Test EchoLink", "module": "echolink-net", "host": "127.0.0.1", "port": @ELDIR@, "password": "passw0rd",
-      "rtp_port": @ELRTP@, "peer_rtp_port": @ELPORT@ }
+      "rtp_port": @ELRTP@, "peer_rtp_port": @ELPORT@, "proxy_host": "" }
   ],
   "modes": {
     "echolink": {

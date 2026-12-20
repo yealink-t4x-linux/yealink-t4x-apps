@@ -121,6 +121,17 @@ int el_px_pack(uint8_t *out, int cap, int type, struct in_addr ip, const void *d
  * there yet, -1 if it is longer than max */
 int el_px_unpack(const uint8_t *p, int len, int max, int *type, struct in_addr *ip, const uint8_t **data, int *dlen);
 
+/* ---------- EchoLink's public proxies ---------- */
+
+/* the list as EchoLink's own program reads it: a web page, nearest to the asker first */
+#define EL_PROXY_LIST_URL "https://www.echolink.org/proxylist.jsp"
+#define EL_PROXIES 24             /* the nearest ready ones kept */
+#define EL_PROXY_PUBLIC "PUBLIC"  /* every public proxy's password */
+struct el_proxy { char name[32]; char host[64]; int port; };
+/* The proxies the page shows Ready, in its order: how many, up to max. Each row of its
+ * table is name, host, port, last updated, status, version, comments. */
+int el_proxy_parse(const char *html, struct el_proxy *out, int max);
+
 /* ---------- the client ---------- */
 
 struct elnet_cfg {
@@ -138,6 +149,11 @@ struct elnet_cfg {
     char proxy_host[64];          /* an EchoLink proxy to go through, or "" */
     int proxy_port;               /* 8100 */
     char proxy_password[64];      /* PUBLIC for a public proxy */
+    /* a public proxy, chosen here: the nearest few first, each tried in turn until one
+     * takes us; proxy_host is the one in use. None in the list: direct */
+    int proxy_auto;
+    int nproxies;
+    struct el_proxy proxies[EL_PROXIES];
 };
 
 typedef void (*elnet_audio_fn)(void *ctx, const uint8_t gsm[EL_FRAMES][EL_GSM_BYTES]);
@@ -175,6 +191,7 @@ struct elnet {
     int tries;
     long long deadline, deadline_login, retry_at, next_keep, next_ping, last_rx;
     int retry_ms;
+    int pi, ptried;               /* a public proxy: the one in use, and how many failed since one last took us */
     struct el_peer who;           /* the node, as its SDES says */
     unsigned long rx_packets, tx_packets;
     net_link_fn on_link;
@@ -191,6 +208,8 @@ void elnet_init(struct elnet *n);
 /* log in and connect to cfg->node, or with no node wait for calls */
 void elnet_start(struct elnet *n, const struct elnet_cfg *cfg, long long now_us);
 void elnet_stop(struct elnet *n);   /* BYE if in a QSO, and OFF to the addressing server */
+/* the public proxy in use, or NULL (none, or one the code plug names) */
+const struct el_proxy *elnet_public_proxy(const struct elnet *n);
 /* end the QSO (BYE) and wait for calls, still logged in */
 void elnet_disconnect(struct elnet *n, long long now_us);
 /* its sockets, for poll(): up to 4 entries from p; the count */

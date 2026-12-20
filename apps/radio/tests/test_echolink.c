@@ -220,6 +220,66 @@ int main(void)
     md5(pw, 14, dg);
     CHECK(n == 7 + 16 && !memcmp(b, "N0CALL\n", 7) && !memcmp(b + 7, dg, 16), "the proxy login: callsign, newline, MD5 of password and nonce");
 
+    /* EchoLink's public proxy list: the Ready rows of its table, in its order */
+    {
+        static const char page[] = "<html><body>Public Proxies: <b>4</b> (<b>1</b> are busy)<table><tr class=\"header-row\"><th>Name</th><th>Host Address</th><th>Port</th></tr>\n"
+        "\t\t\t\t\t\t\t\t\t\t<tr class=\"normal-row\">\n"
+        "\t\t\t\t\t\t\t\t\t\t\t<td>PX ONE #001&nbsp;</td>\n"
+        "\t\t\t\t\t\t\t\t\t\t\t<td>px1.example.org&nbsp;</td>\n"
+        "\t\t\t\t\t\t\t\t\t\t\t<td>8100&nbsp;</td>\n"
+        "\t\t\t\t\t\t\t\t\t\t\t<td>22:17&nbsp;</td>\n"
+        "\t\t\t\t\t\t\t\t\t\t\t<td><font color=\"Green\">Ready&nbsp;</font></td>\n"
+        "\t\t\t\t\t\t\t\t\t\t\t<td>1.2.5c&nbsp;</td>\n"
+        "\t\t\t\t\t\t\t\t\t\t\t<td>Somewhere, no restrictions&nbsp;\n"
+        "\n"
+        "\t\t\t\t\t\t\t\t\t\t\t</td>\n"
+        "\t\t\t\t\t\t\t\t\t\t</tr>\n"
+        "\n"
+        "\t\t\t\t\t\t\t\t\t\t<tr class=\"normal-row\">\n"
+        "\t\t\t\t\t\t\t\t\t\t\t<td>PX BUSY&nbsp;</td>\n"
+        "\t\t\t\t\t\t\t\t\t\t\t<td>busy.example.org&nbsp;</td>\n"
+        "\t\t\t\t\t\t\t\t\t\t\t<td>8100&nbsp;</td>\n"
+        "\t\t\t\t\t\t\t\t\t\t\t<td>22:17&nbsp;</td>\n"
+        "\t\t\t\t\t\t\t\t\t\t\t<td><font color=\"Red\">Busy&nbsp;</font></td>\n"
+        "\t\t\t\t\t\t\t\t\t\t\t<td>1.2.5c&nbsp;</td>\n"
+        "\t\t\t\t\t\t\t\t\t\t\t<td>Somewhere, no restrictions&nbsp;\n"
+        "\n"
+        "\t\t\t\t\t\t\t\t\t\t\t</td>\n"
+        "\t\t\t\t\t\t\t\t\t\t</tr>\n"
+        "\n"
+        "\t\t\t\t\t\t\t\t\t\t<tr class=\"normal-row\">\n"
+        "\t\t\t\t\t\t\t\t\t\t\t<td>PX TWO&nbsp;</td>\n"
+        "\t\t\t\t\t\t\t\t\t\t\t<td>192.0.2.7&nbsp;</td>\n"
+        "\t\t\t\t\t\t\t\t\t\t\t<td>8200&nbsp;</td>\n"
+        "\t\t\t\t\t\t\t\t\t\t\t<td>22:17&nbsp;</td>\n"
+        "\t\t\t\t\t\t\t\t\t\t\t<td><font color=\"Green\">Ready&nbsp;</font></td>\n"
+        "\t\t\t\t\t\t\t\t\t\t\t<td>1.2.5c&nbsp;</td>\n"
+        "\t\t\t\t\t\t\t\t\t\t\t<td>Somewhere, no restrictions&nbsp;\n"
+        "\n"
+        "\t\t\t\t\t\t\t\t\t\t\t</td>\n"
+        "\t\t\t\t\t\t\t\t\t\t</tr>\n"
+        "\n"
+        "\t\t\t\t\t\t\t\t\t\t<tr class=\"normal-row\">\n"
+        "\t\t\t\t\t\t\t\t\t\t\t<td>PX BAD PORT&nbsp;</td>\n"
+        "\t\t\t\t\t\t\t\t\t\t\t<td>bad.example.org&nbsp;</td>\n"
+        "\t\t\t\t\t\t\t\t\t\t\t<td>none&nbsp;</td>\n"
+        "\t\t\t\t\t\t\t\t\t\t\t<td>22:17&nbsp;</td>\n"
+        "\t\t\t\t\t\t\t\t\t\t\t<td><font color=\"Green\">Ready&nbsp;</font></td>\n"
+        "\t\t\t\t\t\t\t\t\t\t\t<td>1.2.5c&nbsp;</td>\n"
+        "\t\t\t\t\t\t\t\t\t\t\t<td>Somewhere, no restrictions&nbsp;\n"
+        "\n"
+        "\t\t\t\t\t\t\t\t\t\t\t</td>\n"
+        "\t\t\t\t\t\t\t\t\t\t</tr>\n"
+        "</table></body></html>";
+        struct el_proxy px[EL_PROXIES];
+        int k = el_proxy_parse(page, px, EL_PROXIES);
+        CHECK(k == 2, "two ready proxies with a port (%d)", k);
+        CHECK(!strcmp(px[0].name, "PX ONE #001") && !strcmp(px[0].host, "px1.example.org") && px[0].port == 8100, "the first: %s %s %d", px[0].name, px[0].host, px[0].port);
+        CHECK(!strcmp(px[1].name, "PX TWO") && !strcmp(px[1].host, "192.0.2.7") && px[1].port == 8200, "the busy one left out: %s", px[1].name);
+        CHECK(el_proxy_parse(page, px, 1) == 1, "no more than asked for");
+        CHECK(el_proxy_parse("<html>no table</html>", px, EL_PROXIES) == 0, "a page with no list: none");
+    }
+
     printf("test_echolink: %d checks, %d failed\n", checks, failed);
     return failed != 0;
 }

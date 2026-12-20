@@ -372,6 +372,54 @@ int el_px_unpack(const uint8_t *p, int len, int max, int *type, struct in_addr *
     return EL_PX_HEAD + (int)n;
 }
 
+/* ---------- EchoLink's public proxies ---------- */
+
+/* a cell's text, without tags, &nbsp; and the spaces round it */
+static void cell_text(const char *a, const char *b, char *out, int n)
+{
+    int o = 0, tag = 0;
+    for (const char *p = a; p < b && o < n - 1; p++) {
+        if (*p == '<') { tag = 1; continue; }
+        if (*p == '>') { tag = 0; continue; }
+        if (tag) continue;
+        if (!strncmp(p, "&nbsp;", 6)) { out[o++] = ' '; p += 5; continue; }
+        out[o++] = *p == '\t' || *p == '\r' || *p == '\n' ? ' ' : *p;
+    }
+    out[o] = 0;
+    while (o && out[o - 1] == ' ') out[--o] = 0;
+    int s = 0;
+    while (out[s] == ' ') s++;
+    if (s) memmove(out, out + s, (size_t)(o - s + 1));
+}
+
+int el_proxy_parse(const char *html, struct el_proxy *out, int max)
+{
+    int k = 0;
+    const char *p = html;
+    while (k < max && (p = strstr(p, "<tr")) != NULL) {
+        const char *end = strstr(p + 3, "</tr>");
+        if (!end) break;
+        char cells[5][80];
+        int nc = 0;
+        const char *c = p;
+        while (nc < 5 && (c = strstr(c, "<td")) != NULL && c < end) {
+            const char *s = strchr(c, '>'), *e = strstr(c, "</td>");
+            if (!s || !e || e > end) break;
+            cell_text(s + 1, e, cells[nc++], (int)sizeof cells[0]);
+            c = e + 5;
+        }
+        p = end + 5;
+        if (nc < 5 || strcmp(cells[4], "Ready")) continue;
+        long port = strtol(cells[2], NULL, 10);
+        if (port < 1 || port > 65535 || !cells[1][0] || strlen(cells[1]) >= sizeof out[0].host || strchr(cells[1], ' ')) continue;
+        struct el_proxy *x = &out[k++];
+        snprintf(x->name, sizeof x->name, "%s", cells[0]);
+        snprintf(x->host, sizeof x->host, "%s", cells[1]);
+        x->port = (int)port;
+    }
+    return k;
+}
+
 /* ---------- the client ---------- */
 
 enum { S_IDLE, S_PROXY, S_LOGIN, S_LOOKUP, S_CALL, S_UP, S_LISTEN, S_WAIT, S_REFUSED };
@@ -399,6 +447,35 @@ static void close_fd(int *fd)
 }
 
 static int proxied(const struct elnet *n) { return n->cfg.proxy_host[0] != 0; }
+
+const struct el_proxy *elnet_public_proxy(const struct elnet *n)
+{
+    return n->cfg.proxy_auto && n->cfg.nproxies ? &n->cfg.proxies[n->pi] : NULL;
+}
+
+static void use_proxy(struct elnet *n)
+{
+    const struct el_proxy *x = &n->cfg.proxies[n->pi];
+    snprintf(n->cfg.proxy_host, sizeof n->cfg.proxy_host, "%s", x->host);
+    n->cfg.proxy_port = x->port;
+    snprintf(n->cfg.proxy_password, sizeof n->cfg.proxy_password, "%s", EL_PROXY_PUBLIC);
+}
+
+static void begin(struct elnet *n, long long now);
+
+/* A public proxy failed before it took us: the next, at once, while there are untried
+ * ones. 1 if it is being tried; 0 when every one has failed, to wait and try again */
+static int next_proxy(struct elnet *n, long long now, const char *why)
+{
+    if (!n->cfg.proxy_auto || n->cfg.nproxies < 2 || ++n->ptried >= n->cfg.nproxies) return 0;
+    char t[96];
+    snprintf(t, sizeof t, "%s: trying %s", why, n->cfg.proxies[(n->pi + 1) % n->cfg.nproxies].name);
+    n->pi = (n->pi + 1) % n->cfg.nproxies;
+    use_proxy(n);
+    tell(n, NET_CONNECTING, "echolink.proxy_next", t);
+    begin(n, now);
+    return 1;
+}
 
 void elnet_init(struct elnet *n)
 {
@@ -612,11 +689,14 @@ static void begin(struct elnet *n, long long now)
     if (proxied(n)) {
         struct sockaddr_in a;
         udp_close(n);   /* the proxy carries both ports */
-        if (resolve(n->cfg.proxy_host, n->cfg.proxy_port, SOCK_STREAM, &a) < 0) { retry(n, now, 0, "unreachable", "Proxy not found"); return; }
+        if (resolve(n->cfg.proxy_host, n->cfg.proxy_port, SOCK_STREAM, &a) < 0) {
+            if (!next_proxy(n, now, "Proxy not found")) retry(n, now, 0, "unreachable", "Proxy not found");
+            return;
+        }
         n->px = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
         if (n->px < 0 || (connect(n->px, (struct sockaddr *)&a, sizeof a) < 0 && errno != EINPROGRESS)) {
             px_close(n);
-            retry(n, now, 0, "unreachable", "No route to proxy");
+            if (!next_proxy(n, now, "No route to proxy")) retry(n, now, 0, "unreachable", "No route to proxy");
             return;
         }
         n->px_state = PX_CONNECTING;
@@ -645,6 +725,17 @@ void elnet_start(struct elnet *n, const struct elnet_cfg *cfg, long long now)
     if (!n->cfg.rtp_port) n->cfg.rtp_port = EL_PORT;
     if (!n->cfg.peer_port) n->cfg.peer_port = EL_PORT;
     if (!n->cfg.proxy_port) n->cfg.proxy_port = EL_PROXY_PORT;
+    if (n->cfg.proxy_auto) {
+        /* the nearest few first, one of them at random, so not everyone near takes the same */
+        if (n->cfg.nproxies > EL_PROXIES) n->cfg.nproxies = EL_PROXIES;
+        n->cfg.proxy_host[0] = 0;
+        n->ptried = 0;
+        if (n->cfg.nproxies) {
+            int few = n->cfg.nproxies < 5 ? n->cfg.nproxies : 5;
+            n->pi = (int)(((unsigned)(now / 1000) ^ (unsigned)getpid()) % (unsigned)few);
+            use_proxy(n);
+        }
+    }
     n->retry_ms = 5000;
     n->logged_in = 0;
     if (!cfg->callsign[0] || !cfg->password[0]) { refuse(n, "login_refused", "No EchoLink callsign or password"); return; }
@@ -757,6 +848,7 @@ static void logged_in(struct elnet *n, long long now)
 {
     if (!strcmp(n->login_status, "OFF")) return;
     n->logged_in = 1;
+    n->ptried = 0;
     n->retry_at = 0;
     n->deadline_login = now + 5 * 60000000LL;   /* a login lasts about 7 minutes: again in 5 */
     if (n->login_then == THEN_LOOKUP && n->step == S_LOGIN) {
@@ -942,6 +1034,8 @@ static void px_lost(struct elnet *n, long long now, const char *text)
     px_close(n);
     n->req = R_NONE;
     n->req_open = 0;
+    /* a public proxy that never took us: the next */
+    if ((n->step == S_PROXY || (n->step == S_LOGIN && !n->logged_in)) && next_proxy(n, now, text)) return;
     if (n->step != S_IDLE && n->step != S_REFUSED) retry(n, now, 0, n->step == S_UP ? "link_lost" : "unreachable", text);
 }
 
@@ -971,6 +1065,11 @@ static void px_block(struct elnet *n, int type, struct in_addr ip, const uint8_t
         break;
     case EL_PX_SYSTEM:
         px_close(n);
+        if (n->cfg.proxy_auto) {
+            /* a public one busy or refusing: the next, or all of them again later */
+            if (!next_proxy(n, now, "Proxy refused access")) retry(n, now, 0, "unreachable", "No public proxy took us");
+            break;
+        }
         refuse(n, "login_refused", len == 1 && d[0] == EL_PX_BAD_PASSWORD ? "Proxy password refused" : "Proxy refused access");
         break;
     }
@@ -1064,6 +1163,7 @@ void elnet_tick(struct elnet *n, long long now)
         break;
     case S_WAIT:
         if (now >= n->retry_at) {
+            n->ptried = 0;   /* every public proxy may be tried again */
             if (n->logged_in && n->cfg.node[0] && (proxied(n) ? n->px_state == PX_UP : n->rtp >= 0)) {
                 /* still logged in: look the node up again */
                 char b[64];

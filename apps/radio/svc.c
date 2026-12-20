@@ -148,6 +148,14 @@ static struct {
     char dir_url[240], dir_cache[512];
     const sdr_service *dir_svc;
     struct cp_server dir_pick;    /* the listed receiver chosen, as a server not in the code plug ("dir-N") */
+    /* EchoLink's public proxies, fetched on a thread when one is to be chosen */
+    struct el_proxy elpx[EL_PROXIES];
+    int nelpx;
+    char elpx_error[64];
+    long long elpx_at;            /* when the list last came (or failed); 0: never */
+    pthread_t elpx_thread;
+    volatile int elpx_busy;
+    int elpx_seen, elpx_wait;     /* a fetch was started; EchoLink waits for it to connect */
     struct ds_slow_rx ds_text;    /* D-STAR: the message of the call being heard */
     struct elnet el;
     struct asnet as;
@@ -1130,10 +1138,58 @@ static void m17_connect(struct cp_server *s)
     m17net_start(&S.m17, &c, now_us());
 }
 
+static void on_link(void *ctx, enum net_link link, const char *code, const char *text);
+
+/* EchoLink's list of public proxies, read on its own thread: the page is large and the network slow */
+static void *elpx_work(void *arg)
+{
+    (void)arg;
+    const int cap = 640 * 1024;
+    char *b = malloc((size_t)cap), why[64] = "";
+    const char *url = getenv("RADIO_EL_PROXIES");   /* the tests' stand-in */
+    int st = b ? as_http_get(url ? url : EL_PROXY_LIST_URL, AS_CA_FILE, b, cap, why, sizeof why) : -1;
+    S.nelpx = st == 200 ? el_proxy_parse(b, S.elpx, EL_PROXIES) : 0;
+    if (st >= 0 && st != 200) snprintf(why, sizeof why, "the list answered %d", st);
+    else if (!b) snprintf(why, sizeof why, "out of memory");
+    else if (st == 200 && !S.nelpx) snprintf(why, sizeof why, "none ready");
+    snprintf(S.elpx_error, sizeof S.elpx_error, "%s", why);
+    free(b);
+    S.elpx_busy = 0;
+    char w = 1;
+    ssize_t r = write(S.sdr_pipe[1], &w, 1);   /* wake the loop */
+    (void)r;
+    return NULL;
+}
+
+static void elpx_fetch(void)
+{
+    if (S.elpx_busy) return;
+    if (S.elpx_seen) { pthread_join(S.elpx_thread, NULL); S.elpx_seen = 0; }
+    S.elpx_busy = 1;
+    if (pthread_create(&S.elpx_thread, NULL, elpx_work, NULL) != 0) { S.elpx_busy = 0; S.nelpx = 0; S.elpx_at = now_us(); return; }
+    S.elpx_seen = 1;
+}
+
+#define ELPX_FRESH_US (15 * 60000000LL)   /* the list is used this long, then fetched again */
+
 static void el_connect(struct cp_server *s)
 {
     struct elnet_cfg c;
     memset(&c, 0, sizeof c);
+    if (!s->proxy_host_set) {
+        /* a public proxy, as EchoLink's own program chooses one: from its list, the nearest first */
+        long long now = now_us();
+        if (S.elpx_busy || !S.elpx_at || now - S.elpx_at > ELPX_FRESH_US) {
+            elpx_fetch();
+            S.elpx_wait = 1;
+            elnet_stop(&S.el);
+            on_link(NULL, NET_CONNECTING, "echolink.proxy_list", "Finding a proxy");
+            return;
+        }
+        c.proxy_auto = 1;
+        c.nproxies = S.nelpx;
+        memcpy(c.proxies, S.elpx, sizeof c.proxies);
+    }
     snprintf(c.host, sizeof c.host, "%s", s->host);
     c.port = s->port;
     snprintf(c.callsign, sizeof c.callsign, "%s", S.cp.callsign);
@@ -1149,8 +1205,11 @@ static void el_connect(struct cp_server *s)
     c.proxy_port = s->proxy_port;
     snprintf(c.proxy_password, sizeof c.proxy_password, "%s", s->proxy_password[0] ? s->proxy_password : "PUBLIC");
     logf_("connecting to %s through %s (%s:%d%s%s) as %s, %s login", c.node[0] ? c.node : "no node", s->name, s->host, s->port,
-          c.proxy_host[0] ? ", proxy " : "", c.proxy_host, c.callsign, c.plain_login ? "plain" : "challenge");
+          c.proxy_host[0] ? ", proxy " : c.proxy_auto ? (c.nproxies ? ", a public proxy" : ", direct: no public proxy") : "",
+          c.proxy_host, c.callsign, c.plain_login ? "plain" : "challenge");
     elnet_start(&S.el, &c, now_us());
+    const struct el_proxy *x = elnet_public_proxy(&S.el);
+    if (x) logf_("echolink: trying public proxy %s (%s:%d)", x->name, x->host, x->port);
 }
 
 static void save_codeplug(void);
@@ -1551,6 +1610,11 @@ static void on_link(void *ctx, enum net_link link, const char *code, const char 
     snprintf(S.link_text, sizeof S.link_text, "%s", text ? text : "");
     logf_("link %s%s%s", link == NET_UP ? "up" : link == NET_CONNECTING ? "connecting" : "down", code ? ": " : "",
           code ? code : "");
+    if (code && !strcmp(code, "echolink.proxy_next")) logf_("echolink: %s", text ? text : "");
+    if (link == NET_UP && is_el()) {
+        const struct el_proxy *x = elnet_public_proxy(&S.el);
+        if (x) logf_("echolink: through public proxy %s (%s:%d)", x->name, x->host, x->port);
+    }
     if (link != NET_UP && (S.ptt == P_KEYING || S.ptt == P_TX)) tx_force_end("link_lost", "Link lost");
     if (code && (!strcmp(code, "echolink.bye") || !strcmp(code, "allstar.hangup"))) set_reason(code, text);   /* the far end went: say so */
     S.status_dirty = S.form_dirty = 1;
@@ -3422,6 +3486,14 @@ int svc_main(int ui_fd, int host_fd, const char *codeplug_path)
             if (S.rx.active && is_dmr()) send_call("update");
             else if (S.rx.active && is_rf() && rf_call_fill()) send_call("update");
         }
+        if (S.elpx_seen && !S.elpx_busy) {
+            /* the public proxies are in: EchoLink, if it is waiting, connects */
+            pthread_join(S.elpx_thread, NULL);
+            S.elpx_seen = 0;
+            S.elpx_at = now_us();
+            logf_("echolink proxies: %d ready%s%s", S.nelpx, S.elpx_error[0] ? ", " : "", S.elpx_error);
+            if (S.elpx_wait) { S.elpx_wait = 0; if (is_el()) net_connect(); }
+        }
         if (S.dir_seen && !S.dir_busy) {
             pthread_join(S.dir_thread, NULL);
             S.dir_seen = 0;
@@ -3467,6 +3539,7 @@ int svc_main(int ui_fd, int host_fd, const char *codeplug_path)
     tx_force_end("session_ended", "Radio closed");
     link_stop();
     if (S.dir_seen) pthread_join(S.dir_thread, NULL);
+    if (S.elpx_seen) pthread_join(S.elpx_thread, NULL);
     if (S.sp) munmap(S.sp, sizeof(sdr_spectrum));
     if (S.sp_fd >= 0) close(S.sp_fd);
     /* EchoLink's OFF to the addressing server: a second to finish, so the station is not left logged in */

@@ -410,7 +410,7 @@ static int read_v2(struct codeplug *n, const char *b, const char *e, char *err, 
         char login[16] = "";
         jr_str(v, e, "login", login, sizeof login);
         x->plain_login = !strcmp(login, "plain");
-        jr_str(v, e, "proxy_host", x->proxy_host, sizeof x->proxy_host);
+        x->proxy_host_set = jr_str(v, e, "proxy_host", x->proxy_host, sizeof x->proxy_host);
         x->proxy_port = (int)jr_int_or(v, e, "proxy_port", 0);
         if (x->proxy_port < 0 || x->proxy_port > 65535) x->proxy_port = 0;
         jr_str(v, e, "proxy_password", x->proxy_password, sizeof x->proxy_password);
@@ -1098,7 +1098,7 @@ int cp_save(struct codeplug *cp, const char *path)
         if (s->rtp_port) jw_kint(&w, "rtp_port", s->rtp_port);
         if (s->peer_port) jw_kint(&w, "peer_rtp_port", s->peer_port);
         if (s->plain_login) jw_kstr(&w, "login", "plain");
-        if (s->proxy_host[0]) jw_kstr(&w, "proxy_host", s->proxy_host);
+        if (s->proxy_host_set || s->proxy_host[0]) jw_kstr(&w, "proxy_host", s->proxy_host);
         if (s->proxy_port) jw_kint(&w, "proxy_port", s->proxy_port);
         if (s->proxy_password[0]) jw_kstr(&w, "proxy_password", s->proxy_password);
         if (s->as_iax_auth) jw_kstr(&w, "auth", "iax");

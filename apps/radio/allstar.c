@@ -377,10 +377,12 @@ static int http_req(const char *url, const char *body, const char *ca_file, char
         snprintf(why, (size_t)wn, "Cannot send to %s", host);
         return -1;
     }
-    char *b = malloc(16384);
+    /* room for the headers and as much body as the caller has room for */
+    int cap = on + 8192 > 16384 ? on + 8192 : 16384;
+    char *b = malloc((size_t)cap);
     int got = 0, r;
     if (!b) { c_close(&c); snprintf(why, (size_t)wn, "Out of memory"); return -1; }
-    while (got < 16383 && (r = c_read(&c, b + got, 16383 - got)) > 0) got += r;
+    while (got < cap - 1 && (r = c_read(&c, b + got, cap - 1 - got)) > 0) got += r;
     c_close(&c);
     b[got] = 0;
     int status = 0;

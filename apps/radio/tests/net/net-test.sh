@@ -10,7 +10,8 @@
 # "# codeplug: bad" starts from a code plug that does not load; one with
 # "# codeplug: m17" from codeplug-m17.json, format version 2 with an M17
 # section, in M17; one with "# codeplug: el" from codeplug-el.json (or
-# "# codeplug: elproxy", codeplug-el-proxy.json, through elnode's proxy), in
+# "# codeplug: elproxy", codeplug-el-proxy.json, through elnode's proxy; "# codeplug: elauto", codeplug-el-auto.json,
+# a public proxy chosen from idstub.py's stand-in list), in
 # EchoLink, with the test EchoLink addressing server and node (tools/elnode),
 # reached with "run $EL ...", which logs to $ELLOG; one with "# codeplug: as" from codeplug-as.json, in
 # AllStarLink, with the test node and token API (tools/asnode), "run $AS ...", logging to $ASLOG; one with "# codeplug: ysf" from
@@ -78,6 +79,8 @@ export FAKECODEC_STATS=$(pwd)/$O/fakecodec.stats
 # DMR callers' names from a stand-in for dv-lists (idstub.py), not the real one; its requests in $IDLOG
 export IDLOG=$(pwd)/$O/idstub.log
 export RADIO_ID_LOOKUP=http://127.0.0.1:$IDPORT/id/
+# EchoLink's public proxy list from the same stand-in: a busy one, one not there, and elnode's
+export RADIO_EL_PROXIES=http://127.0.0.1:$IDPORT/proxylist.jsp
 # four seconds of AMBE silence for the master to play
 python3 -c "import sys; sys.stdout.buffer.write(bytes.fromhex('b9e881526173002a6b') * 200)" > "$CALLFILE"
 fail=0
@@ -89,6 +92,7 @@ for t in tests/net/${ONLY:-*}.script; do   # ONLY=echolink make check-net: that 
     sed -n '2p' "$t" | grep -q '^# codeplug: m17' && plug=tests/net/codeplug-m17.json
     sed -n '2p' "$t" | grep -q '^# codeplug: el$' && plug=tests/net/codeplug-el.json
     sed -n '2p' "$t" | grep -q '^# codeplug: elproxy' && plug=tests/net/codeplug-el-proxy.json
+    sed -n '2p' "$t" | grep -q '^# codeplug: elauto$' && plug=tests/net/codeplug-el-auto.json
     sed -n '2p' "$t" | grep -q '^# codeplug: as$' && plug=tests/net/codeplug-as.json
     sed -n '2p' "$t" | grep -q '^# codeplug: ysf$' && plug=tests/net/codeplug-ysf.json
     sed -n '2p' "$t" | grep -q '^# codeplug: amb$' && plug=tests/net/codeplug-amb.json
@@ -133,7 +137,7 @@ for t in tests/net/${ONLY:-*}.script; do   # ONLY=echolink make check-net: that 
     rm -f "$SDRLOG"
     python3 ../ubersdr/tests/stub.py --port "$SDRPORT" --log "$SDRLOG" > "$O/sdrstub.log" 2>&1 & sdrstub=$!
     rm -f "$IDLOG"
-    python3 tests/net/idstub.py "$IDPORT" "$IDLOG" & idstub=$!
+    python3 tests/net/idstub.py "$IDPORT" "$IDLOG" "$ELPX" & idstub=$!
     python3 tests/net/fakeambe.py "$sim/ambe" --udp "$AMBEPORT" & fake=$!
     i=0; until [ -e "$sim/ambe/ready" ]; do i=$((i + 1)); [ $i -lt 50 ] || { kill $master $refl $elnode $asnode $ysfrefl $dsrefl $sdrstub $fake $idstub; exit 1; }; sleep 0.1; done
     sh tests/net/plug.sh "$sim" in
