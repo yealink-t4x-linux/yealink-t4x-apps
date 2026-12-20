@@ -7,7 +7,7 @@ Only one kind exists so far: **codec modules**, vocoders in software. [radio.cod
 ## What Radio does with a codec module
 
 - **At start** Radio reads every installed module's `manifest.json`. A module whose manifest has a `radio` object with `"role": "codec"` is a codec module, offering the codecs listed there.
-- **A mode can be used only when something can be its codec.** The mode list still shows the others, as not available and saying why. M17 needs `codec2-3200`, which only a module provides, so without one it says "Needs a Codec2 module". DMR, YSF and D-STAR use AMBE: a vocoder device in the code plug (a DVstick, or an AMBEserver) does every AMBE rate and comes first. Without one, a module offering the mode's codec is used, and the codec names say which modes that brings. A module offering `dmr-ambe` alone makes DMR and YSF available, and leaves D-STAR saying "Needs a vocoder".
+- **A mode can be used only when something can be its codec.** The mode list still shows the others, as not available and saying why. M17 needs `codec2-3200`, which only a module provides, so without one it says "Needs a Codec2 module". DMR, YSF and D-STAR use AMBE: a vocoder device in the code plug (a DVstick, or an AMBEserver) does every AMBE rate and comes first. Without one, a module offering the mode's codec is used, and the codec names say which modes that brings. The code plug can choose instead, codec by codec (`settings.codecs`, [schema/README.md](schema/README.md)): `device` for the vocoder device only, or a module's `id` for that module only, which the mode then says it needs if it is not installed. A module offering `dmr-ambe` alone makes DMR and YSF available, and leaves D-STAR saying "Needs a vocoder".
 - **Radio starts the module's program when a mode needs it** and stops it when another mode is chosen. One that fails is shown as failed, any TX through it ends with `vocoder_missing`, and Radio starts it again three seconds later.
 - The module has Radio's permissions and nothing more. It needs none of its own for this: everything comes and goes over its socket.
 
@@ -32,6 +32,7 @@ Only one kind exists so far: **codec modules**, vocoders in software. [radio.cod
 | `radio.role` | `codec` |
 | `radio.protocol` | the version of this page the module speaks: 1. Radio ignores a module of a version it does not speak |
 | `radio.codecs` | the codecs it offers, by the names below. Radio ignores names it does not know |
+| `settings` | optional: the module's own settings, as an app's ([app-protocol.md](https://github.com/yealink-t4x-linux/yealink-t4x-linux/blob/main/docs/app-protocol.md#the-manifest)): a server's address, a licence key. The owner sets them on the phone (Settings, App settings) or the web setup page; firmware before API level 13 does not show them, and the module gets the defaults. Radio hands them on in a `settings` message |
 
 ## The codecs
 
@@ -62,6 +63,7 @@ A packet whose first byte is `{` is a JSON object. Any other packet is a frame. 
 | From | Message | |
 |---|---|---|
 | Module | `register` | first, within 3 seconds of starting: `protocol` (1), `role` (`codec`), `name`, `version`, and `codecs`: what it can do with each, `{"codec": ..., "encode": true, "decode": true}`. Either may be false: a module that only decodes lets Radio receive and not transmit |
+| Radio | `settings` | after the `register`, before any `open`, if the manifest has `settings`: `values`, an object of them by key, each a string (`true` or `false` for a switch). The owner's, or the manifest's default. A change restarts Radio, and so the module |
 | Radio | `open` | `channel` (0 to 7) and `codec`: make that channel a fresh encoder or decoder of the codec. Radio uses channel 0 to encode and 1 to decode |
 | Module | `ack`, `nak` | the answer to `open` or `reset`, within 1 second, with its `channel`. A `nak` has a `code` and `text`. A `nak` to `open` stops the module |
 | Radio | `reset` | `channel`: start the channel's state afresh, as between calls. Answered as `open` is |
@@ -69,6 +71,7 @@ A packet whose first byte is `{` is a JSON object. Any other packet is a frame. 
 
 ```json
 {"type":"register","protocol":1,"role":"codec","name":"codec2","version":"0.1.0","codecs":[{"codec":"codec2-3200","encode":true,"decode":true}]}
+{"type":"settings","values":{"server":"192.0.2.40","loud":"false"}}
 {"type":"open","channel":0,"codec":"codec2-3200"}
 {"type":"ack","channel":0}
 {"type":"nak","channel":1,"code":"unsupported_codec","text":"Only codec2-3200"}

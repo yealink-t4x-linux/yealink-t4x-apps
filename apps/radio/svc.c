@@ -290,19 +290,34 @@ static int have_ambe_device(void)
     for (int i = 0; i < S.cp.ndevices; i++) if (!strcmp(S.cp.devices[i].module, "ambe")) return 1;
     return 0;
 }
-/* a module that offers the setup's codec, or NULL */
+/* who the code plug says does the setup's codec (settings.codecs): "" auto, "device", or a module's id */
+static const char *setup_codec_use(int setup)
+{
+    return cp_codec_use(&S.cp, setup_codec(setup));
+}
+/* the module that does the setup's codec, or NULL: the one the code plug names, if it
+ * is installed and offers the codec; with auto, the first that offers it */
 static const struct vmod_info *setup_vmod(int setup)
 {
-    const char *c = setup_codec(setup);
-    return c ? vmod_find(S.mods, S.nmods, c) : NULL;
+    const char *c = setup_codec(setup), *use = setup_codec_use(setup);
+    if (!c || !strcmp(use, "device")) return NULL;
+    if (!use[0]) return vmod_find(S.mods, S.nmods, c);
+    for (int i = 0; i < S.nmods; i++)
+        if (!strcmp(S.mods[i].id, use))
+            for (int k = 0; k < S.mods[i].ncodecs; k++) if (!strcmp(S.mods[i].codecs[k], c)) return &S.mods[i];
+    return NULL;
 }
-/* Who does the setup's codec: a configured AMBE device (a DVstick or an
- * AMBEserver) comes first for AMBE; else a module that offers it. With
+/* Who does the setup's codec. Codec2: a module. AMBE, as the code plug says:
+ * the device ("device"), a module by its id, or with auto a configured AMBE
+ * device (a DVstick or an AMBEserver) first, else a module that offers it. With
  * neither, AMBE is still the device's, to say the vocoder is missing. */
 static int uses_vmod_for(int setup)
 {
     if (setup == SETUP_M17) return 1;
     if (!setup_codec(setup)) return 0;
+    const char *use = setup_codec_use(setup);
+    if (!strcmp(use, "device")) return 0;
+    if (use[0]) return 1;
     return !have_ambe_device() && setup_vmod(setup);
 }
 static int uses_vmod(void) { return uses_vmod_for(S.selected); }
@@ -355,6 +370,9 @@ static int server_fits(int setup, const struct cp_server *s)
 /* why a setup whose codec nothing provides cannot be used, for its row in the list */
 static const char *codec_missing_text(int setup)
 {
+    static char b[64];
+    const char *use = setup_codec_use(setup);
+    if (use[0] && strcmp(use, "device")) { snprintf(b, sizeof b, "Needs the %s module", use); return b; }
     return setup == SETUP_M17 ? "Needs a Codec2 module" : "Needs a vocoder";
 }
 static int setup_available(int setup)
@@ -2508,6 +2526,10 @@ static void codeplug_check(void)
     if (st.st_ino == S.cp_st.st_ino && st.st_size == S.cp_st.st_size && st.st_mtime == S.cp_st.st_mtime &&
         st.st_mtim.tv_nsec == S.cp_st.st_mtim.tv_nsec) return;
     S.cp_st = st;
+    /* who does the codec now: if the new file changes it (settings.codecs, a vocoder added or
+     * removed), the codec in use is stopped and the right one started */
+    int was_vmod = S.selected ? uses_vmod() : 0;
+    const struct vmod_info *was_mod = was_vmod ? setup_vmod(S.selected) : NULL;
     /* a file that does not load leaves the one in use as it was */
     if (cp_load(&S.cp, S.cp_path, err, sizeof err) < 0) {
         logf_("%s has changed, but %s: keeping the one in use", S.cp_path, err);
@@ -2517,6 +2539,12 @@ static void codeplug_check(void)
     }
     logf_("%s has changed: read again", S.cp_path);
     ids_config();
+    if (S.selected && (was_vmod != uses_vmod() || (was_vmod && setup_vmod(S.selected) != was_mod))) {
+        logf_("the codec for %s is now %s", setups[S.selected].label, uses_vmod() ? (setup_vmod(S.selected) ? setup_vmod(S.selected)->id : "a module not installed") : "the vocoder device");
+        if (S.ambe_fd >= 0) codec_close(0);
+        vmod_stop(&S.vm);
+        S.vm_next = 0;
+    }
     if (S.cp.volume >= 0 && S.cp.volume != S.volume) { S.volume = S.cp.volume; volume_tell(); }
     else S.cp.volume = S.volume;   /* a file without one keeps the level in use */
     if (S.cp.note[0]) { logf_("code plug: %s", S.cp.note); set_reason("codeplug_note", S.cp.note); }

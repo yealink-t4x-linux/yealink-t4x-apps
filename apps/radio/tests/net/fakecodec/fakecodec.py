@@ -3,7 +3,8 @@
 # A stand-in codec module for net-test.sh (../../MODULES.md): offers DMR's
 # AMBE, as a software AMBE vocoder someone else wrote would. It "encodes"
 # speech to a 9-byte frame that counts up, as fakeambe.py does, and "decodes"
-# any frame to 20 ms of a 1 kHz tone. Counts in $FAKECODEC_STATS if set.
+# any frame to 20 ms of a 1 kHz tone. Counts in $FAKECODEC_STATS if set, with
+# the settings Radio handed it (its manifest's, or the owner's).
 import math, os, socket, struct, sys
 
 fd = int(os.environ.get("RADIO_MODULE_FD", "3"))
@@ -12,6 +13,7 @@ TONE = b"".join(struct.pack("<h", int(8000 * math.sin(2 * math.pi * 1000 * i / 8
 s.send(b'{"type":"register","protocol":1,"role":"codec","name":"fakecodec","version":"0.0.1",'
        b'"codecs":[{"codec":"dmr-ambe","encode":true,"decode":true}]}')
 enc = dec = 0
+got = "none"
 stats = os.environ.get("FAKECODEC_STATS")
 while True:
     try:
@@ -23,6 +25,11 @@ while True:
     if b[:1] == b"{":
         import json
         m = json.loads(b)
+        if m.get("type") == "settings":
+            got = json.dumps(m.get("values"), sort_keys=True, separators=(",", ":"))
+            if stats:
+                with open(stats, "w") as f:
+                    f.write(f"encoded {enc} decoded {dec} settings {got}\n")
         if m.get("type") in ("open", "reset"):
             ok = m.get("codec", "dmr-ambe") == "dmr-ambe"
             s.send(json.dumps({"type": "ack" if ok else "nak", "channel": m["channel"]}).encode())
@@ -36,4 +43,4 @@ while True:
         s.send(bytes([0x82, ch]) + seq + TONE)
     if stats and (enc + dec) % 10 == 0:
         with open(stats, "w") as f:
-            f.write(f"encoded {enc} decoded {dec}\n")
+            f.write(f"encoded {enc} decoded {dec} settings {got}\n")

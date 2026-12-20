@@ -27,7 +27,9 @@
 /* the members this app reads and writes; any others are kept as they came */
 static const char *const K_TOP[] = {"format", "version", "station", "settings", "devices", "servers", "modes", NULL};
 static const char *const K_STATION[] = {"callsign", NULL};
-static const char *const K_SETTINGS[] = {"tx_timeout", "tx_audio", "channel", "volume", NULL};
+static const char *const K_SETTINGS[] = {"tx_timeout", "tx_audio", "channel", "volume", "codecs", NULL};
+/* the codecs settings.codecs can choose for, in the order of codec_use */
+static const char *const cp_codec_names[CP_CODECS + 1] = {"dmr-ambe", "dstar-ambe", "codec2-3200", NULL};
 static const char *const K_DEVICE[] = {"id", "name", "module", "server", "connection", NULL};
 static const char *const K_CONN[] = {"type", "vid", "pid", "product", "host", "port", NULL};
 static const char *const K_SERVER[] = {"id", "name", "module", "host", "port", "password", "options", "designator", "rtp_port",
@@ -139,7 +141,7 @@ void cp_free(struct codeplug *cp)
     for (int i = 0; i < cp->nas_contacts; i++) free(cp->as_contacts[i].extra);
     for (int i = 0; i < cp->nmemories; i++) free(cp->memories[i].extra);
     for (int i = 0; i < cp->ndevices; i++) { free(cp->devices[i].extra); free(cp->devices[i].conn_extra); }
-    free(cp->extra); free(cp->station_extra); free(cp->settings_extra);
+    free(cp->extra); free(cp->station_extra); free(cp->settings_extra); free(cp->codecs_extra);
     free(cp->dmr_extra); free(cp->dmr_contacts); free(cp->dmr_channels); free(cp->dmr_section); free(cp->modes);
     free(cp->m17_extra); free(cp->m17_contacts_raw); free(cp->m17_channels); free(cp->m17_section);
     free(cp->ysf_extra); free(cp->ysf_channels); free(cp->ysf_section);
@@ -324,6 +326,19 @@ static int read_v2(struct codeplug *n, const char *b, const char *e, char *err, 
     jr_str(set, e, "tx_audio", n->tx_audio, sizeof n->tx_audio);
     jr_str(set, e, "channel", channel, sizeof channel);
     n->volume = (int)jr_int_or(set, e, "volume", -1);
+    const char *codecs = set ? t48_json_get(set, e, "codecs") : NULL;
+    if (codecs) {
+        for (int i = 0; i < CP_CODECS; i++) {
+            char *u = n->codec_use[i];
+            jr_str(codecs, e, cp_codec_names[i], u, sizeof n->codec_use[i]);
+            if (!strcmp(u, "auto")) u[0] = 0;
+            if (!strcmp(u, "device") && i == 2) {   /* no AMBE device does Codec2 */
+                snprintf(err, (size_t)errn, "settings.codecs: codec2-3200 cannot be the device's");
+                return -1;
+            }
+        }
+        n->codecs_extra = jr_extra(codecs, e, cp_codec_names);
+    }
     n->extra = jr_extra(b, e, K_TOP);
     n->station_extra = st ? jr_extra(st, e, K_STATION) : NULL;
     n->settings_extra = set ? jr_extra(set, e, K_SETTINGS) : NULL;
@@ -942,6 +957,14 @@ int cp_save(struct codeplug *cp, const char *path)
     const struct cp_memory *last = cp_memory_number(cp, cp->memory);
     if (last) jw_kstr(&w, "channel", last->id);
     if (cp->volume >= 0) jw_kint(&w, "volume", cp->volume);
+    int any = cp->codecs_extra != NULL;
+    for (int i = 0; i < CP_CODECS; i++) if (cp->codec_use[i][0]) any = 1;
+    if (any) {
+        jw_key(&w, "codecs"); jw_obj(&w);
+        for (int i = 0; i < CP_CODECS; i++) if (cp->codec_use[i][0]) jw_kstr(&w, cp_codec_names[i], cp->codec_use[i]);
+        jw_members(&w, cp->codecs_extra);
+        jw_obj_end(&w);
+    }
     jw_members(&w, cp->settings_extra);
     jw_obj_end(&w);
     jw_key(&w, "devices"); jw_arr(&w);
@@ -1248,6 +1271,12 @@ struct cp_memory *cp_memory_number(struct codeplug *cp, int number)
 {
     for (int i = 0; i < cp->nmemories; i++) if (cp->memories[i].number == number) return &cp->memories[i];
     return NULL;
+}
+
+const char *cp_codec_use(const struct codeplug *cp, const char *codec)
+{
+    for (int i = 0; i < CP_CODECS; i++) if (codec && !strcmp(codec, cp_codec_names[i])) return cp->codec_use[i];
+    return "";
 }
 
 const struct cp_contact *cp_contact_find(const struct codeplug *cp, int kind, uint32_t dmr_id)

@@ -41,6 +41,33 @@ static int read_file(const char *path, char *buf, size_t n)
     return (int)got;
 }
 
+/* A module's settings, from its manifest's "settings" as the phone reads them (a default
+ * that is a number or true or false as text), each the owner's value if the phone handed
+ * Radio one as "<id>:<key>" (firmware level 13), else the default. Too many to fit: none. */
+static void take_settings(struct vmod_info *m, const char *buf, const char *e)
+{
+    const char *list = t48_json_get(buf, e, "settings");
+    m->settings[0] = 0;
+    if (!t48_json_first(list, e)) return;
+    struct jw w;
+    jw_init(&w, m->settings, sizeof m->settings);
+    jw_obj(&w);
+    for (const char *v = t48_json_first(list, e); v; v = t48_json_next(v, e)) {
+        char key[48], def[160] = "", full[112];
+        const char *d = t48_json_get(v, e, "default");
+        double num;
+        if (!t48_json_str(t48_json_get(v, e, "key"), e, key, sizeof key) || !key[0] || strchr(key, '=')) continue;
+        if (!t48_json_str(d, e, def, sizeof def)) {
+            if (t48_json_num(d, e, &num)) snprintf(def, sizeof def, "%g", num);
+            else if (d) snprintf(def, sizeof def, "%s", t48_json_true(d, e) ? "true" : "false");
+        }
+        snprintf(full, sizeof full, "%s:%s", m->id, key);
+        jw_kstr(&w, key, t48_setting(full, def));
+    }
+    jw_obj_end(&w);
+    if (w.err) m->settings[0] = 0;
+}
+
 /* one module's folder: a codec module if its manifest says "radio": { "role": "codec", ... } */
 static int take(const char *dir, struct vmod_info *m)
 {
@@ -62,6 +89,7 @@ static int take(const char *dir, struct vmod_info *m)
     snprintf(m->exec, sizeof m->exec, "%s/%s", dir, exec);
     for (const char *v = t48_json_first(t48_json_get(r, e, "codecs"), e); v && m->ncodecs < VMOD_CODECS; v = t48_json_next(v, e))
         if (t48_json_str(v, e, m->codecs[m->ncodecs], sizeof m->codecs[0]) && vmod_codec_find(m->codecs[m->ncodecs])) m->ncodecs++;
+    take_settings(m, buf, e);
     return m->ncodecs > 0;
 }
 
@@ -159,6 +187,7 @@ int vmod_start(struct vmod *v, const struct vmod_info *m, const char *codec, lon
     vmod_init(v);
     snprintf(v->name, sizeof v->name, "%s", m->id);
     snprintf(v->codec, sizeof v->codec, "%s", codec);
+    snprintf(v->settings, sizeof v->settings, "%s", m->settings);
     if (!c) { fail(v, "unknown codec"); return -1; }
     v->bytes = c->bytes;
     int sv[2];
@@ -265,6 +294,12 @@ static void on_register(struct vmod *v, const char *b, const char *e, long long 
         v->dec_ok = jr_bool_or(c, e, "decode", 0);
     }
     if (!v->enc_ok && !v->dec_ok) { fail(v, "does not offer the codec"); return; }
+    /* its settings, before anything is opened: a module that does not know the message ignores it */
+    if (v->settings[0]) {
+        char b[1100];
+        snprintf(b, sizeof b, "{\"type\":\"settings\",\"values\":%s}", v->settings);
+        if (send_json(v, b) < 0) { fail(v, "the module has gone"); return; }
+    }
     open_channels(v, now_us);
 }
 

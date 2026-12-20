@@ -14,6 +14,7 @@
 #define RADIO_CODEPLUG_H
 #include <stdint.h>
 
+#define CP_CODECS 3               /* settings.codecs: dmr-ambe, dstar-ambe, codec2-3200 */
 #define CP_SERVERS 16
 #define CP_CONTACTS 256
 #define CP_MEMORIES 100
@@ -126,6 +127,8 @@ struct codeplug {
     int dmr_id_lookup_set;
     int tx_timeout;               /* seconds, 1 to 600 */
     char tx_audio[8];             /* "mic", or "tone" for testing without speaking */
+    char codec_use[CP_CODECS][48];   /* settings.codecs, by cp_codec_names: "" (auto), "device", or a module's id */
+    char *codecs_extra;           /* settings.codecs' other keys, kept */
     int volume;                   /* settings.volume: the app's own, 0 to 15; -1: none in the file */
     int memory;                   /* the channel last used, by number (settings.channel names it by id) */
     int nservers, ncontacts, nmemories, ndevices, ntaken;
@@ -184,6 +187,9 @@ struct cp_device *cp_device(struct codeplug *cp, const char *id);
 struct cp_memory *cp_memory_number(struct codeplug *cp, int number);
 /* the contact with this identity, or NULL */
 const struct cp_contact *cp_contact_find(const struct codeplug *cp, int kind, uint32_t dmr_id);
+/* who does a codec, from settings.codecs: "" for auto (an AMBE device first, else a
+ * module offering it), "device" (the AMBE device only), or a codec module's id */
+const char *cp_codec_use(const struct codeplug *cp, const char *codec);
 const struct cp_m17_contact *cp_m17_contact_find(const struct codeplug *cp, const char *callsign);
 const struct cp_el_contact *cp_el_contact_find(const struct codeplug *cp, const char *callsign);
 const struct cp_as_contact *cp_as_contact_find(const struct codeplug *cp, const char *node);

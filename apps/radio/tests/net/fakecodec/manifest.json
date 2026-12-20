@@ -7,5 +7,7 @@
   "exec": "fakecodec.py",
   "module_of": "radio",
   "permissions": [],
+  "settings": [ { "key": "greeting", "label": "Greeting", "type": "text", "default": "hello" },
+                { "key": "loud", "label": "Loud", "type": "bool", "default": false } ],
   "radio": { "role": "codec", "protocol": 1, "codecs": ["dmr-ambe"] }
 }

@@ -37,6 +37,8 @@ struct vmod_info {
     char dir[256], exec[256];
     char codecs[VMOD_CODECS][24];
     int ncodecs;
+    char settings[1024];          /* its settings as a JSON object, by key: the manifest's defaults, or the owner's,
+                                   * which the phone hands Radio as "<id>:<key>" (firmware level 13); "" with none */
 };
 
 /* the codecs Radio knows: name, bytes a frame, and the mode it serves */
@@ -59,6 +61,7 @@ struct vmod {
     int fd;
     pid_t pid;
     char name[48], version[24], codec[24];
+    char settings[1024];           /* sent after the register: the module's vmod_info settings */
     int bytes;                     /* a frame of this codec */
     int enc_ok, dec_ok;            /* what the module said it can do with it */
     int opened;                    /* channels acknowledged */

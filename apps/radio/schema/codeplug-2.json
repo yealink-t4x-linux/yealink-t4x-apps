@@ -22,7 +22,16 @@
         "tx_timeout": { "type": "integer", "minimum": 1, "maximum": 600, "default": 180, "description": "Seconds a transmission may last. Out of range: 180." },
         "tx_audio": { "enum": ["mic", "tone"], "default": "mic", "description": "tone sends a test tone instead of the microphone." },
         "channel": { "$ref": "#/$defs/id", "description": "The channel last used, by id. The app writes it when the channel changes." },
-        "volume": { "type": "integer", "minimum": 0, "maximum": 15, "default": 12, "description": "The app's own volume, 2 dB a step on the loudspeaker. The app writes it when the owner changes it." }
+        "volume": { "type": "integer", "minimum": 0, "maximum": 15, "default": 12, "description": "The app's own volume, 2 dB a step on the loudspeaker. The app writes it when the owner changes it." },
+        "codecs": {
+          "type": "object",
+          "description": "Who does each codec. auto (or missing): the AMBE vocoder device first, else an installed codec module that offers it. device: the AMBE vocoder device only. Otherwise a codec module's id, as radio.codec2: that module only, and the modes needing the codec say so if it is not installed.",
+          "properties": {
+            "dmr-ambe": { "$ref": "#/$defs/codec_use", "description": "DMR and YSF." },
+            "dstar-ambe": { "$ref": "#/$defs/codec_use", "description": "D-STAR." },
+            "codec2-3200": { "type": "string", "pattern": "^(auto|(?!device$)[a-z0-9][a-z0-9._-]{0,46})$", "default": "auto", "description": "M17: auto, or a module's id. No vocoder device does Codec2." }
+          }
+        }
       }
     },
     "devices": {
@@ -72,6 +81,7 @@
     }
   },
   "$defs": {
+    "codec_use": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,46}$", "default": "auto", "description": "auto, device, or a codec module's id." },
     "id": {
       "type": "string",
       "minLength": 1,

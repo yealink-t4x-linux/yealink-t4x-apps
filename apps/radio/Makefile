@@ -183,9 +183,10 @@ check-schema:
 	@sed 's/@ASPORT@/4569/g; s/@ASAPI@/4580/g' tests/net/codeplug-as.json > $(O)/codeplug-as.json
 	@sed 's/@PORT@/62031/; s/@YSFPORT@/42000/' tests/net/codeplug-ysf.json > $(O)/codeplug-ysf.json
 	@sed 's/@PORT@/62031/; s/@YSFPORT@/42000/; s/@AMBEPORT@/2460/' tests/net/codeplug-amb.json > $(O)/codeplug-amb.json
+	@sed 's/@PORT@/62031/; s/@YSFPORT@/42000/; s/@AMBEPORT@/2460/' tests/net/codeplug-codecs.json > $(O)/codeplug-codecs.json
 	@sed 's/@PORT@/62031/; s/@DSXPORT@/30001/; s/@DSDPORT@/30051/' tests/net/codeplug-ds.json > $(O)/codeplug-ds.json
 	@sed 's/@PORT@/62031/; s/@SDRPORT@/8073/' tests/net/codeplug-sdr.json > $(O)/codeplug-sdr.json
-	@python3 tools/check-codeplug.py schema/example.json $(O)/codeplug-m17.json $(O)/codeplug-el.json $(O)/codeplug-el-proxy.json $(O)/codeplug-as.json $(O)/codeplug-ysf.json $(O)/codeplug-amb.json $(O)/codeplug-ds.json $(O)/codeplug-sdr.json tests/net/codeplug-rf.json; r=$$?; if [ $$r = 2 ]; then echo "check-schema: no jsonschema 4.18 or later, skipped"; elif [ $$r != 0 ]; then exit 1; fi
+	@python3 tools/check-codeplug.py schema/example.json $(O)/codeplug-m17.json $(O)/codeplug-el.json $(O)/codeplug-el-proxy.json $(O)/codeplug-as.json $(O)/codeplug-ysf.json $(O)/codeplug-amb.json $(O)/codeplug-codecs.json $(O)/codeplug-ds.json $(O)/codeplug-sdr.json tests/net/codeplug-rf.json; r=$$?; if [ $$r = 2 ]; then echo "check-schema: no jsonschema 4.18 or later, skipped"; elif [ $$r != 0 ]; then exit 1; fi
 
 # codec modules: finding them, the Codec2 module against Codec2 here, and modules that go wrong
 $(O)/host/tests/test_vmod: tests/test_vmod.c vmod.c vmod.h jw.c jw.h $(O)/c2-host/libcodec2.a $(HOST_LIB)

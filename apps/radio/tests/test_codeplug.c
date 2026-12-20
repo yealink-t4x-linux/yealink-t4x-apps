@@ -524,6 +524,38 @@ static void test_sdr(void)
     free(cp);
 }
 
+/* settings.codecs: who does each codec */
+static const char CODECS[] =
+    "{ \"format\": \"radio-codeplug\", \"version\": 2,\n"
+    "  \"settings\": { \"codecs\": { \"dmr-ambe\": \"radio.fakecodec\", \"dstar-ambe\": \"device\", \"codec2-3200\": \"auto\", \"newcodec\": \"x\" } } }\n";
+
+static void test_codecs(void)
+{
+    struct codeplug *cp = calloc(1, sizeof *cp);
+    char err[128] = "";
+    put("codecs.json", CODECS);
+    CHECK(cp_load(cp, path("codecs.json"), err, sizeof err) == 0, "settings.codecs loads: %s", err);
+    CHECK(!strcmp(cp_codec_use(cp, "dmr-ambe"), "radio.fakecodec"), "DMR's AMBE: a module by id");
+    CHECK(!strcmp(cp_codec_use(cp, "dstar-ambe"), "device"), "D-STAR's AMBE: the device");
+    CHECK(!strcmp(cp_codec_use(cp, "codec2-3200"), ""), "auto is the same as missing");
+    CHECK(!strcmp(cp_codec_use(cp, "nothing"), ""), "a codec it has no say over: auto");
+    CHECK(cp_save(cp, path("codecs.json")) == 0, "saved");
+    const char *out = get("codecs.json");
+    CHECK(strstr(out, "\"codecs\":{\"dmr-ambe\":\"radio.fakecodec\",\"dstar-ambe\":\"device\",\"newcodec\":\"x\"}") != NULL,
+          "written back, auto left out, an unknown codec kept: %s", out);
+    cp_free(cp);
+    memset(cp, 0, sizeof *cp);
+    put("codecs2.json", "{ \"format\": \"radio-codeplug\", \"version\": 2, \"settings\": { \"codecs\": { \"codec2-3200\": \"device\" } } }\n");
+    CHECK(cp_load(cp, path("codecs2.json"), err, sizeof err) < 0 && strstr(err, "codec2-3200"), "Codec2 by the device: refused (%s)", err);
+    cp_free(cp);
+    memset(cp, 0, sizeof *cp);
+    put("codecs3.json", "{ \"format\": \"radio-codeplug\", \"version\": 2, \"settings\": { \"tx_timeout\": 60 } }\n");
+    CHECK(cp_load(cp, path("codecs3.json"), err, sizeof err) == 0 && cp_save(cp, path("codecs3.json")) == 0 && !strstr(get("codecs3.json"), "codecs"),
+          "none chosen: no codecs written");
+    cp_free(cp);
+    free(cp);
+}
+
 int main(void)
 {
     snprintf(dir, sizeof dir, "/tmp/test_codeplug.XXXXXX");
@@ -537,6 +569,7 @@ int main(void)
     test_ysf();
     test_dstar();
     test_sdr();
+    test_codecs();
     char cmd[300];
     snprintf(cmd, sizeof cmd, "rm -rf %s", dir);
     if (system(cmd)) { /* a temporary folder left behind */ }

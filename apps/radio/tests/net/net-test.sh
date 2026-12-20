@@ -19,6 +19,7 @@
 # "# codeplug: ds" from codeplug-ds.json, in D-STAR, with the test reflector (tools/dsrefl), "run $DS ...", logging to $DSLOG;
 # one with "# codeplug: sdr" from codeplug-sdr.json, an SDR receiver: the UberSDR app's stub receiver, its messages in $SDRLOG;
 # one with "# codeplug: mod" from codeplug-mod.json, DMR with no vocoder device;
+# one with "# codeplug: codecs" from codeplug-codecs.json, the AMBEserver's with settings.codecs choosing modules;
 # one with "# codeplug: rf" from codeplug-rf.json, a RadioFoundry radio on its cable: the stand-in DM-32UV
 # (tools/rfradio) plugged in beside the DVstick, reached with "run $RF ...", logging to $RFLOG; one with
 # "# codeplug: rfemu", the same code plug with the real firmware's radio instead: a DM-32UV in DM32EMU, its
@@ -94,6 +95,7 @@ for t in tests/net/${ONLY:-*}.script; do   # ONLY=echolink make check-net: that 
     sed -n '2p' "$t" | grep -q '^# codeplug: ds$' && plug=tests/net/codeplug-ds.json
     sed -n '2p' "$t" | grep -q '^# codeplug: sdr$' && plug=tests/net/codeplug-sdr.json
     sed -n '2p' "$t" | grep -q '^# codeplug: mod$' && plug=tests/net/codeplug-mod.json
+    sed -n '2p' "$t" | grep -q '^# codeplug: codecs$' && plug=tests/net/codeplug-codecs.json
     rfdev=0
     sed -n '2p' "$t" | grep -q '^# codeplug: rf$' && { plug=tests/net/codeplug-rf.json; rfdev=1; }
     if sed -n '2p' "$t" | grep -q '^# codeplug: rfemu$'; then

@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# codeplug: codecs
+# modules: fake
+# T48S, an AMBEserver in the code plug, but settings.codecs choosing the stand-in module for DMR's
+# AMBE and a module that is not installed for D-STAR's: DMR hears a call through the module, not
+# the AMBEserver, and D-STAR says which module it needs. Then the code plug is changed to choose
+# the device: the module stops and the AMBEserver takes over, without choosing DMR again.
+waitframe 5000
+expect app
+waitlog radio: codec module radio.fakecodec 0.0.1: dmr-ambe
+waitlog radio: modes with a vocoder: DMR over IP, YSF over IP, EchoLink, AllStarLink, SDR receiver
+waitlog radio: link up
+waitlog radio: codec module radio.fakecodec: ready
+run $MASTER call 2345678 9990 2 group $CALLFILE
+waitlog radio: call 1:
+wait 3500
+waitlog radio: call 1 ended
+run sh -c "grep -q 'decoded [1-9]' $FAKECODEC_STATS"
+run sh -c "! grep -q 'vocoder: AMBEserver' $SIMLOG"
+# the modes: D-STAR needs the module the code plug names
+touch 247 423
+wait 500
+shot build/t48-codecs-modes.png
+key x
+wait 300
+# the device chosen instead
+run sh -c "sed 's/\"radio.fakecodec\"/\"device\"/' build/sim/radio/codeplug.json > build/sim/radio/new.json && mv build/sim/radio/new.json build/sim/radio/codeplug.json"
+waitlog the codec for DMR over IP is now the vocoder device
+waitlog radio: vocoder: AMBEserver 127.0.0.1
+waitlog radio: vocoder AMBE3000R V120.FAKE, 1 channels
+key x
+waitscreen launcher 3000

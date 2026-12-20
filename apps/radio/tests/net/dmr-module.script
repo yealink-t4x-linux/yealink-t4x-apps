@@ -12,6 +12,8 @@ waitlog radio: codec module radio.fakecodec 0.0.1: dmr-ambe
 waitlog radio: modes with a vocoder: DMR over IP, YSF over IP, EchoLink, AllStarLink, SDR receiver
 waitlog radio: link up
 waitlog radio: codec module radio.fakecodec: ready
+# its settings, handed on before the codec opened: the manifest's defaults here
+run sh -c "grep -q 'settings {\"greeting\":\"hello\",\"loud\":\"false\"}' $FAKECODEC_STATS"
 wait 300
 touch 247 423
 wait 500
