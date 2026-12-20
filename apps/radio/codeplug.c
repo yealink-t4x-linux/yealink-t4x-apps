@@ -34,7 +34,7 @@ static const char *const K_SERVER[] = {"id", "name", "module", "host", "port", "
                                        "peer_rtp_port", "login", "proxy_host", "proxy_port", "proxy_password", "auth", "iax_user",
                                        "token_url", "protocol", "url", NULL};
 static const char *const K_MODES[] = {"dmr", "ysf", "dstar", "sdr", "m17", "echolink", "allstar", NULL};
-static const char *const K_DMR[] = {"version", "radio_id", "contacts", "channels", NULL};
+static const char *const K_DMR[] = {"version", "radio_id", "id_lookup", "contacts", "channels", NULL};
 static const char *const K_CONTACT[] = {"id", "name", "call", "number", NULL};
 static const char *const K_CHANNEL[] = {"id", "number", "name", "server", "slot", "contact", NULL};
 static const char *const K_YSF[] = {"version", "channels", NULL};
@@ -457,6 +457,7 @@ static void keep_channel(struct codeplug *n, char **list, const char *v, const c
 static void read_dmr(struct codeplug *n, const char *dmr, const char *e)
 {
     n->dmr_id = (uint32_t)jr_int_or(dmr, e, "radio_id", 0);
+    n->dmr_id_lookup_set = jr_str(dmr, e, "id_lookup", n->dmr_id_lookup, sizeof n->dmr_id_lookup);
     n->dmr_extra = jr_extra(dmr, e, K_DMR);
     for (const char *v = t48_json_first(t48_json_get(dmr, e, "contacts"), e); v; v = t48_json_next(v, e)) {
         char call[16] = "group", id[CP_ID] = "";
@@ -996,6 +997,7 @@ int cp_save(struct codeplug *cp, const char *path)
         jw_obj(&w);
         jw_kint(&w, "version", DMR_VERSION);
         jw_kint(&w, "radio_id", cp->dmr_id);
+        if (cp->dmr_id_lookup_set) jw_kstr(&w, "id_lookup", cp->dmr_id_lookup);
         jw_key(&w, "contacts"); jw_arr(&w);
         for (int i = 0; i < cp->ncontacts; i++) {
             const struct cp_contact *c = &cp->contacts[i];

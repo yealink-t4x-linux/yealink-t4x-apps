@@ -28,6 +28,8 @@
 # (CODEC2_DIR, the module's folder for this PC), unless a line in its head says
 # "# modules: none" (no modules: no M17) or "# modules: fake" (fakecodec/, a
 # stand-in codec module offering DMR's AMBE, counting in $FAKECODEC_STATS).
+# DMR callers not in the contacts are named by tests/net/idstub.py, a stand-in for dv-lists
+# (RADIO_ID_LOOKUP), which logs each request to $IDLOG.
 # $SIMLOG is the simulator's log, for a script to look in. Run from the app's folder by make check.
 #   net-test.sh BUILD_DIR "SIMULATOR COMMAND" CODEC2_DIR
 set -e
@@ -52,6 +54,8 @@ DSXPORT=$((1100 + $$ % 1300)) DSDPORT=$((2400 + $$ % 1300)) DSCTL=$((3700 + $$ %
 RFCTL=$((9950 + $$ % 50))
 # the SDR receiver from 9500 to 9949
 SDRPORT=$((9500 + $$ % 450))
+# the DMR ID lookup's stand-in from 65000 to 65499
+IDPORT=$((65000 + $$ % 500))
 export MASTER="$MASTERBIN ctl -c $CTL"
 export M17="$M17BIN ctl -c $M17CTL"
 export SPEECH=$(pwd)/$O/codec2-1.2.0/raw/hts1a.raw
@@ -70,6 +74,9 @@ export SIMLOG=$(pwd)/$O/sim.log
 export RF="$RFBIN ctl -c $RFCTL"
 export RFLOG=$(pwd)/$O/rfradio.log
 export FAKECODEC_STATS=$(pwd)/$O/fakecodec.stats
+# DMR callers' names from a stand-in for dv-lists (idstub.py), not the real one; its requests in $IDLOG
+export IDLOG=$(pwd)/$O/idstub.log
+export RADIO_ID_LOOKUP=http://127.0.0.1:$IDPORT/id/
 # four seconds of AMBE silence for the master to play
 python3 -c "import sys; sys.stdout.buffer.write(bytes.fromhex('b9e881526173002a6b') * 200)" > "$CALLFILE"
 fail=0
@@ -122,8 +129,10 @@ for t in tests/net/${ONLY:-*}.script; do   # ONLY=echolink make check-net: that 
     "$DSBIN" -x "$DSXPORT" -d "$DSDPORT" -c "$DSCTL" > "$DSLOG" 2>&1 & dsrefl=$!
     rm -f "$SDRLOG"
     python3 ../ubersdr/tests/stub.py --port "$SDRPORT" --log "$SDRLOG" > "$O/sdrstub.log" 2>&1 & sdrstub=$!
+    rm -f "$IDLOG"
+    python3 tests/net/idstub.py "$IDPORT" "$IDLOG" & idstub=$!
     python3 tests/net/fakeambe.py "$sim/ambe" --udp "$AMBEPORT" & fake=$!
-    i=0; until [ -e "$sim/ambe/ready" ]; do i=$((i + 1)); [ $i -lt 50 ] || { kill $master $refl $elnode $asnode $ysfrefl $dsrefl $sdrstub $fake; exit 1; }; sleep 0.1; done
+    i=0; until [ -e "$sim/ambe/ready" ]; do i=$((i + 1)); [ $i -lt 50 ] || { kill $master $refl $elnode $asnode $ysfrefl $dsrefl $sdrstub $fake $idstub; exit 1; }; sleep 0.1; done
     sh tests/net/plug.sh "$sim" in
     rfradio=""
     if [ $rfdev = 2 ]; then
@@ -141,7 +150,7 @@ for t in tests/net/${ONLY:-*}.script; do   # ONLY=echolink make check-net: that 
     [ -n "$model" ] && extra="--model $model"
     r=0
     T48_SYS=$sim/sys T48_DEV=$sim/dev $simrun $extra --app radio --script "$t" 2>"$O/sim.log" || r=$?
-    kill $master $refl $elnode $asnode $ysfrefl $dsrefl $sdrstub $fake $rfradio 2>/dev/null; wait $master $refl $elnode $asnode $ysfrefl $dsrefl $sdrstub $fake $rfradio 2>/dev/null || true
+    kill $master $refl $elnode $asnode $ysfrefl $dsrefl $sdrstub $fake $rfradio $idstub 2>/dev/null; wait $master $refl $elnode $asnode $ysfrefl $dsrefl $sdrstub $fake $rfradio $idstub 2>/dev/null || true
     grep "radio:\|script\|FAIL" "$O/sim.log" | tail -40 || true
     echo "-- master"; cat "$O/master.log"
     echo "-- reflector"; cat "$O/m17refl.log"

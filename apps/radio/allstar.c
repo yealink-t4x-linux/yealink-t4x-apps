@@ -303,12 +303,13 @@ static int dechunk(char *b, int n)
     return out;
 }
 
-int as_http_post(const char *url, const char *body, const char *ca_file, char *out, int on, char *why, int wn)
+/* one request, POST with body or GET without: the status, or -1 with why */
+static int http_req(const char *url, const char *body, const char *ca_file, char *out, int on, char *why, int wn)
 {
     char host[128], port[8], path[256];
     int tls = !strncmp(url, "https://", 8);
     const char *h = url + (tls ? 8 : !strncmp(url, "http://", 7) ? 7 : 0);
-    if (h == url) { snprintf(why, (size_t)wn, "Bad token address"); return -1; }
+    if (h == url) { snprintf(why, (size_t)wn, "Bad address"); return -1; }
     const char *slash = strchr(h, '/'), *colon = strchr(h, ':');
     if (!slash) slash = h + strlen(h);
     if (colon && colon < slash) {
@@ -364,10 +365,14 @@ int as_http_post(const char *url, const char *body, const char *ca_file, char *o
     }
 #endif
     char req[1024];
-    int bl = (int)strlen(body);
-    int n = snprintf(req, sizeof req, "POST %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: T48-Radio\r\nContent-Type: application/json\r\n"
+    int bl = body ? (int)strlen(body) : 0, n;
+    if (body)
+        n = snprintf(req, sizeof req, "POST %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: T48-Radio\r\nContent-Type: application/json\r\n"
                      "Accept: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n", path, host, bl);
-    if (n >= (int)sizeof req || c_write(&c, req, n) < 0 || c_write(&c, body, bl) < 0) {
+    else
+        n = snprintf(req, sizeof req, "GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: T48-Radio\r\n"
+                     "Accept: application/json\r\nConnection: close\r\n\r\n", path, host);
+    if (n >= (int)sizeof req || c_write(&c, req, n) < 0 || (body && c_write(&c, body, bl) < 0)) {
         c_close(&c);
         snprintf(why, (size_t)wn, "Cannot send to %s", host);
         return -1;
@@ -393,6 +398,16 @@ int as_http_post(const char *url, const char *body, const char *ca_file, char *o
     snprintf(out, (size_t)on, "%.*s", bn, bd);
     free(b);
     return status;
+}
+
+int as_http_post(const char *url, const char *body, const char *ca_file, char *out, int on, char *why, int wn)
+{
+    return http_req(url, body, ca_file, out, on, why, wn);
+}
+
+int as_http_get(const char *url, const char *ca_file, char *out, int on, char *why, int wn)
+{
+    return http_req(url, NULL, ca_file, out, on, why, wn);
 }
 
 /* ---------- app_rpt's text frames ---------- */

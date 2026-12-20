@@ -72,6 +72,8 @@ int as_srv_parse(const uint8_t *msg, int len, char *target, int tn, int *port, s
 /* POST body to url (http:// or https://, the latter checked against ca_file), and the
  * answer's body. Blocks, for up to about 15 s. The HTTP status, or -1 with why. */
 int as_http_post(const char *url, const char *body, const char *ca_file, char *out, int on, char *why, int wn);
+/* GET url, the same way: also used for the DMR ID lookups (dmrid.c) */
+int as_http_get(const char *url, const char *ca_file, char *out, int on, char *why, int wn);
 
 /* ---------- app_rpt's text frames ---------- */
 enum as_text { AS_TEXT_OTHER, AS_TEXT_NEWKEY, AS_TEXT_NEWKEY1, AS_TEXT_DISCONNECT, AS_TEXT_LINKS };

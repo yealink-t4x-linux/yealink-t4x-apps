@@ -53,6 +53,7 @@
 #include "allstar.h"
 #include "audio.h"
 #include "codeplug.h"
+#include "dmrid.h"
 #include "dmr.h"
 #include "dstar.h"
 #include "sdr.h"
@@ -206,6 +207,8 @@ static struct {
         long long meter_at;       /* when the level was last sent */
     } tx;
     int status_dirty, form_dirty;
+    struct dmrid ids;             /* DMR callers' names, looked up and kept in memory */
+    volatile int ids_news;        /* the lookup's thread has an answer */
 } S;
 
 static long long now_us(void)
@@ -392,6 +395,51 @@ static void contact_name(int kind, uint32_t id, char *buf, size_t n)
     if (c && c->name[0]) snprintf(buf, n, "%s", c->name);
     else if (kind == CP_GROUP) snprintf(buf, n, "TG %u", id);
     else snprintf(buf, n, "%u", id);
+}
+
+/* ---------- DMR callers' names, from the lookup ---------- */
+
+static int id_fetch(const char *url, char *out, int on, char *why, int wn)
+{
+    return as_http_get(url, AS_CA_FILE, out, on, why, wn);
+}
+
+/* on the lookup's thread: wake the loop, which shows the call again */
+static void on_id_answer(void *arg, uint32_t id)
+{
+    (void)arg; (void)id;
+    S.ids_news = 1;
+    char b = 1;
+    ssize_t r = write(S.sdr_pipe[1], &b, 1);
+    (void)r;
+}
+
+/* the lookup's address, from the code plug: dv-lists if it names none. RADIO_ID_LOOKUP
+ * overrides it, for the tests' stand-in service (tests/net/idstub.py) */
+static void ids_config(void)
+{
+    const char *t = getenv("RADIO_ID_LOOKUP");
+    dmrid_set_base(&S.ids, t ? t : S.cp.dmr_id_lookup_set ? S.cp.dmr_id_lookup : DMRID_URL);
+}
+
+/* a caller not in the contacts, named by the lookup if it can: 1 with the name in buf, else 0 (and asked for) */
+static int id_name(uint32_t id, char *buf, size_t n, char *country, size_t cn)
+{
+    struct dmrid_entry e;
+    if (dmrid_get(&S.ids, id, now_us(), &e) != DMRID_KNOWN) return 0;
+    dmrid_label(&e, buf, (int)n);
+    if (country) snprintf(country, cn, "%s", e.country);
+    return 1;
+}
+
+/* the caller of a DMR call: a contact's name, the lookup's, or the id */
+static void caller_name(uint32_t id, char *buf, size_t n, char *country, size_t cn)
+{
+    if (country) country[0] = 0;
+    const struct cp_contact *c = cp_contact_find(&S.cp, CP_PRIVATE, id);
+    if (c && c->name[0]) { snprintf(buf, n, "%s", c->name); return; }
+    if (id_name(id, buf, n, country, cn)) return;
+    snprintf(buf, n, "%u", id);
 }
 
 /* why TX would be refused now, or NULL */
@@ -866,7 +914,8 @@ static void write_call(struct jw *w, const char *state)
     if (is_el()) { write_el_call(w); jw_obj_end(w); return; }
     if (is_as()) { write_as_call(w); jw_obj_end(w); return; }
     if (is_rf()) { write_rf_call(w); jw_obj_end(w); return; }
-    contact_name(CP_PRIVATE, S.rx.src, src, sizeof src);
+    char country[32];
+    caller_name(S.rx.src, src, sizeof src, country, sizeof country);
     if (S.rx.priv) {
         if (S.rx.dst == S.cp.dmr_id) snprintf(dst, sizeof dst, "You");
         else contact_name(CP_PRIVATE, S.rx.dst, dst, sizeof dst);
@@ -877,6 +926,7 @@ static void write_call(struct jw *w, const char *state)
     jw_obj(w); jw_kstr(w, "role", "source"); jw_kstr(w, "label", "Caller"); jw_kstr(w, "value", src); jw_obj_end(w);
     snprintf(b, sizeof b, "DMR ID %u", S.rx.src);
     jw_obj(w); jw_kstr(w, "role", "source_detail"); jw_kstr(w, "label", "DMR ID"); jw_kstr(w, "value", b); jw_obj_end(w);
+    if (country[0]) { jw_obj(w); jw_kstr(w, "role", "detail"); jw_kstr(w, "label", "Country"); jw_kstr(w, "value", country); jw_obj_end(w); }
     jw_obj(w); jw_kstr(w, "role", "destination"); jw_kstr(w, "label", S.rx.priv ? "Private call" : "Talkgroup");
     jw_kstr(w, "value", dst); jw_obj_end(w);
     snprintf(b, sizeof b, "%s call to %s", S.rx.priv ? "Private" : "Group", dst);
@@ -1758,7 +1808,7 @@ static int rf_call_fill(void)
         S.rx.dst = v->call_dst;
         S.rx.priv = !v->call_group;
         if (v->call_src_name[0]) snprintf(src, sizeof src, "%s", v->call_src_name);
-        else snprintf(src, sizeof src, "%u", v->call_src);
+        else caller_name(v->call_src, src, sizeof src, NULL, 0);
         if (v->call_dst_name[0]) snprintf(dst, sizeof dst, "%s", v->call_dst_name);
         else snprintf(dst, sizeof dst, "%s%u", S.rx.priv ? "" : "TG ", v->call_dst);
     } else {
@@ -2466,6 +2516,7 @@ static void codeplug_check(void)
         return;
     }
     logf_("%s has changed: read again", S.cp_path);
+    ids_config();
     if (S.cp.volume >= 0 && S.cp.volume != S.volume) { S.volume = S.cp.volume; volume_tell(); }
     else S.cp.volume = S.volume;   /* a file without one keeps the level in use */
     if (S.cp.note[0]) { logf_("code plug: %s", S.cp.note); set_reason("codeplug_note", S.cp.note); }
@@ -3211,6 +3262,8 @@ int svc_main(int ui_fd, int host_fd, const char *codeplug_path)
     S.as.on_link = on_link;
     S.as.on_audio = on_as_audio;
     S.as.on_text = on_as_text;
+    if (dmrid_start(&S.ids, "", id_fetch, on_id_answer, NULL) < 0) logf_("DMR ID lookups: no thread");
+    ids_config();
     S.volume = S.cp.volume >= 0 ? S.cp.volume : VOLUME_DEFAULT;
     play_open();
     volume_tell();
@@ -3255,6 +3308,16 @@ int svc_main(int ui_fd, int host_fd, const char *codeplug_path)
         if (yi >= 0 && (p[yi].revents & (POLLIN | POLLERR))) ysfnet_read(&S.ysf, now);
         if (di >= 0 && (p[di].revents & (POLLIN | POLLERR))) dsnet_read(&S.ds, now);
         if (qi >= 0 && (p[qi].revents & POLLIN)) sdr_sound();
+        if (S.ids_news) {
+            /* a caller's name is in: the call being heard, shown again */
+            S.ids_news = 0;
+            char name[48];
+            if (S.rx.active && (is_dmr() || is_rf()) && S.rx.src && !cp_contact_find(&S.cp, CP_PRIVATE, S.rx.src) &&
+                id_name(S.rx.src, name, sizeof name, NULL, 0))
+                logf_("call %d: %u is %s", S.rx.id, S.rx.src, name);
+            if (S.rx.active && is_dmr()) send_call("update");
+            else if (S.rx.active && is_rf() && rf_call_fill()) send_call("update");
+        }
         if (S.dir_seen && !S.dir_busy) {
             pthread_join(S.dir_thread, NULL);
             S.dir_seen = 0;
@@ -3311,6 +3374,7 @@ int svc_main(int ui_fd, int host_fd, const char *codeplug_path)
         elnet_tick(&S.el, now_us());
     }
     vmod_stop(&S.vm);
+    dmrid_stop(&S.ids);
     rf_close();
     if (S.gsm_enc) gsm_destroy(S.gsm_enc);
     if (S.gsm_dec) gsm_destroy(S.gsm_dec);

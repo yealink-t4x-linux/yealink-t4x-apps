@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 APP = radio
-SRC = radio.c ui.c svc.c net.c m17.c ysf.c dstar.c echolink.c allstar.c md5.c ambe.c vmod.c rfoundry.c rfppp.c dmr.c codeplug.c audio.c ipc.c jw.c sha256.c
+SRC = radio.c ui.c svc.c net.c m17.c ysf.c dstar.c echolink.c allstar.c md5.c ambe.c vmod.c rfoundry.c rfppp.c dmr.c dmrid.c codeplug.c audio.c ipc.c jw.c sha256.c
 CFLAGS = -pthread
 LDLIBS = -lpthread
 # the code plug's schemas go in the app's folder, beside the program (schema/README.md)
@@ -161,6 +161,13 @@ $(O)/host/tests/test_dmr: tests/test_dmr.c dmr.c dmr.h
 test-dmr: $(O)/host/tests/test_dmr
 	$(O)/host/tests/test_dmr tests/dmr-vectors.txt
 
+# DMR callers' names: the cache, its rests and its thread, against a stand-in service
+$(O)/host/tests/test_dmrid: tests/test_dmrid.c dmrid.c dmrid.h jw.c jw.h $(HOST_LIB)
+	@mkdir -p $(@D)
+	$(HOST_CC) -O1 -g $(T48_FLAGS) -fsanitize=address,undefined -I$(T48_SHARE)/libt48/include -o $@ tests/test_dmrid.c dmrid.c jw.c $(HOST_LIB) -lpthread
+test-dmrid: $(O)/host/tests/test_dmrid
+	$(O)/host/tests/test_dmrid
+
 # the code plug on its own: version 2 kept whole, version 1 read, the refusals
 $(O)/host/tests/test_codeplug: tests/test_codeplug.c codeplug.c codeplug.h jw.c jw.h m17.c m17.h echolink.c echolink.h allstar.c allstar.h md5.c md5.h $(HOST_LIB)
 	@mkdir -p $(@D)
@@ -204,7 +211,7 @@ $(O)/host/tests/test_rfoundry: tests/test_rfoundry.c rfoundry.c rfoundry.h rfppp
 test-rfoundry: $(O)/host/tests/test_rfoundry $(O)/host/tools/rfradio
 	$(O)/host/tests/test_rfoundry $(O)/host/tools/rfradio
 
-check: test-dmr test-ysf test-dstar test-m17 test-echolink test-allstar test-codeplug test-vmod test-rfoundry check-schema check-net
+check: test-dmr test-dmrid test-ysf test-dstar test-m17 test-echolink test-allstar test-codeplug test-vmod test-rfoundry check-schema check-net
 check-net: $(O)/host/$(APP)/$(APP) $(O)/codec2mod/host/radio.codec2/radio.codec2 $(O)/host/tools/rfradio $(O)/host/tools/dmrmaster $(O)/host/tools/ysfrefl $(O)/host/tools/dsrefl $(O)/host/tools/m17refl $(O)/host/tools/elnode $(O)/host/tools/asnode
 	sh tests/net/net-test.sh $(O) "$(SIM)" $(abspath $(O))/codec2mod/host/radio.codec2
 all: tools
@@ -213,7 +220,7 @@ $(O)/codec2mod/host/radio.codec2/radio.codec2: FORCE
 	$(MAKE) -C ../radio.codec2 O=$(abspath $(O))/codec2mod $(abspath $(O))/codec2mod/host/radio.codec2/radio.codec2
 FORCE:
 
-.PHONY: test-vmod test-rfoundry tools test-dmr test-ysf test-dstar test-m17 test-echolink test-allstar test-codeplug check-schema check-net
+.PHONY: test-dmrid test-vmod test-rfoundry tools test-dmr test-ysf test-dstar test-m17 test-echolink test-allstar test-codeplug check-schema check-net
 
 # the smoke test looks in an empty sysfs, not this PC's
 export T48_SYS = $(abspath $(O))/nosys

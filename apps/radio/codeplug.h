@@ -122,6 +122,8 @@ struct cp_taken { int number; char id[CP_ID]; };
 struct codeplug {
     char callsign[16];            /* station.callsign: DMR's login, M17's source address */
     uint32_t dmr_id;              /* modes.dmr.radio_id */
+    char dmr_id_lookup[240];      /* modes.dmr.id_lookup: where callers' names are asked for, the id appended; "" with dmr_id_lookup_set: nowhere */
+    int dmr_id_lookup_set;
     int tx_timeout;               /* seconds, 1 to 600 */
     char tx_audio[8];             /* "mic", or "tone" for testing without speaking */
     int volume;                   /* settings.volume: the app's own, 0 to 15; -1: none in the file */

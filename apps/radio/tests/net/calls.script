@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# T48S: log in, hear a call, talk, the parrot, the screens, a refused login, a lost link.
+# T48S: log in, hear a call, talk, the parrot, the screens, a refused login, a lost link, a caller named by the lookup.
 waitframe 5000
 expect app
 waitlog radio: link up
@@ -60,5 +60,16 @@ waitlog radio: link up
 run $MASTER kick
 waitlog radio: link connecting: link_lost
 waitlog radio: link up
+# a caller not in the contacts: shown by id at once, then by name when the lookup answers (idstub.py's)
+wait 1000
+run $MASTER call 2340099 2350 2 group $CALLFILE
+waitlog 2340099 is XX0ZZZ Zed
+wait 500
+shot build/t48-rx-lookup.png
+wait 3000
+waitlog ended: 2340099 to 2350
+wait 300
+shot build/t48-heard-lookup.png
+run sh -c "grep -q 'GET /id/2340099' $IDLOG"
 key x
 waitscreen launcher 3000

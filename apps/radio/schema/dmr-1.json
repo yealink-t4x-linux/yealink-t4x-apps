@@ -8,9 +8,10 @@
   "properties": {
     "version": { "const": 1, "description": "This section's own version. A newer one is kept whole and not used." },
     "radio_id": { "type": "integer", "minimum": 1, "maximum": 999999999, "description": "The station's DMR id, sent to servers: 7 digits, or 9 with a hotspot suffix." },
+    "id_lookup": { "type": "string", "maxLength": 239, "description": "Where the names of callers not in the contacts are asked for, one at a time: the caller's id is appended. The answer is kept in memory only. Missing: dv-lists (https://dv-lists.big-cdn.com/v1/dmr/id/, from RadioID); empty: callers are shown by id." },
     "contacts": {
       "type": "array",
-      "description": "Who to talk to. The app uses the first 256 with an id of their own; the rest are kept. Calls heard are named from these; any other caller is shown by the id received.",
+      "description": "Who to talk to. The app uses the first 256 with an id of their own; the rest are kept. Calls heard are named from these; any other caller is shown by the id received, and named once id_lookup answers.",
       "items": { "$ref": "#/$defs/contact" }
     },
     "rx_groups": {
