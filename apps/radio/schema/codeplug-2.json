@@ -101,7 +101,7 @@
           "type": "object",
           "description": "How the device is found. Never a path such as ttyUSB0.",
           "properties": {
-            "type": { "enum": ["usb", "udp", "tcp"] },
+            "type": { "enum": ["usb", "udp"], "description": "usb (the default): a device on the phone's USB, by vid and pid. udp: an AMBEserver on the network, at host and port." },
             "vid": { "type": "integer", "minimum": 0, "maximum": 65535, "description": "USB vendor id; missing or 0 matches any." },
             "pid": { "type": "integer", "minimum": 0, "maximum": 65535, "description": "USB product id; missing or 0 matches any." },
             "product": { "type": "string", "maxLength": 31, "description": "Part of the USB product name." },

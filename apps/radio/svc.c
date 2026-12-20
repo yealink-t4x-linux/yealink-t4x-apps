@@ -285,9 +285,14 @@ static const char *setup_codec(int setup)
 {
     return setup == SETUP_DMR || setup == SETUP_YSF ? "dmr-ambe" : setup == SETUP_DS ? "dstar-ambe" : setup == SETUP_M17 ? "codec2-3200" : NULL;
 }
+/* a vocoder device the app can reach: on USB (the default), or an AMBEserver over UDP */
+static int ambe_conn_ok(const struct cp_device *d)
+{
+    return !d->conn[0] || !strcmp(d->conn, "usb") || !strcmp(d->conn, "udp");
+}
 static int have_ambe_device(void)
 {
-    for (int i = 0; i < S.cp.ndevices; i++) if (!strcmp(S.cp.devices[i].module, "ambe")) return 1;
+    for (int i = 0; i < S.cp.ndevices; i++) if (!strcmp(S.cp.devices[i].module, "ambe") && ambe_conn_ok(&S.cp.devices[i])) return 1;
     return 0;
 }
 /* who the code plug says does the setup's codec (settings.codecs): "" auto, "device", or a module's id */
@@ -2374,6 +2379,12 @@ static void codec_want(long long now)
     struct cp_device *d = NULL;
     for (int i = 0; i < S.cp.ndevices; i++) if (!strcmp(S.cp.devices[i].module, "ambe")) d = &S.cp.devices[i];
     if (!d) { S.port_next = now + 3600 * 1000000LL; return; }
+    if (!ambe_conn_ok(d)) {
+        /* a connection the app cannot make (there is no TCP vocoder): not taken for a USB stick */
+        logf_("vocoder %s: connection type %s is not one the app knows (usb or udp)", d->id, d->conn);
+        S.port_next = now + 3600 * 1000000LL;
+        return;
+    }
     if (!strcmp(d->conn, "udp")) {
         if (d->host[0]) codec_net(d, now);
         else S.port_next = now + 3600 * 1000000LL;
