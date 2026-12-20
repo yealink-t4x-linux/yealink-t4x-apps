@@ -101,3 +101,32 @@ waitlog radio: TX ended
 wait 800
 run sh -c "$RF stats | grep -q 'tx FM Simplex on fm'"
 run sh -c "$RF stats | grep -q 'refused 1;'"
+# a firmware built without USRP (usrp.built=0, RadioFoundry's default on HR_C7000 radios): controlled, but the audio
+# stays on the radio, so PTT is refused on DMR too, at once
+run $RF usrp off
+run $RF kick
+waitlog radio: rfoundry: the radio hung up
+wait 3500
+waitlog radio: rfoundry: no USRP in the radio's firmware (CONFIG_NET_USRP): audio stays on the radio
+key 1
+key hash
+waitlog radio: rfoundry: DMR Local
+wait 300
+keydown mute
+waitlog radio: PTT refused: receive_only
+keyup mute
+run sh -c "$RF stats | grep -q '2 transmissions'"
+# built with it again: talks
+run $RF usrp on
+run $RF kick
+waitlog radio: rfoundry: the radio hung up
+wait 3500
+waitlog radio: rfoundry: DM-32UV test, DMR ID 2345678
+key 1
+key hash
+wait 1500
+keydown mute
+waitlog radio: TX confirmed
+wait 1500
+keyup mute
+waitlog radio: TX ended

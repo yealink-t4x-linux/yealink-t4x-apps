@@ -289,12 +289,15 @@ static void take_view(struct rf *r, int section, const char *t, size_t n)
     } else if (section == 7) {
         v->battery_pct = (int)kv_int(t, n, "battery_pct", -1);
     } else if (section == RF_VIEW_USRP) {
+        v->usrp_built = (int)kv_int(t, n, "usrp.built", 1);
         v->usrp_keyed = (int)kv_int(t, n, "usrp.keyed", 0);
         v->usrp_tx = (int)kv_int(t, n, "usrp.tx", 0);
         v->usrp_refused = (long)kv_int(t, n, "usrp.refused", 0);
         v->usrp_have = 1;
         /* our frames reached it (keyed) but it isn't transmitting for us: FM audio it can't take (usb-audio.md 9.1) */
         if (r->keyed && v->usrp_keyed && !v->usrp_tx) r->tx_refused = r->fm_refused = 1;
+        /* no USRP in its firmware: nothing we send is taken, in any mode */
+        if (r->keyed && !v->usrp_built) r->tx_refused = 1;
     }
     if (r->on_view) r->on_view(r->ctx);
 }
@@ -372,6 +375,7 @@ static void on_ppp_state(void *ctx, int up, const char *why)
         poll_view(r, 0);
         poll_view(r, 2);
         poll_view(r, 7);
+        poll_view(r, RF_VIEW_USRP);   /* whether its firmware has USRP: audio both ways, or the radio's own */
         if (r->on_link) r->on_link(r->ctx, RF_UP, a);
     } else if (r->state == RF_UP || r->state == RF_PPP) {
         fail(r, why);

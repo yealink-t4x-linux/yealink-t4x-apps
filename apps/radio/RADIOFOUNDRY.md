@@ -12,8 +12,12 @@ The first target is the **DM-32UV**, whose only computer link is that cable (a U
 | Hear what the radio hears, on the phone | yes | yes, with a firmware that has FM audio for the radio's board |
 | Talk through the radio (Mute) | yes, to the channel's talk target | yes, with the same |
 
-Audio needs RadioFoundry's USRP over ADPCM ([pull request 1402](https://github.com/RadioFoundry/RadioFoundry/pull/1402));
-a radio without it is still controlled, and heard on its own speaker. FM audio also needs the board's FM audio tap
+Audio needs RadioFoundry's USRP over ADPCM ([pull request 1402](https://github.com/RadioFoundry/RadioFoundry/pull/1402),
+merged), **built into the radio's firmware**: on the DM-32UV and the other HR_C7000 radios it is off by default, for
+RAM, and on with `make BOARD=dm32 CONFIG_NET_USRP=y` or the web installer's Custom build. A firmware without it says
+`usrp.built=0`; Radio asks once the link is up, still controls the radio, logs that the audio stays on the radio, and
+refuses PTT in every mode at once ("Audio stays on the radio"), as the radio would take nothing it sent. The radio is
+then heard on its own speaker. FM audio also needs the board's FM audio tap
 (RadioFoundry's usb-audio.md 9.1). The DM-32UV's (its HR_C7000's prompt FIFO out, its receive copy in) is a draft
 on top of that pull request, not yet tried on a radio. A firmware without it refuses FM from the cable and counts it
 (`usrp.refused`). Radio lets the radio decide: on FM it keys as on DMR, looks once at the radio's `usrp` view 400 ms
@@ -71,16 +75,19 @@ shown, and Radio links again when it comes back.
   answering as RadioFoundry's specifications say. The simulator scripts `tests/net/rfoundry.script` and
   `rfoundry-t46.script` run the app with it: channels, zones, VFO, talk target, a call heard, talking (the stand-in
   checks what it gets), FM refused by a radio without FM audio and then refused at once, the radio hanging up, and
-  FM taken by one with it (the stand-in's `-f`, or `fm accept`).
+  FM taken by one with it (the stand-in's `-f`, or `fm accept`), and a firmware without USRP (`usrp off`).
 - **The real firmware, in [DM32EMU](https://github.com/SarahRoseLives/DM32EMU)**: an emulator of the DM-32UV that
   runs RadioFoundry's image, its programming cable a terminal. Not part of `make check`, as it needs both:
 
   ```
-  make BOARD=dm32                     # in RadioFoundry (its C-SKY toolchain image: tools/docker/csky-toolchain/run.sh)
+  make BOARD=dm32 CONFIG_NET_USRP=y   # in RadioFoundry (its C-SKY toolchain image: tools/docker/csky-toolchain/run.sh)
   dm32emu build/dm32/rfoundry_dm32.bin --uart-pty --steps 1000000000000     # prints: uart pty: /dev/pts/N
   tools/rfemu_setid.py /dev/pts/N setid 2345678     # a DMR ID, on the radio, as its owner would set one
   RFEMU_PTY=/dev/pts/N ONLY=rfoundry-emu make check-net
   ```
+
+  RadioFoundry's default build (`make BOARD=dm32`, no USRP) has its own script: `RFEMU_USRP=0
+  ONLY=rfoundry-emu-nousrp`, which checks Radio controls it, says the audio stays on the radio and refuses PTT.
 
   The emulator has no DMR vocoder (its codec comes from a radio's own backup), so it checks everything but DMR
   speech: the link, the view, the requests, USRP framing (its `usrp` view section counts our frames), and an FM

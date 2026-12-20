@@ -22,7 +22,8 @@
 # one with "# codeplug: rf" from codeplug-rf.json, a RadioFoundry radio on its cable: the stand-in DM-32UV
 # (tools/rfradio) plugged in beside the DVstick, reached with "run $RF ...", logging to $RFLOG; one with
 # "# codeplug: rfemu", the same code plug with the real firmware's radio instead: a DM-32UV in DM32EMU, its
-# cable the terminal RFEMU_PTY names (dm32emu --uart-pty); skipped without it (MODULES.md has the set-up).
+# cable the terminal RFEMU_PTY names (dm32emu --uart-pty); skipped without it (RADIOFOUNDRY.md, Testing, has the set-up).
+# RFEMU_USRP=0 says its firmware was built without USRP (RadioFoundry's default on the DM-32UV), 1 (the default) with.
 # Modules: each script runs with the Codec2 module installed beside Radio
 # (CODEC2_DIR, the module's folder for this PC), unless a line in its head says
 # "# modules: none" (no modules: no M17) or "# modules: fake" (fakecodec/, a
@@ -90,6 +91,9 @@ for t in tests/net/${ONLY:-*}.script; do   # ONLY=echolink make check-net: that 
     sed -n '2p' "$t" | grep -q '^# codeplug: rf$' && { plug=tests/net/codeplug-rf.json; rfdev=1; }
     if sed -n '2p' "$t" | grep -q '^# codeplug: rfemu$'; then
         [ -n "$RFEMU_PTY" ] || { echo "skipped: no RFEMU_PTY"; continue; }
+        # which firmware it is for: built with USRP (CONFIG_NET_USRP=y), or RadioFoundry's default without
+        want=$(sed -n '1,6s/^# rfemu-usrp: //p' "$t")
+        [ -z "$want" ] || [ "$want" = "${RFEMU_USRP:-1}" ] || { echo "skipped: for RFEMU_USRP=$want"; continue; }
         plug=tests/net/codeplug-rf.json; rfdev=2
     fi
     # the modules installed beside Radio, in a folder of apps of their own

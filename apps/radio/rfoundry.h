@@ -13,7 +13,9 @@
  *      its transmitter, DMR to the channel's talk target, and FM on a radio
  *      whose board has FM transmit audio. One without refuses FM frames and
  *      counts them (usrp.refused): tx_refused says so during the transmission,
- *      fm_refused for the rest of the link.
+ *      fm_refused for the rest of the link. A firmware built without USRP
+ *      (usrp.built=0, the default on HR_C7000 radios since RadioFoundry 1402)
+ *      links neither way: view.usrp_built 0, asked once the link is up.
  *
  * Non-blocking, as ambe.h: feed it what the port says with rf_read() and call
  * rf_tick() every few ms. The view comes back through on_view, received
@@ -92,8 +94,9 @@ struct rf_view {
     int call_have; unsigned call_src, call_dst; int call_group, call_to_us;
     char call_src_name[32], call_dst_name[32];
     int battery_pct;                   /* -1: not known */
-    /* USRP (section 18): the peer's keyup as the radio saw it, whether it transmits for us, refusals */
-    int usrp_have, usrp_keyed, usrp_tx;
+    /* USRP (section 18): the peer's keyup as the radio saw it, whether it transmits for us, refusals; and whether
+     * its firmware has USRP at all (usrp.built=0 alone when not: CONFIG_NET_USRP, off by default on HR_C7000 radios) */
+    int usrp_have, usrp_built, usrp_keyed, usrp_tx;
     long usrp_refused;
 };
 

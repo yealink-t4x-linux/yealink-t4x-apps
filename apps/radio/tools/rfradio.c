@@ -25,6 +25,7 @@
  *   stats                        the link, the last transmission checked, what was refused
  *   kick                         LCP Terminate: the radio hangs up
  *   fm accept|refuse             FM transmit audio taken, or refused (the default without -f)
+ *   usrp off|on                  a firmware built without USRP (usrp.built=0, nothing sent or taken on 34001), or with
  *   mute on|off                  stop answering anything, as if unplugged
  *
  *   rfradio DIR [-c CTLPORT] [-i DMRID] [-f]     DIR/pty names the terminal, DIR/ready says it is there
@@ -46,7 +47,7 @@
 #include "../rfoundry.h"
 #include "../rfppp.h"
 
-static int pty = -1, ctl = -1, muted, fm_tx;
+static int pty = -1, ctl = -1, muted, fm_tx, no_usrp;
 static struct ppp P;
 static int in_ppp;
 static struct rf_dl_rx dlrx;
@@ -119,6 +120,8 @@ static void view_text(int section, char *t, size_t n)
                  R.rx ? R.call_src : 0, R.rx ? R.call_dst : 0, R.rx ? R.call_name : "", R.rx && R.call_dst == 2350 ? "UK Wide" : "");
     else if (section == 7)
         snprintf(t, n, "section=features\nbattery=ok\nbattery_pct=87\nbattery_mv=7900\nvolume.step=%d\n", R.volume);
+    else if (section == 18 && no_usrp)
+        snprintf(t, n, "section=usrp\nusrp.built=0\n");
     else if (section == 18)
         snprintf(t, n, "section=usrp\nusrp.peer=%u.%u.%u.%u\nusrp.keyed=%d\nusrp.tx=%d\nusrp.cos=%d\nusrp.rx_on=1\nusrp.refused=%u\n",
                  host_ip >> 24, (host_ip >> 16) & 255, (host_ip >> 8) & 255, host_ip & 255,
@@ -211,6 +214,7 @@ static void write_pty(void *ctx, const uint8_t *b, size_t n)
 static void usrp_send(int keyup, const uint8_t *payload, size_t n)
 {
     uint8_t u[RF_USRP_HEADER + RF_ADPCM_BYTES];
+    if (no_usrp) return;
     size_t un = rf_usrp_build(u, R.rx_seq++, keyup, RF_USRP_ADPCM, payload, n);
     ppp_send_udp(&P, host_ip, RF_USRP_RADIO_PORT, RF_USRP_PEER_PORT, u, un);
 }
@@ -241,7 +245,7 @@ static void on_udp(void *ctx, uint32_t src, uint16_t sport, uint16_t dport, cons
         for (size_t o = 0; o < on; o += 512) ppp_send_udp(&P, host_ip, RF_DL_PORT, sport, out + o, on - o > 512 ? 512 : on - o);
         return;
     }
-    if (dport != RF_USRP_RADIO_PORT) return;
+    if (dport != RF_USRP_RADIO_PORT || no_usrp) return;   /* without USRP nothing listens there */
     uint32_t useq;
     int keyup, type;
     const uint8_t *p;
@@ -347,6 +351,9 @@ static void command(char *line, char *reply, size_t n)
     } else if (!strcmp(argv[0], "fm") && argc > 1) {
         fm_tx = !strcmp(argv[1], "accept");
         snprintf(reply, n, "ok: FM transmit audio %s", fm_tx ? "taken" : "refused");
+    } else if (!strcmp(argv[0], "usrp") && argc > 1) {
+        no_usrp = !strcmp(argv[1], "off");
+        snprintf(reply, n, "ok: USRP %s", no_usrp ? "not built" : "built");
     } else if (!strcmp(argv[0], "mute") && argc > 1) {
         muted = !strcmp(argv[1], "on");
         snprintf(reply, n, "ok");
