@@ -134,6 +134,19 @@ def references(cp):
     channel = (cp.get("settings") or {}).get("channel")
     if channel is not None and channel not in ids:
         out.append("settings.channel: no channel %r" % channel)
+    zones = [z for z in cp.get("zones") or [] if isinstance(z, dict)]
+    zids = [z.get("id") for z in zones]
+    out += ["zones: id %r used twice" % z for z in sorted({z for z in zids if zids.count(z) > 1}, key=str)]
+    for z in zones:
+        chans = [c for c in z.get("channels") or []]
+        for c in sorted({c for c in chans if chans.count(c) > 1}, key=str):
+            out.append("zone %r: channel %r twice" % (z.get("id"), c))
+        for c in chans:
+            if c not in ids:
+                out.append("zone %r: no channel %r" % (z.get("id"), c))
+    zone = (cp.get("settings") or {}).get("zone")
+    if zone is not None and zone not in zids:
+        out.append("settings.zone: no zone %r" % zone)
     return out
 
 

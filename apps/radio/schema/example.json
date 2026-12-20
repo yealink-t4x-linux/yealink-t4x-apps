@@ -103,5 +103,9 @@
         { "id": "home", "number": 12, "name": "Home node", "server": "allstar", "contact": "as-private" }
       ]
     }
-  }
+  },
+  "zones": [
+    { "id": "local", "name": "Local", "channels": ["uk-wide", "alice-pc", "ysf", "m17-c", "bob-c"] },
+    { "id": "tests", "name": "Tests", "channels": ["xlx-9", "m17-e", "echotest", "uk-wide"] }
+  ]
 }

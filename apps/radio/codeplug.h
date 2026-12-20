@@ -19,6 +19,7 @@
 #define CP_CONTACTS 256
 #define CP_MEMORIES 100
 #define CP_DEVICES 8
+#define CP_ZONES 64
 #define CP_TAKEN 2000             /* channels in the file this app does not use, whose numbers and ids are taken */
 #define CP_ID 24
 #define CP_NAME 40
@@ -117,6 +118,15 @@ struct cp_device {
     char *extra, *conn_extra;
 };
 
+/* a zone: a named group of channels, of any mode, a channel in as many as the owner
+ * likes. The file's zones are written back as they came; this is what the app reads
+ * of them: the channels it can use, by number, in the zone's order */
+struct cp_zone {
+    char id[CP_ID], name[CP_NAME];
+    int n;
+    int numbers[CP_MEMORIES];
+};
+
 /* a channel in the file that this app does not use: its number and id are still taken */
 struct cp_taken { int number; char id[CP_ID]; };
 
@@ -131,6 +141,9 @@ struct codeplug {
     char *codecs_extra;           /* settings.codecs' other keys, kept */
     int volume;                   /* settings.volume: the app's own, 0 to 15; -1: none in the file */
     int memory;                   /* the channel last used, by number (settings.channel names it by id) */
+    int zone;                     /* the zone in use, settings.zone, by index; -1: none, every channel */
+    int nzones;
+    struct cp_zone zones[CP_ZONES];
     int nservers, ncontacts, nmemories, ndevices, ntaken;
     struct cp_server servers[CP_SERVERS];
     struct cp_contact contacts[CP_CONTACTS];
@@ -193,6 +206,13 @@ const char *cp_codec_use(const struct codeplug *cp, const char *codec);
 const struct cp_m17_contact *cp_m17_contact_find(const struct codeplug *cp, const char *callsign);
 const struct cp_el_contact *cp_el_contact_find(const struct codeplug *cp, const char *callsign);
 const struct cp_as_contact *cp_as_contact_find(const struct codeplug *cp, const char *node);
+/* A contact for a station heard, in its mode's section (dmr, m17, echolink, allstar):
+ * by kind and dmr_id for DMR, else by callsign (an AllStarLink node's number). name
+ * may be NULL or "" for the callsign or id. 0 added; 1 already there; -1 no room;
+ * -2 not a contact that mode can have. The caller saves. */
+int cp_add_contact(struct codeplug *cp, const char *mode, int kind, uint32_t dmr_id, const char *callsign, const char *name);
+/* is a channel, by number, in a zone (by index; -1 is every channel) */
+int cp_in_zone(const struct codeplug *cp, int zone, int number);
 /* a channel number used anywhere in the file, by any mode */
 int cp_number_taken(const struct codeplug *cp, int number);
 /* an id for a new channel with this number, not used anywhere in the file */

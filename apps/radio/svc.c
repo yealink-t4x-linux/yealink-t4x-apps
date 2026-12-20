@@ -916,6 +916,37 @@ static void write_rf_call(struct jw *w)
     }
 }
 
+/* who called, as a contact could hold them: the mode, the DMR id or the callsign (an
+ * AllStarLink node's number), a name for it, and whether a contact has them already */
+static void write_caller(struct jw *w)
+{
+    char name[48];
+    const char *mode = setups[S.selected].mode;
+    int have;
+    if (is_dmr()) {
+        if (!S.rx.src || S.rx.src == S.cp.dmr_id) return;   /* not ourselves, back from the parrot */
+        caller_name(S.rx.src, name, sizeof name, NULL, 0);
+        have = cp_contact_find(&S.cp, CP_PRIVATE, S.rx.src) != NULL;
+    } else {
+        if (!S.rx.src_call[0]) return;
+        if (is_m17()) { m17_name(S.rx.src_call, name, sizeof name); have = cp_m17_contact_find(&S.cp, S.rx.src_call) != NULL; }
+        else if (is_el()) {
+            el_name(S.rx.src_call, name, sizeof name);
+            if (!strcmp(name, S.rx.src_call) && S.el.who.name[0]) snprintf(name, sizeof name, "%s", S.el.who.name);
+            have = cp_el_contact_find(&S.cp, S.rx.src_call) != NULL;
+        }
+        else if (is_as()) { as_name(S.rx.src_call, name, sizeof name); have = cp_as_contact_find(&S.cp, S.rx.src_call) != NULL; }
+        else return;
+    }
+    jw_key(w, "caller"); jw_obj(w);
+    jw_kstr(w, "mode", mode);
+    if (is_dmr()) jw_kint(w, "dmr_id", S.rx.src);
+    else jw_kstr(w, "callsign", S.rx.src_call);
+    jw_kstr(w, "name", name);
+    jw_kbool(w, "contact", have);
+    jw_obj_end(w);
+}
+
 static void write_call(struct jw *w, const char *state)
 {
     char src[48], dst[48], b[64];
@@ -931,11 +962,11 @@ static void write_call(struct jw *w, const char *state)
     gmtime_r(&t, &tm);
     strftime(b, sizeof b, "%Y-%m-%dT%H:%M:%SZ", &tm);
     jw_kstr(w, "time", b);
-    if (is_m17()) { write_m17_call(w); jw_obj_end(w); return; }
+    if (is_m17()) { write_m17_call(w); write_caller(w); jw_obj_end(w); return; }
     if (is_ysf()) { write_ysf_call(w); jw_obj_end(w); return; }
     if (is_ds()) { write_ds_call(w); jw_obj_end(w); return; }
-    if (is_el()) { write_el_call(w); jw_obj_end(w); return; }
-    if (is_as()) { write_as_call(w); jw_obj_end(w); return; }
+    if (is_el()) { write_el_call(w); write_caller(w); jw_obj_end(w); return; }
+    if (is_as()) { write_as_call(w); write_caller(w); jw_obj_end(w); return; }
     if (is_rf()) { write_rf_call(w); jw_obj_end(w); return; }
     char country[32];
     caller_name(S.rx.src, src, sizeof src, country, sizeof country);
@@ -949,7 +980,6 @@ static void write_call(struct jw *w, const char *state)
     jw_obj(w); jw_kstr(w, "role", "source"); jw_kstr(w, "label", "Caller"); jw_kstr(w, "value", src); jw_obj_end(w);
     snprintf(b, sizeof b, "DMR ID %u", S.rx.src);
     jw_obj(w); jw_kstr(w, "role", "source_detail"); jw_kstr(w, "label", "DMR ID"); jw_kstr(w, "value", b); jw_obj_end(w);
-    if (country[0]) { jw_obj(w); jw_kstr(w, "role", "detail"); jw_kstr(w, "label", "Country"); jw_kstr(w, "value", country); jw_obj_end(w); }
     jw_obj(w); jw_kstr(w, "role", "destination"); jw_kstr(w, "label", S.rx.priv ? "Private call" : "Talkgroup");
     jw_kstr(w, "value", dst); jw_obj_end(w);
     snprintf(b, sizeof b, "%s call to %s", S.rx.priv ? "Private" : "Group", dst);
@@ -959,6 +989,8 @@ static void write_call(struct jw *w, const char *state)
     jw_obj(w); jw_kstr(w, "role", "detail"); jw_kstr(w, "label", "Talkgroup"); jw_kstr(w, "value", b); jw_obj_end(w);
     snprintf(b, sizeof b, "Slot %d", S.rx.slot);
     jw_obj(w); jw_kstr(w, "role", "detail"); jw_kstr(w, "label", "Slot"); jw_kstr(w, "value", b); jw_obj_end(w);
+    /* after the talkgroup and slot, which a UI showing two details shows */
+    if (country[0]) { jw_obj(w); jw_kstr(w, "role", "detail"); jw_kstr(w, "label", "Country"); jw_kstr(w, "value", country); jw_obj_end(w); }
     jw_arr_end(w);
     jw_key(w, "reply"); jw_obj(w);
     jw_key(w, "contact"); jw_obj(w);
@@ -967,6 +999,7 @@ static void write_call(struct jw *w, const char *state)
     jw_obj_end(w);
     jw_kint(w, "slot", S.rx.slot);
     jw_obj_end(w);
+    write_caller(w);
     jw_obj_end(w);
 }
 
@@ -2443,7 +2476,8 @@ static int setup_memories(int setup, struct cp_memory *out)
 {
     int n = 0;
     for (int i = 0; i < S.cp.nmemories; i++)
-        if (setup_of_mode(S.cp.memories[i].mode) == setup) out[n++] = S.cp.memories[i];
+        if (setup_of_mode(S.cp.memories[i].mode) == setup && cp_in_zone(&S.cp, S.cp.zone, S.cp.memories[i].number))
+            out[n++] = S.cp.memories[i];
     qsort(out, (size_t)n, sizeof out[0], memory_cmp);
     return n;
 }
@@ -2802,6 +2836,11 @@ static void list_items(long long seq, const char *src, int offset, int count)
     }
     jw_arr_end(&w);
     jw_kint(&w, "total", total);
+    if (!strcmp(src, "memories") && S.cp.nzones) {
+        /* the zone the list is of: "" for every channel */
+        jw_kstr(&w, "zone", S.cp.zone >= 0 && S.cp.zone < S.cp.nzones ? S.cp.zones[S.cp.zone].name : "");
+        jw_kint(&w, "zones", S.cp.nzones);
+    }
     jw_obj_end(&w);
     send_line(&S.ui, &w);
 }
@@ -2913,6 +2952,32 @@ static void ui_message(char *line, size_t len)
         ack(seq);
         if (S.selected != setup) select_setup(setup, NULL);
         send_state();
+    } else if (!strcmp(type, "zone") && !is_rf()) {
+        /* the next zone or the one before; after the last, every channel again */
+        if (!S.cp.nzones) { nak(seq, "not_found", "No zones"); return; }
+        int d = jr_int_or(line, e, "delta", 1) < 0 ? -1 : 1, n = S.cp.nzones + 1;
+        int at = S.cp.zone >= 0 && S.cp.zone < S.cp.nzones ? S.cp.zone + 1 : 0;
+        at = ((at + d) % n + n) % n;
+        S.cp.zone = at - 1;
+        ack(seq);
+        logf_("zone: %s", S.cp.zone >= 0 ? S.cp.zones[S.cp.zone].name : "all");
+        save_codeplug();
+    } else if (!strcmp(type, "add_contact")) {
+        /* a station heard, kept as a contact of its mode */
+        char mode[16] = "", call[16] = "", name[CP_NAME] = "";
+        jr_str(line, e, "mode", mode, sizeof mode);
+        jr_str(line, e, "callsign", call, sizeof call);
+        jr_str(line, e, "name", name, sizeof name);
+        long long id = jr_int_or(line, e, "dmr_id", 0);
+        if (S.cp_readonly) { nak(seq, "readonly", "Code plug not read: not saved"); return; }
+        int r = cp_add_contact(&S.cp, mode, CP_PRIVATE, id > 0 && id <= 16777215 ? (uint32_t)id : 0, call, name);
+        if (r == -2) { nak(seq, "invalid_value", "Not a contact this mode can have"); return; }
+        if (r == -1) { nak(seq, "full", "No room for more contacts"); return; }
+        if (r == 1) { nak(seq, "exists", "Already a contact"); return; }
+        ack(seq);
+        if (!strcmp(mode, "dmr")) logf_("contact added: %lld", id);
+        else logf_("contact added: %s %s", mode, call);
+        save_codeplug();
     } else if (!strcmp(type, "recall") && is_rf()) {
         /* a channel number: its position in the radio's zone, from 1 as the radio shows it */
         if (busy_tx(seq)) return;

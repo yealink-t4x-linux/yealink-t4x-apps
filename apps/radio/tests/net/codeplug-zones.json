@@ -1,0 +1,29 @@
+{
+  "format": "radio-codeplug",
+  "version": 2,
+  "station": { "callsign": "N0CALL" },
+  "settings": { "tx_timeout": 180, "tx_audio": "tone", "channel": "one" },
+  "devices": [
+    { "id": "dmr-net", "name": "DMR network", "module": "mmdvm-net", "server": "test" },
+    { "id": "codec", "name": "Vocoder", "module": "ambe", "connection": { "type": "usb", "vid": 1027, "pid": 24597 } }
+  ],
+  "servers": [
+    { "id": "test", "name": "Test master", "module": "mmdvm-net", "host": "127.0.0.1", "port": @PORT@, "password": "passw0rd" }
+  ],
+  "modes": {
+    "dmr": {
+      "version": 1,
+      "radio_id": 1234567,
+      "contacts": [ { "id": "tg-parrot", "name": "Parrot", "call": "group", "number": 9990 } ],
+      "channels": [
+        { "id": "one", "number": 1, "name": "One", "server": "test", "slot": 2, "contact": "tg-parrot" },
+        { "id": "two", "number": 2, "name": "Two", "server": "test", "slot": 2, "contact": "tg-parrot" },
+        { "id": "three", "number": 3, "name": "Three", "server": "test", "slot": 2, "contact": "tg-parrot" }
+      ]
+    }
+  },
+  "zones": [
+    { "id": "local", "name": "Local", "channels": ["three", "one"] },
+    { "id": "far", "name": "Far away", "channels": ["two", "one"] }
+  ]
+}

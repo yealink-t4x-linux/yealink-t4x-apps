@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# codeplug: zones
+# modules: none
+# T48S, zones: the memory list shows every channel, then one zone's (Zone, soft key 2, or right),
+# the zone in use is kept in the code plug, and up and down step within it.
+waitframe 5000
+expect app
+waitlog radio: link up
+wait 300
+# the memories: every channel, then Local, then Far away, then every channel again
+key ok
+wait 500
+shot build/t48-zones-all.png
+key soft2
+waitlog radio: zone: Local
+wait 500
+shot build/t48-zones-local.png
+run grep -q '"zone":"local"' build/sim/radio/codeplug.json
+key right
+waitlog radio: zone: Far away
+key left
+waitlog radio: zone: Local
+key x
+wait 300
+# down from One steps to Three, the next in Local, not Two
+key down
+wait 800
+run grep -q '"channel":"three"' build/sim/radio/codeplug.json
+# back to every channel: Local, Far away, then all
+key ok
+wait 500
+key soft2
+waitlog radio: zone: Far away
+key soft2
+waitlog radio: zone: all
+run sh -c "! grep -q '\"zone\":' build/sim/radio/codeplug.json"
+key x
+key x
+waitscreen launcher 3000

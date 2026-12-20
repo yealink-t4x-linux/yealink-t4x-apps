@@ -556,6 +556,72 @@ static void test_codecs(void)
     free(cp);
 }
 
+/* zones: read as channel numbers, a channel in more than one; settings.zone; written back as they came */
+static void test_zones(void)
+{
+    struct codeplug *cp = calloc(1, sizeof *cp);
+    char err[128] = "";
+    put("zones.json", "{ \"format\": \"radio-codeplug\", \"version\": 2, \"settings\": { \"zone\": \"b\" },"
+        " \"servers\": [ { \"id\": \"m\", \"module\": \"mmdvm-net\", \"host\": \"h\" } ],"
+        " \"modes\": { \"dmr\": { \"version\": 1, \"contacts\": [ { \"id\": \"tg\", \"call\": \"group\", \"number\": 9 } ],"
+        " \"channels\": [ { \"id\": \"c1\", \"number\": 1, \"name\": \"One\", \"server\": \"m\", \"slot\": 2, \"contact\": \"tg\" },"
+        " { \"id\": \"c2\", \"number\": 2, \"name\": \"Two\", \"server\": \"m\", \"slot\": 2, \"contact\": \"tg\" },"
+        " { \"id\": \"c3\", \"number\": 3, \"name\": \"Three\", \"server\": \"m\", \"slot\": 2, \"contact\": \"tg\" } ] } },"
+        " \"zones\": [ { \"id\": \"a\", \"name\": \"Alpha\", \"channels\": [\"c3\", \"c1\", \"gone\", \"c1\"], \"colour\": \"red\" },"
+        " { \"id\": \"b\", \"channels\": [\"c1\", \"c2\"] }, { \"id\": \"a\", \"channels\": [] }, { \"name\": \"no id\" } ] }\n");
+    CHECK(cp_load(cp, path("zones.json"), err, sizeof err) == 0, "zones load: %s", err);
+    CHECK(cp->nzones == 2, "two zones: the one with an id twice and the one with none are passed over (%d)", cp->nzones);
+    CHECK(!strcmp(cp->zones[0].name, "Alpha") && !strcmp(cp->zones[1].name, "b"), "named, or by id");
+    CHECK(cp->zones[0].n == 2 && cp->zones[0].numbers[0] == 3 && cp->zones[0].numbers[1] == 1,
+          "in the zone's order; a channel not in the file left out, one twice once");
+    CHECK(cp->zone == 1, "settings.zone: the zone in use");
+    CHECK(cp_in_zone(cp, 0, 1) && cp_in_zone(cp, 1, 1), "a channel in two zones");
+    CHECK(!cp_in_zone(cp, 1, 3) && cp_in_zone(cp, -1, 3), "not in b; every channel in none");
+    cp->zone = 0;
+    CHECK(cp_save(cp, path("zones.json")) == 0, "saved");
+    const char *out = get("zones.json");
+    CHECK(strstr(out, "\"zone\":\"a\"") != NULL, "the zone in use written: %s", out);
+    CHECK(strstr(out, "\"zones\":[ { \"id\": \"a\", \"name\": \"Alpha\", \"channels\": [\"c3\", \"c1\", \"gone\", \"c1\"], \"colour\": \"red\" }, { \"id\": \"b\"") != NULL,
+          "zones written back as they came: %s", out);
+    cp->zone = -1;
+    CHECK(cp_save(cp, path("zones.json")) == 0 && !strstr(get("zones.json"), "\"zone\":"), "every channel: no settings.zone");
+    cp_free(cp);
+    free(cp);
+}
+
+/* a station heard, added as a contact of its mode (cp_add_contact) */
+static void test_add_contact(void)
+{
+    struct codeplug *cp = calloc(1, sizeof *cp);
+    char err[128] = "";
+    put("add.json", "{ \"format\": \"radio-codeplug\", \"version\": 2, \"modes\": { \"dmr\": { \"version\": 1, "
+        "\"contacts\": [ { \"id\": \"pc-2340099\", \"name\": \"Taken\", \"call\": \"group\", \"number\": 2340099 } ] } } }\n");
+    CHECK(cp_load(cp, path("add.json"), err, sizeof err) == 0, "loads: %s", err);
+    CHECK(cp_add_contact(cp, "dmr", CP_PRIVATE, 2340099, NULL, "XX0ZZZ Zed") == 0, "a DMR caller added");
+    CHECK(cp_add_contact(cp, "dmr", CP_PRIVATE, 2340099, NULL, "Again") == 1, "the same caller again: already there");
+    CHECK(cp_add_contact(cp, "dmr", CP_PRIVATE, 0, NULL, NULL) == -2, "no id: refused");
+    CHECK(cp_add_contact(cp, "m17", 0, 0, "N0BOB", "") == 0, "an M17 caller added, with no M17 section before");
+    CHECK(cp_add_contact(cp, "m17", 0, 0, "n0bob", NULL) == 1, "M17 callsigns match whatever their case");
+    CHECK(cp_add_contact(cp, "echolink", 0, 0, "*ECHOTEST*", "Echo") == 0, "an EchoLink node added");
+    CHECK(cp_add_contact(cp, "allstar", 0, 0, "2000", "Node 2000") == 0, "an AllStarLink node added");
+    CHECK(cp_add_contact(cp, "allstar", 0, 0, "20a0", NULL) == -2, "an AllStarLink node is a number");
+    CHECK(cp_add_contact(cp, "ysf", 0, 0, "N0BOB", NULL) == -2, "YSF has no contacts");
+    CHECK(cp_save(cp, path("add.json")) == 0, "saved");
+    const char *out = get("add.json");
+    CHECK(strstr(out, "{\"id\":\"pc-2340099-2\",\"name\":\"XX0ZZZ Zed\",\"call\":\"private\",\"number\":2340099}") != NULL,
+          "the DMR contact, with an id of its own beside the one taken: %s", out);
+    CHECK(strstr(out, "\"id\":\"m17-n0bob\",\"name\":\"N0BOB\",\"callsign\":\"N0BOB\"") != NULL, "the M17 contact, named by its callsign: %s", out);
+    CHECK(strstr(out, "\"id\":\"el-echotest\",\"name\":\"Echo\",\"callsign\":\"*ECHOTEST*\"") != NULL, "the EchoLink contact: %s", out);
+    CHECK(strstr(out, "\"id\":\"as-2000\"") != NULL && strstr(out, "\"node\":\"2000\"") != NULL, "the AllStarLink contact: %s", out);
+    cp_free(cp);
+    memset(cp, 0, sizeof *cp);
+    put("add2.json", "{ \"format\": \"radio-codeplug\", \"version\": 2, \"modes\": { \"dmr\": { \"version\": 9, \"contacts\": [] } } }\n");
+    CHECK(cp_load(cp, path("add2.json"), err, sizeof err) == 0, "a newer DMR section loads: %s", err);
+    CHECK(cp_add_contact(cp, "dmr", CP_PRIVATE, 2340099, NULL, NULL) == -2, "a section kept from a newer app is not added to");
+    cp_free(cp);
+    free(cp);
+}
+
 int main(void)
 {
     snprintf(dir, sizeof dir, "/tmp/test_codeplug.XXXXXX");
@@ -570,6 +636,8 @@ int main(void)
     test_dstar();
     test_sdr();
     test_codecs();
+    test_add_contact();
+    test_zones();
     char cmd[300];
     snprintf(cmd, sizeof cmd, "rm -rf %s", dir);
     if (system(cmd)) { /* a temporary folder left behind */ }

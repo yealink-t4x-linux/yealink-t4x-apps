@@ -22,6 +22,7 @@
         "tx_timeout": { "type": "integer", "minimum": 1, "maximum": 600, "default": 180, "description": "Seconds a transmission may last. Out of range: 180." },
         "tx_audio": { "enum": ["mic", "tone"], "default": "mic", "description": "tone sends a test tone instead of the microphone." },
         "channel": { "$ref": "#/$defs/id", "description": "The channel last used, by id. The app writes it when the channel changes." },
+        "zone": { "$ref": "#/$defs/id", "description": "The zone in use, by id; missing: every channel. The app writes it when the owner changes zone." },
         "volume": { "type": "integer", "minimum": 0, "maximum": 15, "default": 12, "description": "The app's own volume, 2 dB a step on the loudspeaker. The app writes it when the owner changes it." },
         "codecs": {
           "type": "object",
@@ -68,7 +69,7 @@
     },
     "zones": {
       "type": "array",
-      "description": "Not used by the app yet; kept.",
+      "description": "Groups of channels, of any mode; a channel may be in several. The phone's memory list shows one zone's channels, or every channel. Written back as they came.",
       "items": {
         "type": "object",
         "required": ["id"],

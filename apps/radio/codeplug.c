@@ -27,7 +27,7 @@
 /* the members this app reads and writes; any others are kept as they came */
 static const char *const K_TOP[] = {"format", "version", "station", "settings", "devices", "servers", "modes", NULL};
 static const char *const K_STATION[] = {"callsign", NULL};
-static const char *const K_SETTINGS[] = {"tx_timeout", "tx_audio", "channel", "volume", "codecs", NULL};
+static const char *const K_SETTINGS[] = {"tx_timeout", "tx_audio", "channel", "zone", "volume", "codecs", NULL};
 /* the codecs settings.codecs can choose for, in the order of codec_use */
 static const char *const cp_codec_names[CP_CODECS + 1] = {"dmr-ambe", "dstar-ambe", "codec2-3200", NULL};
 static const char *const K_DEVICE[] = {"id", "name", "module", "server", "connection", NULL};
@@ -160,6 +160,7 @@ void cp_default(struct codeplug *cp)
     cp->tx_timeout = 180;
     copy(cp->tx_audio, sizeof cp->tx_audio, "mic");
     cp->volume = -1;
+    cp->zone = -1;
     cp->memory = 1;
     cp->el_accept = 1;
 
@@ -317,11 +318,45 @@ static int read_el(struct codeplug *n, const char *el, const char *e, char *err,
 static int read_as(struct codeplug *n, const char *as, const char *e, char *err, int errn);
 
 /* format version 2: what RADIO-DESIGN's code plug and codeplug.md describe */
+/* The zones, as the app uses them: each with an id, its channels by number, those it
+ * has (one not in the file, or not usable here, is left out; one twice, once). The
+ * array itself stays in the file's other members, written back as it came. */
+static void read_zones(struct codeplug *n, const char *zs, const char *e)
+{
+    n->nzones = 0;
+    for (const char *v = t48_json_first(zs, e); v && n->nzones < CP_ZONES; v = t48_json_next(v, e)) {
+        struct cp_zone *z = &n->zones[n->nzones];
+        memset(z, 0, sizeof *z);
+        if (!jr_str(v, e, "id", z->id, sizeof z->id) || !z->id[0]) continue;
+        int dup = 0;
+        for (int i = 0; i < n->nzones; i++) if (!strcmp(n->zones[i].id, z->id)) dup = 1;
+        if (dup) continue;
+        if (!jr_str(v, e, "name", z->name, sizeof z->name) || !z->name[0]) memcpy(z->name, z->id, sizeof z->id);   /* named by its id */
+        for (const char *c = t48_json_first(t48_json_get(v, e, "channels"), e); c && z->n < CP_MEMORIES; c = t48_json_next(c, e)) {
+            char id[CP_ID];
+            if (!t48_json_str(c, e, id, sizeof id)) continue;
+            const struct cp_memory *m = memory_by_id(n, id);
+            if (!m || cp_in_zone(n, n->nzones, m->number)) continue;
+            z->numbers[z->n++] = m->number;
+        }
+        n->nzones++;
+    }
+}
+
+int cp_in_zone(const struct codeplug *cp, int zone, int number)
+{
+    if (zone < 0 || zone >= CP_ZONES) return 1;
+    const struct cp_zone *z = &cp->zones[zone];
+    for (int i = 0; i < z->n; i++) if (z->numbers[i] == number) return 1;
+    return 0;
+}
+
 static int read_v2(struct codeplug *n, const char *b, const char *e, char *err, int errn)
 {
     const char *st = t48_json_get(b, e, "station"), *set = t48_json_get(b, e, "settings");
-    char channel[CP_ID] = "";
+    char channel[CP_ID] = "", zone[CP_ID] = "";
     jr_str(st, e, "callsign", n->callsign, sizeof n->callsign);
+    jr_str(set, e, "zone", zone, sizeof zone);
     n->tx_timeout = (int)jr_int_or(set, e, "tx_timeout", 180);
     jr_str(set, e, "tx_audio", n->tx_audio, sizeof n->tx_audio);
     jr_str(set, e, "channel", channel, sizeof channel);
@@ -456,6 +491,9 @@ static int read_v2(struct codeplug *n, const char *b, const char *e, char *err, 
     if (as && read_as(n, as, e, err, errn) < 0) return -1;
     const struct cp_memory *last = memory_by_id(n, channel);
     n->memory = last ? last->number : n->nmemories ? n->memories[0].number : 0;
+    read_zones(n, t48_json_get(b, e, "zones"), e);
+    n->zone = -1;
+    for (int i = 0; i < n->nzones && zone[0]; i++) if (!strcmp(n->zones[i].id, zone)) n->zone = i;
     return 0;
 }
 
@@ -849,6 +887,7 @@ int cp_load(struct codeplug *cp, const char *path, char *err, int errn)
     if (!n) { free(b); snprintf(err, (size_t)errn, "out of memory"); return -1; }
     copy(n->tx_audio, sizeof n->tx_audio, "mic");
     n->volume = -1;
+    n->zone = -1;
     n->el_accept = 1;
     int r = version == 1 ? read_v1(n, b, e) : read_v2(n, b, e, err, errn);
     free(b);
@@ -864,6 +903,98 @@ int cp_load(struct codeplug *cp, const char *path, char *err, int errn)
 
 /* ---------- writing ---------- */
 
+/* a lower-case form of a callsign for an id, without EchoLink's stars */
+static void id_word(const char *call, char *low, int n)
+{
+    int o = 0;
+    for (int j = 0; call[j] && o < n - 1; j++)
+        if (call[j] != '*') low[o++] = call[j] >= 'A' && call[j] <= 'Z' ? (char)(call[j] + 32) : call[j];
+    low[o] = 0;
+}
+
+/* The contact for a callsign or a DMR id in a mode's section, found or added (named
+ * name, or the callsign or id if that is empty); NULL when there is no room. *added says which. */
+static const struct cp_m17_contact *m17_contact_for(struct codeplug *cp, const char *call, const char *name, int *added)
+{
+    const struct cp_m17_contact *k = cp_m17_contact_find(cp, call);
+    if (k || cp->nm17_contacts >= CP_CONTACTS) return k;
+    char id[CP_ID], low[16];
+    id_word(call, low, sizeof low);
+    snprintf(id, sizeof id, "m17-%s", low);
+    for (int k2 = 2; m17_contact_by_id(cp, id); k2++) snprintf(id, sizeof id, "m17-%s-%d", low, k2);
+    add_m17_contact(cp, id, name && name[0] ? name : call, call);
+    cp->has_m17 = 1;
+    if (added) *added = 1;
+    return &cp->m17_contacts[cp->nm17_contacts - 1];
+}
+
+static const struct cp_as_contact *as_contact_for(struct codeplug *cp, const char *node, const char *name, int *added)
+{
+    const struct cp_as_contact *k = cp_as_contact_find(cp, node);
+    if (k || cp->nas_contacts >= CP_CONTACTS) return k;
+    char id[CP_ID];
+    snprintf(id, sizeof id, "as-%s", node);
+    for (int k2 = 2; as_contact_by_id(cp, id); k2++) snprintf(id, sizeof id, "as-%s-%d", node, k2);
+    add_as_contact(cp, id, name && name[0] ? name : node, node);
+    cp->has_as = 1;
+    if (added) *added = 1;
+    return &cp->as_contacts[cp->nas_contacts - 1];
+}
+
+static const struct cp_el_contact *el_contact_for(struct codeplug *cp, const char *call, const char *name, int *added)
+{
+    const struct cp_el_contact *k = cp_el_contact_find(cp, call);
+    if (k || cp->nel_contacts >= CP_CONTACTS) return k;
+    char id[CP_ID], low[16];
+    id_word(call, low, sizeof low);
+    snprintf(id, sizeof id, "el-%s", low);
+    for (int k2 = 2; el_contact_by_id(cp, id); k2++) snprintf(id, sizeof id, "el-%s-%d", low, k2);
+    add_el_contact(cp, id, name && name[0] ? name : call, call);
+    cp->has_el = 1;
+    if (added) *added = 1;
+    return &cp->el_contacts[cp->nel_contacts - 1];
+}
+
+static const struct cp_contact *dmr_contact_for(struct codeplug *cp, int kind, uint32_t dmr_id, const char *name, int *added)
+{
+    const struct cp_contact *c = cp_contact_find(cp, kind, dmr_id);
+    if (c || cp->ncontacts >= CP_CONTACTS) return c;
+    char id[CP_ID], dflt[CP_NAME];
+    const char *pre = kind == CP_PRIVATE ? "pc" : "tg";
+    snprintf(id, sizeof id, "%s-%u", pre, (unsigned)dmr_id);
+    for (int k = 2; contact_by_id(cp, id); k++) snprintf(id, sizeof id, "%s-%u-%d", pre, (unsigned)dmr_id, k);
+    if (kind == CP_PRIVATE) snprintf(dflt, sizeof dflt, "%u", (unsigned)dmr_id);
+    else snprintf(dflt, sizeof dflt, "TG %u", (unsigned)dmr_id);
+    add_contact(cp, id, name && name[0] ? name : dflt, kind, dmr_id);
+    if (added) *added = 1;
+    return &cp->contacts[cp->ncontacts - 1];
+}
+
+int cp_add_contact(struct codeplug *cp, const char *mode, int kind, uint32_t dmr_id, const char *callsign, const char *name)
+{
+    int added = 0;
+    const void *k = NULL;
+    /* a section kept whole, made by a newer app, is not this one's to add to */
+    if ((!strcmp(mode, "dmr") && cp->dmr_section) || (!strcmp(mode, "m17") && cp->m17_section) ||
+        (!strcmp(mode, "echolink") && cp->el_section) || (!strcmp(mode, "allstar") && cp->as_section)) return -2;
+    if (!strcmp(mode, "dmr")) {
+        if (!dmr_id || dmr_id > 16777215u || (kind != CP_GROUP && kind != CP_PRIVATE)) return -2;
+        k = dmr_contact_for(cp, kind, dmr_id, name, &added);
+    } else {
+        if (!callsign || !callsign[0] || strlen(callsign) > 15) return -2;
+        if (!strcmp(mode, "m17")) k = m17_contact_for(cp, callsign, name, &added);
+        else if (!strcmp(mode, "echolink")) k = el_contact_for(cp, callsign, name, &added);
+        else if (!strcmp(mode, "allstar")) {
+            for (const char *p = callsign; *p; p++) if (*p < '0' || *p > '9') return -2;
+            if (strlen(callsign) > 7) return -2;
+            k = as_contact_for(cp, callsign, name, &added);
+        }
+        else return -2;
+    }
+    if (!k) return -1;
+    return added ? 0 : 1;
+}
+
 /* Each channel refers to a contact by id. One whose contact is not in the file (a
  * talkgroup typed on the phone, then saved) is given one. */
 static void give_contacts(struct codeplug *cp)
@@ -874,64 +1005,27 @@ static void give_contacts(struct codeplug *cp)
         if (!strcmp(m->mode, "m17")) {
             const struct cp_m17_contact *k = m17_contact_by_id(cp, m->contact);
             if (k && !strcasecmp(k->callsign, m->callsign)) continue;
-            k = cp_m17_contact_find(cp, m->callsign);
-            if (!k && cp->nm17_contacts < CP_CONTACTS) {
-                char id[CP_ID], low[16];
-                int j;
-                for (j = 0; m->callsign[j] && j < 15; j++) low[j] = m->callsign[j] >= 'A' && m->callsign[j] <= 'Z' ? (char)(m->callsign[j] + 32) : m->callsign[j];
-                low[j] = 0;
-                snprintf(id, sizeof id, "m17-%s", low);
-                for (int k2 = 2; m17_contact_by_id(cp, id); k2++) snprintf(id, sizeof id, "m17-%s-%d", low, k2);
-                add_m17_contact(cp, id, m->callsign, m->callsign);
-                k = &cp->m17_contacts[cp->nm17_contacts - 1];
-            }
+            k = m17_contact_for(cp, m->callsign, NULL, NULL);
             copy(m->contact, sizeof m->contact, k ? k->id : "");
             continue;
         }
         if (!strcmp(m->mode, "allstar")) {
             const struct cp_as_contact *k = as_contact_by_id(cp, m->contact);
             if (k && !strcmp(k->node, m->callsign)) continue;
-            k = cp_as_contact_find(cp, m->callsign);
-            if (!k && cp->nas_contacts < CP_CONTACTS) {
-                char id[CP_ID];
-                snprintf(id, sizeof id, "as-%s", m->callsign);
-                for (int k2 = 2; as_contact_by_id(cp, id); k2++) snprintf(id, sizeof id, "as-%s-%d", m->callsign, k2);
-                add_as_contact(cp, id, m->callsign, m->callsign);
-                k = &cp->as_contacts[cp->nas_contacts - 1];
-            }
+            k = as_contact_for(cp, m->callsign, NULL, NULL);
             copy(m->contact, sizeof m->contact, k ? k->id : "");
             continue;
         }
         if (!strcmp(m->mode, "echolink")) {
             const struct cp_el_contact *k = el_contact_by_id(cp, m->contact);
             if (k && !strcasecmp(k->callsign, m->callsign)) continue;
-            k = cp_el_contact_find(cp, m->callsign);
-            if (!k && cp->nel_contacts < CP_CONTACTS) {
-                char id[CP_ID], low[16];
-                int j, o = 0;
-                for (j = 0; m->callsign[j] && o < 15; j++)
-                    if (m->callsign[j] != '*') low[o++] = m->callsign[j] >= 'A' && m->callsign[j] <= 'Z' ? (char)(m->callsign[j] + 32) : m->callsign[j];
-                low[o] = 0;
-                snprintf(id, sizeof id, "el-%s", low);
-                for (int k2 = 2; el_contact_by_id(cp, id); k2++) snprintf(id, sizeof id, "el-%s-%d", low, k2);
-                add_el_contact(cp, id, m->callsign, m->callsign);
-                k = &cp->el_contacts[cp->nel_contacts - 1];
-            }
+            k = el_contact_for(cp, m->callsign, NULL, NULL);
             copy(m->contact, sizeof m->contact, k ? k->id : "");
             continue;
         }
         const struct cp_contact *c = contact_by_id(cp, m->contact);
         if (c && c->kind == m->kind && c->dmr_id == m->dmr_id) continue;
-        c = cp_contact_find(cp, m->kind, m->dmr_id);
-        if (!c && cp->ncontacts < CP_CONTACTS) {
-            char id[CP_ID], name[CP_NAME];
-            snprintf(id, sizeof id, "%s-%u", m->kind == CP_PRIVATE ? "pc" : "tg", (unsigned)m->dmr_id);
-            for (int k = 2; contact_by_id(cp, id); k++) snprintf(id, sizeof id, "%s-%u-%d", m->kind == CP_PRIVATE ? "pc" : "tg", (unsigned)m->dmr_id, k);
-            if (m->kind == CP_PRIVATE) snprintf(name, sizeof name, "%u", (unsigned)m->dmr_id);
-            else snprintf(name, sizeof name, "TG %u", (unsigned)m->dmr_id);
-            add_contact(cp, id, name, m->kind, m->dmr_id);
-            c = &cp->contacts[cp->ncontacts - 1];
-        }
+        c = dmr_contact_for(cp, m->kind, m->dmr_id, NULL, NULL);
         copy(m->contact, sizeof m->contact, c ? c->id : "");
     }
 }
@@ -956,6 +1050,7 @@ int cp_save(struct codeplug *cp, const char *path)
     jw_kstr(&w, "tx_audio", cp->tx_audio);
     const struct cp_memory *last = cp_memory_number(cp, cp->memory);
     if (last) jw_kstr(&w, "channel", last->id);
+    if (cp->zone >= 0 && cp->zone < cp->nzones) jw_kstr(&w, "zone", cp->zones[cp->zone].id);
     if (cp->volume >= 0) jw_kint(&w, "volume", cp->volume);
     int any = cp->codecs_extra != NULL;
     for (int i = 0; i < CP_CODECS; i++) if (cp->codec_use[i][0]) any = 1;

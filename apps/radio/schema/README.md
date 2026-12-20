@@ -49,6 +49,7 @@ Radio 0.8.0 uses DMR, YSF, D-STAR, M17, EchoLink and AllStarLink, each over a ne
 | `settings.tx_timeout` | seconds per transmission | 1 to 600, else 180 |
 | `settings.tx_audio` | `mic`, or `tone` for testing | |
 | `settings.channel` | the channel last used, by id | written by the app |
+| `settings.zone` | the zone in use, by id; every channel if missing | written by the app |
 | `settings.codecs` | who does each codec (`dmr-ambe` for DMR and YSF, `dstar-ambe`, `codec2-3200` for M17): `auto` if missing (the AMBE vocoder device first, else an installed codec module offering it), `device` (the AMBE device only; not for Codec2), or a codec module's id, such as `radio.codec2`, which is then the only one used: a mode whose codec's module is not installed says so | |
 | `settings.volume` | the app's own volume: the volume keys and the menu change it | 0 to 15, default 12; written by the app |
 | `devices` | the network devices (`dmr-net` with module `mmdvm-net`, `m17-net` with module `m17-net`, each with its active `server`) and the vocoder (`ambe`): a DVstick found by USB `vid` and `pid` (`"type": "usb"`, the default), or with `"type": "udp"` an AMBEserver at `host` and `port` (2460 if missing), such as AMBEserverPP, which carries the same packets over the network; and a RadioFoundry radio (`rfoundry`), found by its programming cable's USB `vid` and `pid` ([RADIOFOUNDRY.md](../RADIOFOUNDRY.md)) | first 8 |
@@ -68,6 +69,7 @@ Radio 0.8.0 uses DMR, YSF, D-STAR, M17, EchoLink and AllStarLink, each over a ne
 | `modes.echolink.accept_calls` | answer a station that calls, when not in a QSO | default `true` |
 | `modes.echolink.contacts` | nodes by `callsign`: a station, a link or repeater (`-L`, `-R`), or a conference (`*ECHOTEST*`); `node` is shown, not used to connect | first 256 with an id and a callsign; up to 15 of A-Z 0-9 * - / ., else the file is refused |
 | `modes.allstar.contacts` | nodes by `node` number, with `host` and `port` (4569) for one not in the AllStarLink directory | first 256 with an id and a node; 1 to 7 digits, else the file is refused |
+| `zones` | each with an `id`, a `name` and its `channels` by id, of any mode, a channel in as many as you like. The memory list shows the current mode's channels in one zone, or in all; Zone (or left and right) changes it. Ids the app does not have are passed over | first 64 with an id of their own |
 | `modes.allstar.channels` | channels with a `server` (or none: the active one) and a `contact`, the node to connect to | up to 100 of every mode |
 | `modes.allstar.client_id` | the app's App Authentication client id | made once by the app, then kept |
 | `modes.echolink.channels` | channels with a `server` (or none: the active one) and a `contact`, the node to connect to | up to 100 of every mode |

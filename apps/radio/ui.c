@@ -45,7 +45,7 @@
 
 enum screen { SC_MAIN, SC_SERVERS, SC_MEMORIES, SC_LASTHEARD, SC_TALKGROUP, SC_MENU, SC_SETUPS, SC_MODULE, SC_WATERFALL, SC_BANDS, SC_FREQ };
 enum action { A_NONE, A_MEMORY, A_MODE, A_TALKGROUP, A_LASTHEARD, A_MENU, A_REPLY, A_BACK, A_USE, A_SET, A_KIND, A_MODULE, A_CONTACT,
-              A_CLEAR, A_SERVERS, A_WATERFALL, A_REFRESH, A_RF_ZONE, A_ROW };
+              A_CLEAR, A_SERVERS, A_WATERFALL, A_REFRESH, A_RF_ZONE, A_ADD_CONTACT, A_ZONE, A_ROW };
 /* an SDR receiver's own, apart from the rows' numbers */
 enum { A_SDR = 100000, A_SDR_SAVE, A_SDR_FREQ };
 
@@ -56,6 +56,10 @@ struct call {
     unsigned reply_id;
     char reply_call[16];           /* M17, EchoLink */
     int reply_slot;
+    /* who called, for Add contact: the mode, the DMR id or the callsign, a name, and whether they are a contact */
+    char caller_mode[12], caller_call[16], caller_name[40];
+    unsigned caller_id;
+    int caller_contact;
     long long start_ms, end_ms;
     char hhmm[8];
 };
@@ -91,6 +95,8 @@ static struct {
     int tx_db, tx_db_hold;         /* the level going out, and its recent peak */
     long long tx_db_hold_ms;
     long long tx_start_ms;
+    char zone[40];                 /* the memories' zone, "" for every channel, when the code plug has zones */
+    int zones;
     struct call calls[CALLS];      /* newest first */
     int ncalls;
     long long since_ms;
@@ -147,6 +153,8 @@ static void req_list(const char *src) { REQ("list"); jw_kstr(&w_, "source", src)
 static void req_ptt(const char *st) { REQ("ptt"); jw_kstr(&w_, "state", st); SEND(); }
 static void req_recall(int n) { REQ("recall"); jw_kint(&w_, "number", n); SEND(); }
 static void req_step(int d) { REQ("step"); jw_kint(&w_, "delta", d); SEND(); }
+/* the memories' next zone, or the one before, and the list again */
+static void req_zone(int d) { REQ("zone"); jw_kint(&w_, "delta", d); SEND(); U.sel = 0; req_list("memories"); }
 static void req_tx_enable(int on) { REQ("tx_enable"); jw_kbool(&w_, "enabled", on); SEND(); }
 static void req_route(const char *r) { REQ("audio"); jw_kstr(&w_, "route", r); SEND(); }
 static void req_volume(int v) { REQ("audio"); jw_kint(&w_, "volume", v); SEND(); }
@@ -367,6 +375,17 @@ static void read_call(const char *c, const char *e)
     k->reply_id = (unsigned)jr_int_or(t48_json_get(r, e, "contact"), e, "dmr_id", 0);
     jr_str(t48_json_get(r, e, "contact"), e, "callsign", k->reply_call, sizeof k->reply_call);
     k->reply_slot = (int)jr_int_or(r, e, "slot", 0);
+    const char *who = t48_json_get(c, e, "caller");
+    k->caller_mode[0] = k->caller_call[0] = k->caller_name[0] = 0;
+    k->caller_id = 0;
+    k->caller_contact = 0;
+    if (who) {
+        jr_str(who, e, "mode", k->caller_mode, sizeof k->caller_mode);
+        jr_str(who, e, "callsign", k->caller_call, sizeof k->caller_call);
+        jr_str(who, e, "name", k->caller_name, sizeof k->caller_name);
+        k->caller_id = (unsigned)jr_int_or(who, e, "dmr_id", 0);
+        k->caller_contact = jr_bool_or(who, e, "contact", 0);
+    }
     k->active = strcmp(state, "end") != 0;
     if (!k->active) k->end_ms = k->start_ms + ms;
 }
@@ -397,6 +416,11 @@ static void read_items(const char *m, const char *e)
         }
         if (dev[0]) req_select(dev, mode);
         if (U.sc != SC_SETUPS) return;
+    }
+    if (!strcmp(src, "memories")) {
+        U.zones = (int)jr_int_or(m, e, "zones", 0);
+        U.zone[0] = 0;
+        jr_str(m, e, "zone", U.zone, sizeof U.zone);
     }
     /* an answer that did not hold every item goes on from where it stopped */
     int offset = (int)jr_int_or(m, e, "offset", 0), total = (int)jr_int_or(m, e, "total", 0);
@@ -1323,7 +1347,8 @@ static void list_screen(const char *title, const char *what, int lamp_col)
         hit(m, y, s->w - 2 * m, rh, A_ROW + i);
         y += rh + (big ? 6 : 2);
     }
-    if (!U.nrows) t48_text_centre(s, s->w / 2, y + 20, F(T48_FACE_NORMAL, T48_FACE_SMALL), t->dim, "Nothing here");
+    if (!U.nrows) t48_text_centre(s, s->w / 2, y + 20, F(T48_FACE_NORMAL, T48_FACE_SMALL), t->dim,
+                                  U.sc == SC_MEMORIES && U.zone[0] ? "None of this mode in this zone" : "Nothing here");
 }
 
 static int list_first(void)
@@ -1333,6 +1358,8 @@ static int list_first(void)
     int fit = (bottom - y) / (rh + (big ? 6 : 2));
     return U.sel >= fit ? U.sel - fit + 1 : 0;
 }
+
+static int can_add(const struct call *k);
 
 static void draw_lastheard(void)
 {
@@ -1387,10 +1414,12 @@ static void draw_lastheard(void)
         y += rh;
     }
     if (!U.ncalls) t48_text_centre(s, s->w / 2, y + 30, fn, t->dim, "Nothing heard yet");
-    const char *L[] = {"Reply", contact_word(), "Clear"};
-    static const int A[] = {A_REPLY, A_TALKGROUP, A_CLEAR};
-    buttons(L, A, 3);
-    softkeys("Reply", "", "Clear", "<x");
+    int add = U.sel < U.ncalls && can_add(&U.calls[U.sel]);
+    const char *L[] = {"Reply", "Add contact", contact_word(), "Clear"};
+    static const int A[] = {A_REPLY, A_ADD_CONTACT, A_TALKGROUP, A_CLEAR};
+    if (add) buttons(L, A, 4);
+    else { const char *L2[] = {"Reply", contact_word(), "Clear"}; static const int A2[] = {A_REPLY, A_TALKGROUP, A_CLEAR}; buttons(L2, A2, 3); }
+    softkeys("Reply", add ? "Add" : "", "Clear", "<x");
 }
 
 static void draw_talkgroup(void)
@@ -1594,11 +1623,14 @@ static void draw(void)
         buttons(L, A, 1);
         softkeys("Use", "", "", "<x");
     } else if (U.sc == SC_MEMORIES) {
-        list_screen("Memories", mode_short(), 0);
-        static const char *L[] = {"Use"};
-        static const int A[] = {A_USE};
-        buttons(L, A, 1);
-        softkeys("Use", "", "", "<x");
+        char what[64];
+        if (U.zones) snprintf(what, sizeof what, "%s  -  %s", mode_short(), U.zone[0] ? U.zone : "All channels");
+        else snprintf(what, sizeof what, "%s", mode_short());
+        list_screen("Memories", what, 0);
+        static const char *L[] = {"Use", "Zone"};
+        static const int A[] = {A_USE, A_ZONE};
+        buttons(L, A, U.zones ? 2 : 1);
+        softkeys("Use", U.zones ? "Zone" : "", "", "<x");
     } else if (U.sc == SC_SETUPS) {
         list_screen("Mode", "Radios and modes", 0);
         softkeys("Use", "", "", "<x");
@@ -1653,6 +1685,31 @@ static void go(enum screen sc)
     if (sc == SC_SETUPS) req_list("setups");
     if (sc == SC_BANDS) { sdr_bands_rows(); for (int i = 0; i < U.nrows; i++) if (U.rows[i].value == U.t.band) U.sel = i; }
     U.soft_page = 0;
+}
+
+/* can a call's caller be added to the contacts */
+static int can_add(const struct call *k)
+{
+    return k && k->caller_mode[0] && !k->caller_contact && (k->caller_id || k->caller_call[0]);
+}
+
+/* the caller of a call heard into its mode's contacts, saved in the code plug */
+static void add_contact(struct call *k)
+{
+    if (!k || !k->caller_mode[0]) return;
+    if (k->caller_contact) { toast("Already a contact"); return; }
+    REQ("add_contact");
+    jw_kstr(&w_, "mode", k->caller_mode);
+    if (k->caller_id) jw_kint(&w_, "dmr_id", k->caller_id);
+    else jw_kstr(&w_, "callsign", k->caller_call);
+    if (k->caller_name[0]) jw_kstr(&w_, "name", k->caller_name);
+    SEND();
+    /* every call from them is now a contact's; a refusal says why instead */
+    for (int i = 0; i < U.ncalls; i++) {
+        struct call *x = &U.calls[i];
+        if (!strcmp(x->caller_mode, k->caller_mode) && x->caller_id == k->caller_id && !strcmp(x->caller_call, k->caller_call)) x->caller_contact = 1;
+    }
+    toast("Added to contacts");
 }
 
 static void reply_to(struct call *k)
@@ -1745,6 +1802,8 @@ static void act(int a)
         if (U.entry[0]) { req_set_contact(U.entry_private ? "private" : "group", (unsigned)strtoul(U.entry, NULL, 10), 0); go(SC_MAIN); }
         else use_row(U.sel);
         break;
+    case A_ZONE: if (U.sc == SC_MEMORIES && U.zones) req_zone(1); break;
+    case A_ADD_CONTACT: if (U.sc == SC_LASTHEARD && U.sel < U.ncalls) add_contact(&U.calls[U.sel]); break;
     case A_CLEAR: U.ncalls = 0; U.since_ms = t48_now_ms(); U.sel = 0; break;
     default:
         if (a >= A_ROW) {
@@ -1890,6 +1949,9 @@ static int key(int code, int down)
     } else if (code == T48_KEY_BACK || soft == 3) go(SC_MAIN);
     else if (U.sc == SC_LASTHEARD && (code == T48_KEY_OK || soft == 0)) act(A_REPLY);
     else if (U.sc == SC_LASTHEARD && soft == 2) act(A_CLEAR);
+    else if (U.sc == SC_MEMORIES && U.zones && (soft == 1 || code == T48_KEY_RIGHT)) req_zone(1);
+    else if (U.sc == SC_MEMORIES && U.zones && code == T48_KEY_LEFT) req_zone(-1);
+    else if (U.sc == SC_LASTHEARD && soft == 1) { if (U.sel < U.ncalls && can_add(&U.calls[U.sel])) act(A_ADD_CONTACT); }
     else if (code == T48_KEY_OK || soft == 0 || soft == 2) use_row(U.sel);
     return 0;
 }

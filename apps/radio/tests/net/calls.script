@@ -71,5 +71,18 @@ waitlog ended: 2340099 to 2350
 wait 300
 shot build/t48-heard-lookup.png
 run sh -c "grep -q 'GET /id/2340099' $IDLOG"
+# the caller added to the contacts from last heard: soft key 2, named by the lookup, saved
+touch 552 423
+waitframe 1000
+wait 300
+shot build/t48-lastheard-add.png
+key soft2
+waitlog radio: contact added: 2340099
+run grep -q '"id":"pc-2340099","name":"XX0ZZZ Zed","call":"private","number":2340099' build/sim/radio/codeplug.json
+# a second time: already a contact
+key soft2
+wait 300
+run sh -c "grep -c 'pc-2340099' build/sim/radio/codeplug.json | grep -qx 1"
+key x
 key x
 waitscreen launcher 3000

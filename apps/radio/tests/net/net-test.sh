@@ -96,6 +96,7 @@ for t in tests/net/${ONLY:-*}.script; do   # ONLY=echolink make check-net: that 
     sed -n '2p' "$t" | grep -q '^# codeplug: sdr$' && plug=tests/net/codeplug-sdr.json
     sed -n '2p' "$t" | grep -q '^# codeplug: mod$' && plug=tests/net/codeplug-mod.json
     sed -n '2p' "$t" | grep -q '^# codeplug: codecs$' && plug=tests/net/codeplug-codecs.json
+    sed -n '2p' "$t" | grep -q '^# codeplug: zones$' && plug=tests/net/codeplug-zones.json
     rfdev=0
     sed -n '2p' "$t" | grep -q '^# codeplug: rf$' && { plug=tests/net/codeplug-rf.json; rfdev=1; }
     if sed -n '2p' "$t" | grep -q '^# codeplug: rfemu$'; then
