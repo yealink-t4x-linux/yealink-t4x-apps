@@ -835,8 +835,8 @@ static void draw_main_idle(void)
     if (big) {
         char z[48];
         zone_words(z, sizeof z);
-        if (U.has_memory) snprintf(b, sizeof b, "Memory %d%s%s", U.mem_number, U.modified ? ", changed" : "", z);
-        else snprintf(b, sizeof b, "No memory%s", z);
+        if (U.has_memory) snprintf(b, sizeof b, "Channel %d%s%s", U.mem_number, U.modified ? ", changed" : "", z);
+        else snprintf(b, sizeof b, "No channel%s", z);
         t48_text_fit(s, m, y, s->w - 2 * m, fs, t->dim, b);
         y += fs->height + 4;
         t48_text_fit(s, m, y, s->w / 2, &t48_font_big, t->text, U.contact_name[0] && U.modified ? U.contact_name : U.has_memory ? U.mem_name : U.contact_name);
@@ -847,11 +847,11 @@ static void draw_main_idle(void)
         else snprintf(b, sizeof b, "%s %u  -  Slot %d", !strcmp(U.kind, "private") ? "Private call" : "Talkgroup", U.dmr_id, U.slot);
         t48_text(s, m, y + t48_font_big.height + 6, F(T48_FACE_NORMAL, T48_FACE_SMALL), t->dim, b);
     } else {
-        if (m17()) snprintf(b, sizeof b, "Memory %d%s  -  To %s  -  Module %s", U.mem_number, U.modified ? "*" : "", U.callsign, U.module);
-        else if (node_mode()) snprintf(b, sizeof b, "Memory %d%s  -  Node %s", U.mem_number, U.modified ? "*" : "", U.callsign);
-        else if (ysf()) { char l[32]; ysf_line(l, sizeof l); snprintf(b, sizeof b, "Memory %d%s  -  %s", U.mem_number, U.modified ? "*" : "", l); }
-        else if (ds()) snprintf(b, sizeof b, "Memory %d%s  -  To %s  -  Module %s", U.mem_number, U.modified ? "*" : "", U.callsign, U.module);
-        else snprintf(b, sizeof b, "Memory %d%s  -  %s %u  -  Slot %d", U.mem_number, U.modified ? "*" : "", !strcmp(U.kind, "private") ? "Private" : "TG",
+        if (m17()) snprintf(b, sizeof b, "Channel %d%s  -  To %s  -  Module %s", U.mem_number, U.modified ? "*" : "", U.callsign, U.module);
+        else if (node_mode()) snprintf(b, sizeof b, "Channel %d%s  -  Node %s", U.mem_number, U.modified ? "*" : "", U.callsign);
+        else if (ysf()) { char l[32]; ysf_line(l, sizeof l); snprintf(b, sizeof b, "Channel %d%s  -  %s", U.mem_number, U.modified ? "*" : "", l); }
+        else if (ds()) snprintf(b, sizeof b, "Channel %d%s  -  To %s  -  Module %s", U.mem_number, U.modified ? "*" : "", U.callsign, U.module);
+        else snprintf(b, sizeof b, "Channel %d%s  -  %s %u  -  Slot %d", U.mem_number, U.modified ? "*" : "", !strcmp(U.kind, "private") ? "Private" : "TG",
                  U.dmr_id, U.slot);
         if (U.zone[0]) { char zb[sizeof b]; snprintf(zb, sizeof zb, "%s  -  %s", U.zone, b); snprintf(b, sizeof b, "%s", zb); }
         t48_text_fit(s, m, y, s->w - 2 * m, fs, t->dim, b);
@@ -892,10 +892,10 @@ static void draw_main_idle(void)
     }
     if (!shown) t48_text(s, m, y, F(T48_FACE_NORMAL, T48_FACE_SMALL), t->faint, "Nothing heard yet");
 
-    const char *L[] = {"Memory", "Mode", contact_word(), "Last heard", "Menu"};
+    const char *L[] = {"Channel", "Mode", contact_word(), "Last heard", "Menu"};
     static const int A[] = {A_MEMORY, A_MODE, A_TALKGROUP, A_LASTHEARD, A_MENU};
     buttons(L, A, 5);
-    softkeys("Memory", "Mode", contact_word(), "Menu");
+    softkeys("Channel", "Mode", contact_word(), "Menu");
 }
 
 static void draw_main_rx(struct call *k)
@@ -930,10 +930,10 @@ static void draw_main_rx(struct call *k)
     if (audio) x = t48_ui_tag(s, x, y - (t48_ui_tag_h() - fn->height) / 2, audio, T48_UI_LIT) + gap;
     if (!big) t48_text(s, x, y, fn, t->dim, "OK to reply");
 
-    const char *L[] = {"Reply", "Memory", "Mode", contact_word(), "Last heard", "Menu"};
+    const char *L[] = {"Reply", "Channel", "Mode", contact_word(), "Last heard", "Menu"};
     static const int A[] = {A_REPLY, A_MEMORY, A_MODE, A_TALKGROUP, A_LASTHEARD, A_MENU};
     buttons(L, A, 6);
-    softkeys("Memory", "Mode", contact_word(), "Menu");
+    softkeys("Channel", "Mode", contact_word(), "Menu");
 }
 
 static void draw_main_tx(void)
@@ -1070,8 +1070,8 @@ static void draw_main_sdr(void)
         y += rh + 10;
         char z[48];
         zone_words(z, sizeof z);
-        if (U.has_memory) snprintf(b, sizeof b, "Memory %d%s  -  %s%s", U.mem_number, U.modified ? ", changed" : "", U.mem_name, z);
-        else snprintf(b, sizeof b, "No memory%s", z);
+        if (U.has_memory) snprintf(b, sizeof b, "Channel %d%s  -  %s%s", U.mem_number, U.modified ? ", changed" : "", U.mem_name, z);
+        else snprintf(b, sizeof b, "No channel%s", z);
         t48_text_fit(s, m, y, s->w - 2 * m, fs, t->dim, b);
         int fw = t48_text(s, m, y + fs->height + 2, &t48_font_big, t->text, f);
         t48_text(s, fw + 8, y + fs->height + 2 + t48_font_big.height - 26, F(T48_FACE_NORMAL, T48_FACE_SMALL), t->dim, "MHz");
@@ -1083,11 +1083,11 @@ static void draw_main_sdr(void)
         y += fs->height + t48_font_big.height + 14;
         sdr_wf_area(m, y, s->w - 2 * m, 18, s->h - 24 - 64 - 14 - y - 18);
         hit(m, y, s->w - 2 * m, s->h - 24 - 64 - 14 - y, A_WATERFALL);
-        const char *L[] = {"Memory", "Mode", "Band", "Waterfall", "Menu"};
+        const char *L[] = {"Channel", "Mode", "Band", "Waterfall", "Menu"};
         static const int A[] = {A_MEMORY, A_MODE, A_TALKGROUP, A_WATERFALL, A_MENU};
         buttons(L, A, 5);
     } else {
-        if (U.has_memory) snprintf(b, sizeof b, "Memory %d%s  -  %s", U.mem_number, U.modified ? "*" : "", U.mem_name);
+        if (U.has_memory) snprintf(b, sizeof b, "Channel %d%s  -  %s", U.mem_number, U.modified ? "*" : "", U.mem_name);
         else snprintf(b, sizeof b, "%s", U.server_name);
         t48_text_fit(s, m, y, s->w - 2 * m, fs, t->dim, b);
         y += fs->height;
@@ -1098,7 +1098,7 @@ static void draw_main_sdr(void)
         sdr_smeter(s->w - m - 70, y + fb->height + 4, 70, 5);
         y += t48_font_head.height + 4;
         sdr_wf_area(m, y, s->w - 2 * m, 14, s->h - T48_UI_BAR_H - 4 - y - 14);
-        softkeys("Memory", "Mode", "Band", "Menu");
+        softkeys("Channel", "Mode", "Band", "Menu");
     }
 }
 
@@ -1265,8 +1265,8 @@ static void sdr_hold_tick(void)
 
 static void sdr_save(void)
 {
-    if (U.has_memory) { req_save(); toast("Saved to the memory"); }
-    else { req_save_new(); toast("Saved as a new memory"); }
+    if (U.has_memory) { req_save(); toast("Saved to the channel"); }
+    else { req_save_new(); toast("Saved as a new channel"); }
 }
 
 /* the waterfall screen's touches, by its layout, as the UberSDR app's */
@@ -1531,7 +1531,7 @@ static void menu_rows(void)
     else snprintf(r->sub, sizeof r->sub, "%s", !strcmp(U.vocoder, "ready") ? "Ready" : !strcmp(U.vocoder, "starting") ? "Starting" : "None found: plug in a DVstick");
     /* a memory changed on the fly (a talkgroup, a module): written over it only when asked */
     if (U.has_memory && U.modified) {
-        r = &U.rows[U.nrows++]; memset(r, 0, sizeof *r); snprintf(r->title, sizeof r->title, "Save to memory %d", U.mem_number); r->value = 7;
+        r = &U.rows[U.nrows++]; memset(r, 0, sizeof *r); snprintf(r->title, sizeof r->title, "Save to channel %d", U.mem_number); r->value = 7;
         snprintf(r->sub, sizeof r->sub, "Keep this %s in %s", sdr() ? "frequency and mode" : m17() ? "module and destination" : ysf() ? "reflector" : ds() ? "module" : node_mode() ? "node" : "talkgroup and slot", U.mem_name);
     }
 }
@@ -1631,7 +1631,7 @@ static void draw(void)
         else draw_main_idle();
         if (U.entry[0]) {
             char b[32];
-            snprintf(b, sizeof b, "Memory %s", U.entry);
+            snprintf(b, sizeof b, "Channel %s", U.entry);
             int w = t48_ui_notice_width(b);
             t48_ui_notice(s, (s->w - w) / 2, s->h / 2, b, T48_UI_PLAIN);
         }
@@ -1652,7 +1652,7 @@ static void draw(void)
         if (U.zones && U.zone[0]) snprintf(what, sizeof what, "Zone  -  %s", U.zone);   /* every mode's */
         else if (U.zones) snprintf(what, sizeof what, "%s  -  All channels", mode_short());
         else snprintf(what, sizeof what, "%s", mode_short());
-        list_screen("Memories", what, 0);
+        list_screen("Channels", what, 0);
         static const char *L[] = {"Use", "Zone"};
         static const int A[] = {A_USE, A_ZONE};
         buttons(L, A, U.zones ? 2 : 1);
@@ -1798,7 +1798,7 @@ static void use_row(int i)
         else if (r->value == 4) { go(SC_LASTHEARD); }
         else if (r->value == 5) { req_function("reconnect"); toast("Reconnecting"); }
         else if (r->value == 8) { req_function("disconnect"); toast("Disconnected"); go(SC_MAIN); }
-        else if (r->value == 7) { req_save(); toast("Saved to the memory"); go(SC_MAIN); }
+        else if (r->value == 7) { req_save(); toast("Saved to the channel"); go(SC_MAIN); }
         else if (r->value == 22) req_set_bool("monitor", !U.rf.monitor);
         break;
     default: break;

@@ -3086,7 +3086,7 @@ static void ui_message(char *line, size_t len)
     } else if (!strcmp(type, "recall")) {
         if (busy_tx(seq)) return;
         struct cp_memory *m = cp_memory_number(&S.cp, (int)jr_int_or(line, e, "number", -1));
-        if (!m || !setup_of_mode(m->mode)) { nak(seq, "not_found", "No such memory"); return; }
+        if (!m || !setup_of_mode(m->mode)) { nak(seq, "not_found", "No such channel"); return; }
         if (!setup_has_codec(setup_of_mode(m->mode))) { nak(seq, "vocoder_missing", codec_missing_text(setup_of_mode(m->mode))); return; }
         ack(seq);
         int was = S.selected;
@@ -3106,7 +3106,7 @@ static void ui_message(char *line, size_t len)
         int delta = (int)jr_int_or(line, e, "delta", 1) < 0 ? -1 : 1;
         static struct cp_memory sorted[CP_MEMORIES];
         int nm = listed_memories(S.selected, sorted);   /* the zone's, or the setup's own */
-        if (!nm) { nak(seq, "not_found", "No memories"); return; }
+        if (!nm) { nak(seq, "not_found", "No channels"); return; }
         int at = -1;
         for (int i = 0; i < nm; i++) if (sorted[i].number == S.memory) { at = i; break; }
         if (at < 0) at = delta > 0 ? -1 : 0;   /* not in the list: its first, or its last */
@@ -3221,7 +3221,7 @@ static void ui_message(char *line, size_t len)
             while (number < 1000 && cp_number_taken(&S.cp, (int)number)) number++;
         }
         struct cp_memory *m = number ? cp_memory_number(&S.cp, (int)number) : cp_memory_number(&S.cp, S.memory);
-        if (number && (m || cp_number_taken(&S.cp, (int)number))) { nak(seq, "invalid_value", "That memory number is taken"); return; }
+        if (number && (m || cp_number_taken(&S.cp, (int)number))) { nak(seq, "invalid_value", "That channel number is taken"); return; }
         if (!m) {
             if (S.cp.nmemories >= CP_MEMORIES || number < 1) { nak(seq, "invalid_value", "No room"); return; }
             m = &S.cp.memories[S.cp.nmemories++];
@@ -3242,11 +3242,11 @@ static void ui_message(char *line, size_t len)
                     sdr_fmt_freq(f, sizeof f, S.sdr_t.freq);
                     snprintf(m->name, sizeof m->name, "%s %s", f, sdr_modes[sdr_mode_index(S.sdr_t.mode)].label);
                 } else {
-                    snprintf(m->name, sizeof m->name, "Memory %lld", number);
+                    snprintf(m->name, sizeof m->name, "Channel %lld", number);
                 }
             }
         }
-        if (setup_of_mode(m->mode) != S.selected) { nak(seq, "invalid_value", "That memory is another mode"); return; }
+        if (setup_of_mode(m->mode) != S.selected) { nak(seq, "invalid_value", "That channel is another mode"); return; }
         ack(seq);
         m->kind = S.kind; m->dmr_id = S.dmr_id; m->slot = S.slot;
         snprintf(m->callsign, sizeof m->callsign, "%s", S.dst_call);

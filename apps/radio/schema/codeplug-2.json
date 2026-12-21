@@ -69,7 +69,7 @@
     },
     "zones": {
       "type": "array",
-      "description": "Groups of channels, of any mode; a channel may be in several. The phone's memory list shows one zone's channels, of every mode in its order, or every channel of the mode in use. Written back as they came.",
+      "description": "Groups of channels, of any mode; a channel may be in several. The phone's channel list shows one zone's channels, of every mode in its order, or every channel of the mode in use. Written back as they came.",
       "items": {
         "type": "object",
         "required": ["id"],
