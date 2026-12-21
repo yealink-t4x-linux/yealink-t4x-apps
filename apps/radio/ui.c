@@ -43,9 +43,9 @@
 #define LISTMAX 100
 #define VOLUME_MAX 15        /* the phone's own volume steps (T48_VOLUME_MAX) */
 
-enum screen { SC_MAIN, SC_SERVERS, SC_MEMORIES, SC_LASTHEARD, SC_TALKGROUP, SC_MENU, SC_SETUPS, SC_MODULE, SC_WATERFALL, SC_BANDS, SC_FREQ };
+enum screen { SC_MAIN, SC_SERVERS, SC_MEMORIES, SC_LASTHEARD, SC_TALKGROUP, SC_MENU, SC_SETUPS, SC_MODULE, SC_WATERFALL, SC_BANDS, SC_FREQ, SC_ZONES };
 enum action { A_NONE, A_MEMORY, A_MODE, A_TALKGROUP, A_LASTHEARD, A_MENU, A_REPLY, A_BACK, A_USE, A_SET, A_KIND, A_MODULE, A_CONTACT,
-              A_CLEAR, A_SERVERS, A_WATERFALL, A_REFRESH, A_RF_ZONE, A_ADD_CONTACT, A_ZONE, A_ROW };
+              A_CLEAR, A_SERVERS, A_WATERFALL, A_REFRESH, A_RF_ZONE, A_ADD_CONTACT, A_ZONE, A_ZONES, A_ROW };
 /* an SDR receiver's own, apart from the rows' numbers */
 enum { A_SDR = 100000, A_SDR_SAVE, A_SDR_FREQ };
 
@@ -97,6 +97,7 @@ static struct {
     long long tx_start_ms;
     char zone[40];                 /* the memories' zone, "" for every channel, when the code plug has zones */
     int zones;
+    int zones_back;                /* the screen the Zones list goes back to */
     struct call calls[CALLS];      /* newest first */
     int ncalls;
     long long since_ms;
@@ -157,6 +158,8 @@ static void req_step(int d) { REQ("step"); jw_kint(&w_, "delta", d); SEND(); }
 static const char *mode_word(const char *mode);
 static void req_zone(int d) { REQ("zone"); jw_kint(&w_, "delta", d); SEND(); U.sel = 0; req_list("memories"); }
 /* from the main screen: the next zone or the one before, and onto one of its channels */
+/* one zone, picked from the Zones list: -1 for every channel */
+static void req_zone_to(int index) { REQ("zone"); jw_kint(&w_, "index", index); SEND(); }
 static void req_zone_select(int d) { REQ("zone"); jw_kint(&w_, "delta", d); jw_kbool(&w_, "select", 1); SEND(); }
 static void req_tx_enable(int on) { REQ("tx_enable"); jw_kbool(&w_, "enabled", on); SEND(); }
 static void req_route(const char *r) { REQ("audio"); jw_kstr(&w_, "route", r); SEND(); }
@@ -410,6 +413,7 @@ static void read_items(const char *m, const char *e)
     jr_str(m, e, "source", src, sizeof src);
     if ((U.sc == SC_SERVERS && strcmp(src, "servers")) || (U.sc == SC_MEMORIES && strcmp(src, "memories")) ||
         (U.sc == SC_TALKGROUP && strcmp(src, "contacts")) || (U.sc == SC_SETUPS && strcmp(src, "setups")) ||
+        (U.sc == SC_ZONES && strcmp(src, "zones")) ||
         (U.sc == SC_MODULE || U.sc == SC_MENU))
         return;
     if (!strcmp(src, "setups") && !U.selected) {
@@ -454,6 +458,21 @@ static void read_items(const char *m, const char *e)
                 snprintf(r->right, sizeof r->right, "%s", !strcmp(link, "up") ? "Linked" : !strcmp(link, "connecting") ? "Connecting" : reason[0] ? reason : "Not linked");
                 if (!keep_sel) U.sel = U.nrows - 1;
             }
+        } else if (!strcmp(src, "zones")) {
+            /* a zone: its name, how many channels, of which modes */
+            r->value = (int)jr_int_or(v, e, "index", -1);
+            jr_str(v, e, "name", r->title, sizeof r->title);
+            int n = (int)jr_int_or(v, e, "count", 0), nm = 0;
+            char m1[16] = "", m2[16] = "";
+            for (const char *x = t48_json_first(t48_json_get(v, e, "modes"), e); x; x = t48_json_next(x, e), nm++) {
+                if (nm == 0) t48_json_str(x, e, m1, sizeof m1);
+                if (nm == 1) t48_json_str(x, e, m2, sizeof m2);
+            }
+            if (!n) snprintf(r->sub, sizeof r->sub, "No channels");
+            else if (nm == 1) snprintf(r->sub, sizeof r->sub, "%d %s channel%s", n, mode_word(m1), n == 1 ? "" : "s");
+            else if (nm == 2) snprintf(r->sub, sizeof r->sub, "%d channels, %s and %s", n, mode_word(m1), mode_word(m2));
+            else snprintf(r->sub, sizeof r->sub, "%d channels, %d modes", n, nm);
+            if (jr_bool_or(v, e, "active", 0)) { snprintf(r->right, sizeof r->right, "Now"); r->lamp = T48_UI_GO; if (!keep_sel) U.sel = U.nrows - 1; }
         } else if (!strcmp(src, "memories")) {
             r->value = (int)jr_int_or(v, e, "number", 0);
             char name[40] = "";
@@ -838,6 +857,7 @@ static void draw_main_idle(void)
         if (U.has_memory) snprintf(b, sizeof b, "Channel %d%s%s", U.mem_number, U.modified ? ", changed" : "", z);
         else snprintf(b, sizeof b, "No channel%s", z);
         t48_text_fit(s, m, y, s->w - 2 * m, fs, t->dim, b);
+        if (U.zones) hit(m, y - 4, s->w - 2 * m, fs->height + 8, A_ZONES);   /* the zone: touched, the Zones list */
         y += fs->height + 4;
         t48_text_fit(s, m, y, s->w / 2, &t48_font_big, t->text, U.contact_name[0] && U.modified ? U.contact_name : U.has_memory ? U.mem_name : U.contact_name);
         if (m17()) snprintf(b, sizeof b, "To %s  -  Module %s  -  CAN %d", U.callsign, U.module, U.can);
@@ -1073,6 +1093,7 @@ static void draw_main_sdr(void)
         if (U.has_memory) snprintf(b, sizeof b, "Channel %d%s  -  %s%s", U.mem_number, U.modified ? ", changed" : "", U.mem_name, z);
         else snprintf(b, sizeof b, "No channel%s", z);
         t48_text_fit(s, m, y, s->w - 2 * m, fs, t->dim, b);
+        if (U.zones) hit(m, y - 4, s->w - 2 * m, fs->height + 8, A_ZONES);
         int fw = t48_text(s, m, y + fs->height + 2, &t48_font_big, t->text, f);
         t48_text(s, fw + 8, y + fs->height + 2 + t48_font_big.height - 26, F(T48_FACE_NORMAL, T48_FACE_SMALL), t->dim, "MHz");
         hit(m, y + fs->height, fw - m, t48_font_big.height, A_SDR_FREQ);
@@ -1657,6 +1678,12 @@ static void draw(void)
         static const int A[] = {A_USE, A_ZONE};
         buttons(L, A, U.zones ? 2 : 1);
         softkeys("Use", U.zones ? "Zone" : "", "", "<x");
+    } else if (U.sc == SC_ZONES) {
+        list_screen("Zones", "Pick the channels to show", 0);
+        static const char *L[] = {"Use"};
+        static const int A[] = {A_USE};
+        buttons(L, A, 1);
+        softkeys("Use", "", "", "<x");
     } else if (U.sc == SC_SETUPS) {
         list_screen("Mode", "Radios and modes", 0);
         softkeys("Use", "", "", "<x");
@@ -1709,6 +1736,7 @@ static void go(enum screen sc)
         for (int i = 0; i < U.nrows; i++) if (U.module[0] == U.rows[i].id[0]) U.sel = i;
     }
     if (sc == SC_SETUPS) req_list("setups");
+    if (sc == SC_ZONES) req_list("zones");
     if (sc == SC_BANDS) { sdr_bands_rows(); for (int i = 0; i < U.nrows; i++) if (U.rows[i].value == U.t.band) U.sel = i; }
     U.soft_page = 0;
 }
@@ -1764,6 +1792,7 @@ static void use_row(int i)
     switch (U.sc) {
     case SC_SERVERS: req_set_server(r->id); go(SC_MAIN); break;
     case SC_MEMORIES: req_recall(r->value); go(SC_MAIN); break;
+    case SC_ZONES: req_zone_to(r->value); go(U.zones_back); break;
     case SC_TALKGROUP:
         if (!strcmp(r->mode, "m17") || !strcmp(r->mode, "echolink") || !strcmp(r->mode, "allstar")) {
             req_set_callsign(r->id);
@@ -1820,7 +1849,7 @@ static void act(int a)
     case A_LASTHEARD: go(SC_LASTHEARD); break;
     case A_MENU: go(SC_MENU); break;
     case A_SERVERS: go(SC_SERVERS); break;
-    case A_BACK: go(SC_MAIN); break;
+    case A_BACK: go(U.sc == SC_ZONES ? U.zones_back : SC_MAIN); break;
     case A_REPLY: reply_to(U.sc == SC_LASTHEARD && U.sel < U.ncalls ? &U.calls[U.sel] : active_call()); break;
     case A_USE: use_row(U.sel); break;
     case A_KIND: U.entry_private = !U.entry_private; break;
@@ -1828,7 +1857,8 @@ static void act(int a)
         if (U.entry[0]) { req_set_contact(U.entry_private ? "private" : "group", (unsigned)strtoul(U.entry, NULL, 10), 0); go(SC_MAIN); }
         else use_row(U.sel);
         break;
-    case A_ZONE: if (U.sc == SC_MEMORIES && U.zones) req_zone(1); break;
+    case A_ZONE: if (U.sc == SC_MEMORIES && U.zones) { U.zones_back = SC_MEMORIES; go(SC_ZONES); } break;
+    case A_ZONES: if (U.zones) { U.zones_back = SC_MAIN; go(SC_ZONES); } break;
     case A_ADD_CONTACT: if (U.sc == SC_LASTHEARD && U.sel < U.ncalls) add_contact(&U.calls[U.sel]); break;
     case A_CLEAR: U.ncalls = 0; U.since_ms = t48_now_ms(); U.sel = 0; break;
     default:
@@ -1973,10 +2003,11 @@ static int key(int code, int down)
     else if (U.sc == SC_MENU && (code == T48_KEY_LEFT || code == T48_KEY_RIGHT) && U.sel < U.nrows && U.rows[U.sel].value == 2) {
         int v = U.volume + (code == T48_KEY_RIGHT ? 1 : -1);
         if (v >= 0 && v <= VOLUME_MAX) { U.volume = v; req_volume(v); }
-    } else if (code == T48_KEY_BACK || soft == 3) go(SC_MAIN);
+    } else if (code == T48_KEY_BACK || soft == 3) go(U.sc == SC_ZONES ? U.zones_back : SC_MAIN);
     else if (U.sc == SC_LASTHEARD && (code == T48_KEY_OK || soft == 0)) act(A_REPLY);
     else if (U.sc == SC_LASTHEARD && soft == 2) act(A_CLEAR);
-    else if (U.sc == SC_MEMORIES && U.zones && (soft == 1 || code == T48_KEY_RIGHT)) req_zone(1);
+    else if (U.sc == SC_MEMORIES && U.zones && soft == 1) act(A_ZONE);
+    else if (U.sc == SC_MEMORIES && U.zones && code == T48_KEY_RIGHT) req_zone(1);
     else if (U.sc == SC_MEMORIES && U.zones && code == T48_KEY_LEFT) req_zone(-1);
     else if (U.sc == SC_LASTHEARD && soft == 1) { if (U.sel < U.ncalls && can_add(&U.calls[U.sel])) act(A_ADD_CONTACT); }
     else if (code == T48_KEY_OK || soft == 0 || soft == 2) use_row(U.sel);

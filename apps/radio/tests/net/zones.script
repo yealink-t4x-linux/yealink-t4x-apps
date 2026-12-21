@@ -1,21 +1,31 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # codeplug: zones
-# T48S, zones: the memory list shows every channel of the mode, then one zone's of every mode in the
-# zone's order (Zone, soft key 2, or right), the zone in use is kept in the code plug; up and down
+# T48S, zones: the channel list shows every channel of the mode, then one zone's of every mode in the
+# zone's order (picked from the Zones list, Zone, soft key 2; or right), the zone in use is kept in the code plug; up and down
 # step through the zone in its order, into another mode where the next channel is of it; left and
 # right on the main screen change zone, onto its first channel unless the one in use is in it.
 waitframe 5000
 expect app
 waitlog radio: link up
 wait 300
-# the memories: every channel, then Local, then Far away, then every channel again
+# the channels: every channel; Zone opens the Zones list, All channels first and in use; Local picked
 key ok
 wait 500
 shot build/t48-zones-all.png
 key soft2
+wait 500
+shot build/t48-zones-list.png
+key down
+key ok
 waitlog radio: zone: Local
 wait 500
 shot build/t48-zones-local.png
+# the Zones list again, and back without picking: still Local
+key soft2
+wait 300
+key x
+wait 300
+run grep -q '"zone":"local"' build/sim/radio/codeplug.json
 run grep -q '"zone":"local"' build/sim/radio/codeplug.json
 key right
 waitlog radio: zone: Far away

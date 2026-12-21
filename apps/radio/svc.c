@@ -2829,6 +2829,34 @@ static void list_items(long long seq, const char *src, int offset, int count)
             }
             jw_obj_end(&w);
         }
+    } else if (!strcmp(src, "zones")) {
+        /* every channel first (the mode in use's), then the zones: each with how many channels, and their modes */
+        total = S.cp.nzones + 1;
+        int cur = S.selected ? S.selected : SETUP_DMR;
+        for (int i = offset; i < total && i < offset + count && ROOM(w); i++) {
+            int z = i - 1, n = 0, seen = 0;
+            jw_obj(&w);
+            jw_kint(&w, "index", z);
+            jw_kstr(&w, "name", z < 0 ? "All channels" : S.cp.zones[z].name);
+            jw_key(&w, "modes"); jw_arr(&w);
+            if (z < 0) {
+                for (int k = 0; k < S.cp.nmemories; k++) if (setup_of_mode(S.cp.memories[k].mode) == cur) n++;
+                jw_str(&w, setups[cur].mode);
+            } else {
+                const struct cp_zone *zz = &S.cp.zones[z];
+                for (int k = 0; k < zz->n; k++) {
+                    struct cp_memory *m = cp_memory_number(&S.cp, zz->numbers[k]);
+                    int st = m ? setup_of_mode(m->mode) : 0;
+                    if (!st) continue;
+                    n++;
+                    if (!(seen & 1 << st)) { seen |= 1 << st; jw_str(&w, setups[st].mode); }
+                }
+            }
+            jw_arr_end(&w);
+            jw_kint(&w, "count", n);
+            jw_kbool(&w, "active", z == (zone_in_use() ? S.cp.zone : -1));
+            jw_obj_end(&w);
+        }
     } else if (!strcmp(src, "memories")) {
         /* a zone's, of every mode, or the setup's own; one of another mode is recalled by its number */
         static struct cp_memory sorted[CP_MEMORIES];
@@ -3038,10 +3066,17 @@ static void ui_message(char *line, size_t len)
     } else if (!strcmp(type, "zone") && !is_rf()) {
         /* the next zone or the one before; after the last, every channel again */
         if (!S.cp.nzones) { nak(seq, "not_found", "No zones"); return; }
-        int d = jr_int_or(line, e, "delta", 1) < 0 ? -1 : 1, n = S.cp.nzones + 1;
-        int at = S.cp.zone >= 0 && S.cp.zone < S.cp.nzones ? S.cp.zone + 1 : 0;
-        at = ((at + d) % n + n) % n;
-        S.cp.zone = at - 1;
+        long long index;
+        if (jr_int(line, e, "index", &index)) {
+            /* one picked from the list: -1 for every channel */
+            if (index < -1 || index >= S.cp.nzones) { nak(seq, "not_found", "No such zone"); return; }
+            S.cp.zone = (int)index;
+        } else {
+            int d = jr_int_or(line, e, "delta", 1) < 0 ? -1 : 1, n = S.cp.nzones + 1;
+            int at = S.cp.zone >= 0 && S.cp.zone < S.cp.nzones ? S.cp.zone + 1 : 0;
+            at = ((at + d) % n + n) % n;
+            S.cp.zone = at - 1;
+        }
         ack(seq);
         logf_("zone: %s", S.cp.zone >= 0 ? S.cp.zones[S.cp.zone].name : "all");
         /* from the main screen: onto the zone's first channel that can be used, unless the one in use is in it */
