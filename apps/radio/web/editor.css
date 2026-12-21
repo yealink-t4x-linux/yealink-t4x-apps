@@ -207,3 +207,6 @@ th.sortable.on { color: var(--luci-link); }
 .zone-add { margin-top: 12px; }
 .zone-add label { display: block; font-weight: 600; }
 .zone-add input { max-width: 420px; margin-top: 4px; font-weight: normal; }
+
+/* on the phone, the web setup page's bar above already names the page */
+body.on-phone .luci-bar .brand { display: none; }
