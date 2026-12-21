@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Made by tools/sync-schemas.py from the Radio app's apps/radio/schema (yealink-t4x-apps 927f38b 2026-12-20). Do not edit: sync again. */
+ * Made by tools/sync-schemas.py from the Radio app's apps/radio/schema (yealink-t4x-apps 1825d96 2026-12-21). Do not edit: sync again. */
 (function (root) {
   root.CPE = root.CPE || {};
-  root.CPE.schemaSource = "927f38b 2026-12-20";
+  root.CPE.schemaSource = "1825d96 2026-12-21";
   root.CPE.schemas = {
  "urn:yealink-t48s:radio:allstar:1": {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -235,7 +235,7 @@
    },
    "zones": {
     "type": "array",
-    "description": "Groups of channels, of any mode; a channel may be in several. The phone's memory list shows one zone's channels, or every channel. Written back as they came.",
+    "description": "Groups of channels, of any mode; a channel may be in several. The phone's memory list shows one zone's channels, of every mode in its order, or every channel of the mode in use. Written back as they came.",
     "items": {
      "type": "object",
      "required": [

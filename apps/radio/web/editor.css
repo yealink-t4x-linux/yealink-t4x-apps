@@ -223,7 +223,11 @@ th.sortable.on { color: var(--text); font-weight: 700; }
 .zone-channels, .zone-found { list-style: none; padding: 0; margin: 4px 0 0; }
 .zone-channels { max-height: 40vh; overflow-y: auto; }
 .zone-channels li, .zone-found li { display: flex; align-items: baseline; gap: 8px; padding: 4px 0; border-bottom: 2px solid var(--bg); }
-.zone-channels li .btn { margin-left: auto; padding: 0 6px; }
+.zone-acts { margin-left: auto; display: flex; gap: 2px; flex: none; }
+.zone-acts .btn.cbi-button { padding: 0 8px; }
+.zone-acts .move { min-width: 2em; }
+.zone-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.zone-head .btn.cbi-button { padding: 2px 10px; }
 .zone-add input { width: 100%; }
 .zone-channels li:last-child, .zone-found li:last-child { border-bottom: 0; }
 .zone-channels .num, .zone-found .num { display: inline-block; min-width: 2.2em; text-align: right; font-variant-numeric: tabular-nums; }

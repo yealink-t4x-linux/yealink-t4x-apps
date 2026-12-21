@@ -502,6 +502,8 @@ static const char *tx_refusal(const char **text)
     return NULL;
 }
 
+static const struct cp_zone *zone_in_use(void);
+
 static void write_form(struct jw *w)
 {
     char name[CP_NAME];
@@ -517,6 +519,10 @@ static void write_form(struct jw *w)
         jw_obj_end(w);
     } else {
         jw_null(w);
+    }
+    if (S.cp.nzones && !is_rf()) {
+        jw_kstr(w, "zone", zone_in_use() ? zone_in_use()->name : "");
+        jw_kint(w, "zones", S.cp.nzones);
     }
     jw_key(w, "fields"); jw_arr(w);
 
@@ -2535,13 +2541,26 @@ static void apply_memory(struct cp_memory *m)
 
 static int memory_cmp(const void *a, const void *b);
 
-/* the setup's memories, by number */
-static int setup_memories(int setup, struct cp_memory *out)
+static const struct cp_zone *zone_in_use(void)
+{
+    return S.cp.zone >= 0 && S.cp.zone < S.cp.nzones ? &S.cp.zones[S.cp.zone] : NULL;
+}
+
+/* the memories the list shows and up and down step through: in a zone, its channels of every
+ * mode, in the zone's order; with every channel, the setup's own, by number */
+static int listed_memories(int setup, struct cp_memory *out)
 {
     int n = 0;
+    const struct cp_zone *z = zone_in_use();
+    if (z) {
+        for (int i = 0; i < z->n; i++) {
+            struct cp_memory *m = cp_memory_number(&S.cp, z->numbers[i]);
+            if (m && setup_of_mode(m->mode)) out[n++] = *m;
+        }
+        return n;
+    }
     for (int i = 0; i < S.cp.nmemories; i++)
-        if (setup_of_mode(S.cp.memories[i].mode) == setup && cp_in_zone(&S.cp, S.cp.zone, S.cp.memories[i].number))
-            out[n++] = S.cp.memories[i];
+        if (setup_of_mode(S.cp.memories[i].mode) == setup) out[n++] = S.cp.memories[i];
     qsort(out, (size_t)n, sizeof out[0], memory_cmp);
     return n;
 }
@@ -2811,9 +2830,9 @@ static void list_items(long long seq, const char *src, int offset, int count)
             jw_obj_end(&w);
         }
     } else if (!strcmp(src, "memories")) {
-        /* the setup's own: one of the other mode is recalled by its number */
+        /* a zone's, of every mode, or the setup's own; one of another mode is recalled by its number */
         static struct cp_memory sorted[CP_MEMORIES];
-        total = setup_memories(S.selected ? S.selected : SETUP_DMR, sorted);
+        total = listed_memories(S.selected ? S.selected : SETUP_DMR, sorted);
         for (int i = offset; i < total && i < offset + count && ROOM(w); i++) {
             struct cp_memory *m = &sorted[i];
             char d[64];
@@ -2902,7 +2921,7 @@ static void list_items(long long seq, const char *src, int offset, int count)
     jw_kint(&w, "total", total);
     if (!strcmp(src, "memories") && S.cp.nzones) {
         /* the zone the list is of: "" for every channel */
-        jw_kstr(&w, "zone", S.cp.zone >= 0 && S.cp.zone < S.cp.nzones ? S.cp.zones[S.cp.zone].name : "");
+        jw_kstr(&w, "zone", zone_in_use() ? zone_in_use()->name : "");
         jw_kint(&w, "zones", S.cp.nzones);
     }
     jw_obj_end(&w);
@@ -3025,7 +3044,22 @@ static void ui_message(char *line, size_t len)
         S.cp.zone = at - 1;
         ack(seq);
         logf_("zone: %s", S.cp.zone >= 0 ? S.cp.zones[S.cp.zone].name : "all");
+        /* from the main screen: onto the zone's first channel that can be used, unless the one in use is in it */
+        const struct cp_zone *z = zone_in_use();
+        int was = S.selected;
+        if (jr_bool_or(line, e, "select", 0) && z && !cp_in_zone(&S.cp, S.cp.zone, S.memory) && S.ptt != P_KEYING && S.ptt != P_TX) {
+            for (int i = 0; i < z->n; i++) {
+                struct cp_memory *m = cp_memory_number(&S.cp, z->numbers[i]);
+                if (!m || !setup_of_mode(m->mode) || !setup_has_codec(setup_of_mode(m->mode))) continue;
+                recall(m);
+                S.cp.memory = m->number;
+                break;
+            }
+        }
         save_codeplug();
+        S.revision++;
+        if (was != S.selected) send_state();
+        else send_form();
     } else if (!strcmp(type, "add_contact")) {
         /* a station heard, kept as a contact of its mode */
         char mode[16] = "", call[16] = "", name[CP_NAME] = "";
@@ -3069,19 +3103,29 @@ static void ui_message(char *line, size_t len)
         ack(seq);
     } else if (!strcmp(type, "step")) {
         if (busy_tx(seq)) return;
-        int delta = (int)jr_int_or(line, e, "delta", 1);
+        int delta = (int)jr_int_or(line, e, "delta", 1) < 0 ? -1 : 1;
         static struct cp_memory sorted[CP_MEMORIES];
-        int nm = setup_memories(S.selected, sorted);   /* within the setup's own */
+        int nm = listed_memories(S.selected, sorted);   /* the zone's, or the setup's own */
         if (!nm) { nak(seq, "not_found", "No memories"); return; }
-        int at = 0;
-        for (int i = 0; i < nm; i++) if (sorted[i].number == S.memory) at = i;
-        at = ((at + delta) % nm + nm) % nm;
+        int at = -1;
+        for (int i = 0; i < nm; i++) if (sorted[i].number == S.memory) { at = i; break; }
+        if (at < 0) at = delta > 0 ? -1 : 0;   /* not in the list: its first, or its last */
+        /* the next one that can be used: one of a mode without its vocoder is passed over */
+        struct cp_memory *m = NULL;
+        for (int k = 0; k < nm && !m; k++) {
+            at = ((at + delta) % nm + nm) % nm;
+            struct cp_memory *c = cp_memory_number(&S.cp, sorted[at].number);
+            if (c && setup_has_codec(setup_of_mode(c->mode))) m = c;
+        }
+        if (!m) { nak(seq, "vocoder_missing", "No vocoder for this zone's channels"); return; }
         ack(seq);
-        apply_memory(cp_memory_number(&S.cp, sorted[at].number));
-        S.cp.memory = S.memory;
+        int was = S.selected;
+        recall(m);
+        S.cp.memory = m->number;
         save_codeplug();
         S.revision++;
-        send_form();
+        if (was != S.selected) send_state();   /* another mode: everything changes */
+        else send_form();
     } else if (!strcmp(type, "vfo")) {
         nak(seq, "unsupported", "No VFO for a network");
     } else if (!strcmp(type, "set")) {

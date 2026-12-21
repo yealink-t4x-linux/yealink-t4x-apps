@@ -1055,7 +1055,7 @@ message: 'Sent with your calls. Up to 20 characters.', suffix: 'Up to 4 characte
         h('td', { class: 'num' }, button('Edit', null))));
     });
     var out = h('section', null, h('h2', null, 'Zones'),
-      h('p', { class: 'lead' }, 'Groups of channels, of any mode. A channel can be in more than one. On the phone, Zone on the memory list shows one at a time, or all.'),
+      h('p', { class: 'lead' }, 'Groups of channels, of any mode. A channel can be in more than one. On the phone, left and right change zone, and up and down go through its channels in the zone\'s order, whatever their mode.'),
       h('p', { class: 'add' }, button('Add zone', function () { state.zone = CPE.addZone(cp); edited(); render(); })),
       zones.length ? table : h('p', { class: 'muted' }, 'None yet. Without zones, the phone shows every channel.'));
     if (state.zone !== null) out.appendChild(modal(formZone(state.zone, zones[state.zone]), function () { state.zone = null; }));
@@ -1072,7 +1072,7 @@ message: 'Sent with your calls. Up to 20 characters.', suffix: 'Up to 4 characte
       return [h('span', { class: 'num' }, String(c.ch.number === undefined ? '?' : c.ch.number)), ' ', c.ch.name || c.ch.id || '?', ' ',
         h('span', { class: 'muted' }, m ? m.label : c.mode)];
     }
-    /* the zone's channels, by number, each to take out */
+    /* the zone's channels, in its order, the phone's: each to move up or down, or take out */
     var inZone = h('ul', { class: 'zone-channels' });
     /* Add a channel: a search, its matches to click (Enter takes the first) */
     var search = h('input', { class: 'form-control form-control-sm', type: 'search', placeholder: 'Name, number or mode',
@@ -1087,16 +1087,26 @@ message: 'Sent with your calls. Up to 20 characters.', suffix: 'Up to 4 characte
     function draw() {
       var all = byId(), ids = list(z.channels);
       inZone.textContent = '';
-      ids.map(function (id, j) { return { id: id, j: j, c: all[id] }; })
-        .sort(function (a, b) { return (a.c ? a.c.ch.number || 0 : 1e9) - (b.c ? b.c.ch.number || 0 : 1e9); })
-        .forEach(function (x) {
-          var out = button('Remove', function () { CPE.zoneSet(z, x.id, false); edited(); draw(); }, 'quiet');
-          inZone.appendChild(x.c ? h('li', null, label(x.c), ' ', out) :
-            h('li', { 'data-path': JSON.stringify(base.concat('channels', x.j)) },
-              h('span', { class: 'muted' }, 'No channel ' + JSON.stringify(x.id)), ' ', out, h('span', { class: 'err' })));
-        });
+      ids.forEach(function (id, j) {
+        var c = all[id];
+        function move(to) { return function () { if (CPE.zoneMove(z, j, to)) { edited(); draw(); } }; }
+        var up = button('▲', move(j - 1), 'quiet move'), down = button('▼', move(j + 1), 'quiet move');
+        up.title = 'Earlier: before ' + (j ? nameOf(ids[j - 1]) : '');
+        down.title = 'Later: after ' + (j + 1 < ids.length ? nameOf(ids[j + 1]) : '');
+        up.setAttribute('aria-label', 'Move up');
+        down.setAttribute('aria-label', 'Move down');
+        up.disabled = j === 0;
+        down.disabled = j === ids.length - 1;
+        var out = button('Remove', function () { CPE.zoneSet(z, id, false); edited(); draw(); }, 'quiet');
+        var acts = h('span', { class: 'zone-acts' }, up, down, out);
+        inZone.appendChild(c ? h('li', null, label(c), acts) :
+          h('li', { 'data-path': JSON.stringify(base.concat('channels', j)) },
+            h('span', { class: 'muted' }, 'No channel ' + JSON.stringify(id)), acts, h('span', { class: 'err' })));
+      });
+      function nameOf(id) { return all[id] ? all[id].ch.name || id : id; }
       if (!ids.length) inZone.appendChild(h('li', { class: 'muted' }, 'None yet.'));
-      count.textContent = ids.length + ' channel' + (ids.length === 1 ? '' : 's');
+      count.textContent = ids.length + ' channel' + (ids.length === 1 ? '' : 's') + (ids.length > 1 ? ', in the order the phone goes through them' : '');
+      sort.hidden = ids.length < 2;
       find();
     }
     function find() {
@@ -1129,9 +1139,11 @@ message: 'Sent with your calls. Up to 20 characters.', suffix: 'Up to 4 characte
       if (ev.key === 'Enter' && found.first) { ev.preventDefault(); add(found.first); }
     });
     var count = h('span', { class: 'muted' });
+    var sort = button('Sort by number', function () { CPE.zoneSort(cp, z); edited(); draw(); }, 'quiet');
+    sort.classList.add('zone-sort');
     card.appendChild(h('div', { class: 'field wide', 'data-path': JSON.stringify(base.concat('channels')) },
       h('span', { class: 'name' }, 'Channels'),
-      h('div', { class: 'control zone-edit' }, count, inZone,
+      h('div', { class: 'control zone-edit' }, h('div', { class: 'zone-head' }, count, sort), inZone,
         CPE.channels(cp).length ? h('div', { class: 'zone-add' }, h('label', null, 'Add a channel', search), found) :
           h('p', { class: 'muted' }, 'No channels yet: add them under Channels.')),
       h('span', { class: 'err' })));

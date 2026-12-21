@@ -201,6 +201,23 @@
     if (on && at < 0) z.channels.push(id);
     if (!on) z.channels = z.channels.filter(function (c) { return c !== id; });
   };
+  /* a zone's channel moved, from one place in its order to another: the phone goes through them in it */
+  CPE.zoneMove = function (z, from, to) {
+    var ids = list(z.channels);
+    if (from < 0 || from >= ids.length || to < 0 || to >= ids.length || from === to) return false;
+    var id = ids.splice(from, 1)[0];
+    ids.splice(to, 0, id);
+    z.channels = ids;
+    return true;
+  };
+  /* a zone's channels put in number order; ids of no channel go last, as they were */
+  CPE.zoneSort = function (cp, z) {
+    var num = {};
+    CPE.channels(cp).forEach(function (c) { if (!(c.ch.id in num)) num[c.ch.id] = typeof c.ch.number === 'number' ? c.ch.number : 1e9; });
+    z.channels = list(z.channels).map(function (id, j) { return { id: id, j: j, n: id in num ? num[id] : 2e9 }; })
+      .sort(function (a, b) { return a.n - b.n || a.j - b.j; })
+      .map(function (x) { return x.id; });
+  };
   /* the zones a channel is in */
   CPE.zonesOf = function (cp, id) {
     return list(cp.zones).filter(function (z) { return isObj(z) && list(z.channels).indexOf(id) >= 0; });

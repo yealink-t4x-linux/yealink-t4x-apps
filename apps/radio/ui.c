@@ -154,7 +154,10 @@ static void req_ptt(const char *st) { REQ("ptt"); jw_kstr(&w_, "state", st); SEN
 static void req_recall(int n) { REQ("recall"); jw_kint(&w_, "number", n); SEND(); }
 static void req_step(int d) { REQ("step"); jw_kint(&w_, "delta", d); SEND(); }
 /* the memories' next zone, or the one before, and the list again */
+static const char *mode_word(const char *mode);
 static void req_zone(int d) { REQ("zone"); jw_kint(&w_, "delta", d); SEND(); U.sel = 0; req_list("memories"); }
+/* from the main screen: the next zone or the one before, and onto one of its channels */
+static void req_zone_select(int d) { REQ("zone"); jw_kint(&w_, "delta", d); jw_kbool(&w_, "select", 1); SEND(); }
 static void req_tx_enable(int on) { REQ("tx_enable"); jw_kbool(&w_, "enabled", on); SEND(); }
 static void req_route(const char *r) { REQ("audio"); jw_kstr(&w_, "route", r); SEND(); }
 static void req_volume(int v) { REQ("audio"); jw_kint(&w_, "volume", v); SEND(); }
@@ -240,6 +243,11 @@ static void read_form(const char *f, const char *e)
         U.mem_number = (int)jr_int_or(m, e, "number", 0);
         jr_str(m, e, "name", U.mem_name, sizeof U.mem_name);
         U.modified = jr_bool_or(m, e, "modified", 0);
+    }
+    if (!rf()) {
+        U.zones = (int)jr_int_or(f, e, "zones", 0);
+        U.zone[0] = 0;
+        jr_str(f, e, "zone", U.zone, sizeof U.zone);
     }
     U.contact_name[0] = 0;   /* a form without a destination (YSF) leaves none, not the last mode's */
     for (const char *v = t48_json_first(t48_json_get(f, e, "fields"), e); v; v = t48_json_next(v, e)) {
@@ -451,7 +459,12 @@ static void read_items(const char *m, const char *e)
             char name[40] = "";
             jr_str(v, e, "name", name, sizeof name);
             snprintf(r->title, sizeof r->title, "%d  %s", r->value, name);
-            jr_str(v, e, "detail", r->sub, sizeof r->sub);
+            char detail[sizeof r->sub] = "", mode[16] = "";
+            jr_str(v, e, "detail", detail, sizeof detail);
+            jr_str(v, e, "mode", mode, sizeof mode);
+            /* a zone holds every mode: each says which */
+            if (U.zone[0]) snprintf(r->sub, sizeof r->sub, "%s  -  %s", mode_word(mode), detail);
+            else snprintf(r->sub, sizeof r->sub, "%s", detail);
             if (jr_bool_or(v, e, "active", 0)) { snprintf(r->right, sizeof r->right, "Now"); r->lamp = T48_UI_GO; if (!keep_sel) U.sel = U.nrows - 1; }
         } else if (!strcmp(src, "contacts") && (t48_json_get(v, e, "m17") || t48_json_get(v, e, "echolink") || t48_json_get(v, e, "allstar"))) {
             const char *c = t48_json_get(v, e, "m17");
@@ -558,6 +571,13 @@ static const t48_font *F(int big_face, int small_face)
 
 static const char *mode_label(void) { return rf() ? "Radio Foundry radio" : sdr() ? "SDR receiver" : m17() ? "M17 over IP" : ysf() ? "YSF over IP" : ds() ? "D-STAR over IP" : el() ? "EchoLink" : as() ? "AllStarLink" : "DMR over IP"; }
 static const char *mode_short(void) { return rf() ? "Radio" : sdr() ? "SDR" : m17() ? "M17" : ysf() ? "YSF" : ds() ? "D-STAR" : el() ? "EchoLink" : as() ? "AllStar" : "DMR"; }
+static const char *mode_word(const char *mode)
+{
+    return !strcmp(mode, "sdr") ? "SDR" : !strcmp(mode, "m17") ? "M17" : !strcmp(mode, "ysf") ? "YSF" : !strcmp(mode, "dstar") ? "D-STAR"
+         : !strcmp(mode, "echolink") ? "EchoLink" : !strcmp(mode, "allstar") ? "AllStar" : "DMR";
+}
+/* the zone in use, for the main screen's memory line: "" without zones */
+static void zone_words(char *b, size_t n) { if (U.zones) snprintf(b, n, "  -  %s", U.zone[0] ? U.zone : "All channels"); else b[0] = 0; }
 /* the third key: what a call goes to. YSF has no destination: a reflector is a room, so it is the servers */
 static const char *contact_word(void) { return rf() ? (rf_dmr() ? "Talkgroup" : "Monitor") : sdr() ? "Band" : m17() || ds() ? "Module" : ysf() ? "Reflector" : node_mode() ? "Node" : "Talkgroup"; }
 /* YSF's line: every call is to ALL, with the DG-ID if one is set */
@@ -813,9 +833,11 @@ static void draw_main_idle(void)
     y += rh + (big ? 16 : 8);
     char b[96];
     if (big) {
-        if (U.has_memory) snprintf(b, sizeof b, "Memory %d%s", U.mem_number, U.modified ? ", changed" : "");
-        else snprintf(b, sizeof b, "No memory");
-        t48_text(s, m, y, fs, t->dim, b);
+        char z[48];
+        zone_words(z, sizeof z);
+        if (U.has_memory) snprintf(b, sizeof b, "Memory %d%s%s", U.mem_number, U.modified ? ", changed" : "", z);
+        else snprintf(b, sizeof b, "No memory%s", z);
+        t48_text_fit(s, m, y, s->w - 2 * m, fs, t->dim, b);
         y += fs->height + 4;
         t48_text_fit(s, m, y, s->w / 2, &t48_font_big, t->text, U.contact_name[0] && U.modified ? U.contact_name : U.has_memory ? U.mem_name : U.contact_name);
         if (m17()) snprintf(b, sizeof b, "To %s  -  Module %s  -  CAN %d", U.callsign, U.module, U.can);
@@ -831,6 +853,7 @@ static void draw_main_idle(void)
         else if (ds()) snprintf(b, sizeof b, "Memory %d%s  -  To %s  -  Module %s", U.mem_number, U.modified ? "*" : "", U.callsign, U.module);
         else snprintf(b, sizeof b, "Memory %d%s  -  %s %u  -  Slot %d", U.mem_number, U.modified ? "*" : "", !strcmp(U.kind, "private") ? "Private" : "TG",
                  U.dmr_id, U.slot);
+        if (U.zone[0]) { char zb[sizeof b]; snprintf(zb, sizeof zb, "%s  -  %s", U.zone, b); snprintf(b, sizeof b, "%s", zb); }
         t48_text_fit(s, m, y, s->w - 2 * m, fs, t->dim, b);
         y += fs->height + 2;
         t48_text_fit(s, m, y, s->w * 2 / 3, &t48_font_head, t->text, ysf() || ds() ? (U.has_memory ? U.mem_name : U.server_name) : U.modified ? U.contact_name : U.mem_name);
@@ -1045,9 +1068,11 @@ static void draw_main_sdr(void)
         t48_ui_chevron(s, s->w - m - 22, y + rh / 2, 7, 1, 2, ink.text);
         hit(24, y, s->w - 48, rh, A_SERVERS);
         y += rh + 10;
-        if (U.has_memory) snprintf(b, sizeof b, "Memory %d%s  -  %s", U.mem_number, U.modified ? ", changed" : "", U.mem_name);
-        else snprintf(b, sizeof b, "No memory");
-        t48_text(s, m, y, fs, t->dim, b);
+        char z[48];
+        zone_words(z, sizeof z);
+        if (U.has_memory) snprintf(b, sizeof b, "Memory %d%s  -  %s%s", U.mem_number, U.modified ? ", changed" : "", U.mem_name, z);
+        else snprintf(b, sizeof b, "No memory%s", z);
+        t48_text_fit(s, m, y, s->w - 2 * m, fs, t->dim, b);
         int fw = t48_text(s, m, y + fs->height + 2, &t48_font_big, t->text, f);
         t48_text(s, fw + 8, y + fs->height + 2 + t48_font_big.height - 26, F(T48_FACE_NORMAL, T48_FACE_SMALL), t->dim, "MHz");
         hit(m, y + fs->height, fw - m, t48_font_big.height, A_SDR_FREQ);
@@ -1348,7 +1373,7 @@ static void list_screen(const char *title, const char *what, int lamp_col)
         y += rh + (big ? 6 : 2);
     }
     if (!U.nrows) t48_text_centre(s, s->w / 2, y + 20, F(T48_FACE_NORMAL, T48_FACE_SMALL), t->dim,
-                                  U.sc == SC_MEMORIES && U.zone[0] ? "None of this mode in this zone" : "Nothing here");
+                                  U.sc == SC_MEMORIES && U.zone[0] ? "Nothing in this zone" : "Nothing here");
 }
 
 static int list_first(void)
@@ -1624,7 +1649,8 @@ static void draw(void)
         softkeys("Use", "", "", "<x");
     } else if (U.sc == SC_MEMORIES) {
         char what[64];
-        if (U.zones) snprintf(what, sizeof what, "%s  -  %s", mode_short(), U.zone[0] ? U.zone : "All channels");
+        if (U.zones && U.zone[0]) snprintf(what, sizeof what, "Zone  -  %s", U.zone);   /* every mode's */
+        else if (U.zones) snprintf(what, sizeof what, "%s  -  All channels", mode_short());
         else snprintf(what, sizeof what, "%s", mode_short());
         list_screen("Memories", what, 0);
         static const char *L[] = {"Use", "Zone"};
@@ -1898,6 +1924,7 @@ static int key(int code, int down)
         if (code == T48_KEY_UP) req_step(-1);
         else if (code == T48_KEY_DOWN) req_step(1);
         else if (code == '#' && sdr()) sdr_step_next();
+        else if ((code == T48_KEY_LEFT || code == T48_KEY_RIGHT) && U.zones) req_zone_select(code == T48_KEY_RIGHT ? 1 : -1);
         else if (code == T48_KEY_RIGHT) go(SC_SERVERS);
         else if (code == T48_KEY_OK && sdr()) go(SC_WATERFALL);   /* into the receiver; the memories are a soft key away */
         else if (code == T48_KEY_OK && active_call()) reply_to(active_call());

@@ -5,10 +5,12 @@
   "settings": { "tx_timeout": 180, "tx_audio": "tone", "channel": "one" },
   "devices": [
     { "id": "dmr-net", "name": "DMR network", "module": "mmdvm-net", "server": "test" },
+    { "id": "m17-net", "name": "M17 network", "module": "m17-net", "server": "refl" },
     { "id": "codec", "name": "Vocoder", "module": "ambe", "connection": { "type": "usb", "vid": 1027, "pid": 24597 } }
   ],
   "servers": [
-    { "id": "test", "name": "Test master", "module": "mmdvm-net", "host": "127.0.0.1", "port": @PORT@, "password": "passw0rd" }
+    { "id": "test", "name": "Test master", "module": "mmdvm-net", "host": "127.0.0.1", "port": @PORT@, "password": "passw0rd" },
+    { "id": "refl", "name": "Test reflector", "module": "m17-net", "host": "127.0.0.1", "port": @M17PORT@, "designator": "M17-TST" }
   ],
   "modes": {
     "dmr": {
@@ -20,10 +22,15 @@
         { "id": "two", "number": 2, "name": "Two", "server": "test", "slot": 2, "contact": "tg-parrot" },
         { "id": "three", "number": 3, "name": "Three", "server": "test", "slot": 2, "contact": "tg-parrot" }
       ]
+    },
+    "m17": {
+      "version": 1,
+      "contacts": [ { "id": "all", "name": "All", "callsign": "ALL" } ],
+      "channels": [ { "id": "m17-a", "number": 11, "name": "Eleven", "server": "refl", "reflector_module": "A", "can": 0, "contact": "all" } ]
     }
   },
   "zones": [
-    { "id": "local", "name": "Local", "channels": ["three", "one"] },
+    { "id": "local", "name": "Local", "channels": ["three", "m17-a", "one"] },
     { "id": "far", "name": "Far away", "channels": ["two", "one"] }
   ]
 }
