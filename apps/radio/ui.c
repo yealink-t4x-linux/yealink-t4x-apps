@@ -905,10 +905,10 @@ static void draw_main_idle(void)
     }
     if (!shown) t48_text(s, m, y, F(T48_FACE_NORMAL, T48_FACE_SMALL), t->faint, "Nothing heard yet");
 
-    const char *L[] = {"Channel", "Mode", contact_word(), "Last heard", "Menu"};
+    const char *L[] = {"Channels", "Mode", contact_word(), "Last heard", "Menu"};
     static const int A[] = {A_MEMORY, A_MODE, A_TALKGROUP, A_LASTHEARD, A_MENU};
     buttons(L, A, 5);
-    softkeys("Channel", "Mode", contact_word(), "Menu");
+    softkeys("Channels", "Mode", contact_word(), "Menu");
 }
 
 static void draw_main_rx(struct call *k)
@@ -943,10 +943,10 @@ static void draw_main_rx(struct call *k)
     if (audio) x = t48_ui_tag(s, x, y - (t48_ui_tag_h() - fn->height) / 2, audio, T48_UI_LIT) + gap;
     if (!big) t48_text(s, x, y, fn, t->dim, "OK to reply");
 
-    const char *L[] = {"Reply", "Channel", "Mode", contact_word(), "Last heard", "Menu"};
+    const char *L[] = {"Reply", "Channels", "Mode", contact_word(), "Last heard", "Menu"};
     static const int A[] = {A_REPLY, A_MEMORY, A_MODE, A_TALKGROUP, A_LASTHEARD, A_MENU};
     buttons(L, A, 6);
-    softkeys("Channel", "Mode", contact_word(), "Menu");
+    softkeys("Channels", "Mode", contact_word(), "Menu");
 }
 
 static void draw_main_tx(void)
@@ -1097,7 +1097,7 @@ static void draw_main_sdr(void)
         y += fs->height + t48_font_big.height + 14;
         sdr_wf_area(m, y, s->w - 2 * m, 18, s->h - 24 - 64 - 14 - y - 18);
         hit(m, y, s->w - 2 * m, s->h - 24 - 64 - 14 - y, A_WATERFALL);
-        const char *L[] = {"Channel", "Mode", "Band", "Waterfall", "Menu"};
+        const char *L[] = {"Channels", "Mode", "Band", "Waterfall", "Menu"};
         static const int A[] = {A_MEMORY, A_MODE, A_TALKGROUP, A_WATERFALL, A_MENU};
         buttons(L, A, 5);
     } else {
@@ -1112,7 +1112,7 @@ static void draw_main_sdr(void)
         sdr_smeter(s->w - m - 70, y + fb->height + 4, 70, 5);
         y += t48_font_head.height + 4;
         sdr_wf_area(m, y, s->w - 2 * m, 14, s->h - T48_UI_BAR_H - 4 - y - 14);
-        softkeys("Channel", "Mode", "Band", "Menu");
+        softkeys("Channels", "Mode", "Band", "Menu");
     }
 }
 
@@ -1667,10 +1667,10 @@ static void draw(void)
         else if (U.zones) snprintf(what, sizeof what, "%s  -  All channels", mode_short());
         else snprintf(what, sizeof what, "%s", mode_short());
         list_screen("Channels", what, 0);
-        static const char *L[] = {"Use", "Zone"};
+        static const char *L[] = {"Use", "Zones"};
         static const int A[] = {A_USE, A_ZONE};
         buttons(L, A, U.zones ? 2 : 1);
-        softkeys("Use", U.zones ? "Zone" : "", "", "<x");
+        softkeys("Use", U.zones ? "Zones" : "", "", "<x");
     } else if (U.sc == SC_ZONES) {
         list_screen("Zones", "Pick the channels to show", 0);
         static const char *L[] = {"Use"};
