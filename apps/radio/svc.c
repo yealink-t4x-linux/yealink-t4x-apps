@@ -46,6 +46,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/inotify.h>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -173,7 +174,7 @@ static struct {
     long long vm_next;            /* when to start it (again) */
     /* a RadioFoundry radio on its cable: the app as its control head (rfoundry.h) */
     struct rf rf;
-    int rf_fd, rf_close_pending, port_for, rf_no_usrp_said;   /* port_for: what the port asked for is for, 0 the vocoder, 1 the radio */
+    int rf_fd, rf_close_pending, port_for, rf_no_usrp_said, rf_modem_voice_said;   /* port_for: what the port asked for is for, 0 the vocoder, 1 the radio */
     long long rf_next;            /* when to ask for its port (again) */
     char rf_seen[96];             /* its channel last logged */
     /* GSM for EchoLink: made when EchoLink is chosen */
@@ -480,11 +481,16 @@ static const char *tx_refusal(const char **text)
     if (is_sdr()) { *text = "Receive only"; return "receive_only"; }
     if (!S.tx_enabled) { *text = "TX disabled"; return "tx_disabled"; }
     if (is_rf() && S.rf.state == RF_UP && S.rf.view.have) {
-        /* what the radio can take: DMR over its cable, and FM where its board has FM transmit audio. Whether it
-         * has is the radio's to say: it refuses FM frames it can't send, and once it has on this link, so do we */
+        /* what the radio can take: DMR where its modem doesn't keep the voice (dmr.modem_voice), and FM where its
+         * board has FM transmit audio. That is the radio's to say: it refuses frames it can't send, and once it has
+         * in a mode on this link, so do we */
         static char why[48];
         if (S.rf.view.usrp_have && !S.rf.view.usrp_built) { *text = "Audio stays on the radio"; return "receive_only"; }
         if (!strcmp(S.rf.view.mode, "fm") && S.rf.fm_refused) { *text = "FM audio stays on the radio"; return "receive_only"; }
+        if (!strcmp(S.rf.view.mode, "dmr") && (S.rf.dmr_refused || S.rf.view.modem_voice)) {
+            *text = "DMR audio stays on the radio";
+            return "receive_only";
+        }
         if (strcmp(S.rf.view.mode, "dmr") && strcmp(S.rf.view.mode, "fm")) { *text = "Only DMR and FM are linked"; return "receive_only"; }
         if (strcmp(S.rf.view.tx_deny, "none") && S.rf.view.tx_deny[0]) {
             snprintf(why, sizeof why, "The radio says no: %s", S.rf.view.tx_deny);
@@ -1533,6 +1539,8 @@ static void rf_close(void)
 {
     if (S.rf_fd >= 0) {
         rf_stop(&S.rf);
+        /* the shell made the cable exclusive (TIOCEXCL); a pty keeps that past our close while its other end is open */
+        ioctl(S.rf_fd, TIOCNXCL);
         close(S.rf_fd);
         S.rf_fd = -1;
     }
@@ -1982,13 +1990,18 @@ static void on_rf_view(void *ctx)
         if (!v->usrp_built) {
             tx_force_end("receive_only", "Audio stays on the radio");
         } else {
-            logf_("rfoundry: the radio refused FM audio (usrp.refused %ld)", v->usrp_refused);
-            tx_force_end("receive_only", "FM audio stays on the radio");
+            int fm = !strcmp(S.rf.tx_mode, "fm");
+            logf_("rfoundry: the radio refused %s audio (usrp.refused %ld)", fm ? "FM" : "DMR", v->usrp_refused);
+            tx_force_end("receive_only", fm ? "FM audio stays on the radio" : "DMR audio stays on the radio");
         }
     }
     if (v->usrp_have && !v->usrp_built && !S.rf_no_usrp_said) {
         S.rf_no_usrp_said = 1;
         logf_("rfoundry: no USRP in the radio's firmware (CONFIG_NET_USRP): audio stays on the radio");
+    }
+    if (v->modem_voice && !S.rf_modem_voice_said) {
+        S.rf_modem_voice_said = 1;
+        logf_("rfoundry: the radio's DMR modem keeps the voice: DMR audio stays on the radio, FM is linked");
     }
     char seen[sizeof S.rf_seen], f[24];
     rf_mhz(v->rx_hz, f, sizeof f);
@@ -2013,7 +2026,7 @@ static void on_rf_link(void *ctx, enum rf_state st, const char *why)
         on_link(NULL, NET_CONNECTING, "rfoundry.connecting", st == RF_PROBING ? "Asking the radio" : "Linking to the radio");
     } else if (st == RF_UP) {
         logf_("rfoundry: %s %s, DMR ID %u, at %s", S.rf.board, S.rf.version, S.rf.dmr_id, why);
-        S.rf_no_usrp_said = 0;
+        S.rf_no_usrp_said = S.rf_modem_voice_said = 0;
         on_link(NULL, NET_UP, NULL, NULL);
     } else if (st == RF_FAILED) {
         logf_("rfoundry: %s", why);
@@ -2421,7 +2434,7 @@ static void on_vm_state(void *ctx, enum vmod_state st, const char *why)
 
 static void codec_close(long long retry_ms)
 {
-    if (S.ambe_fd >= 0) close(S.ambe_fd);
+    if (S.ambe_fd >= 0) { ioctl(S.ambe_fd, TIOCNXCL); close(S.ambe_fd); }   /* exclusive, as the radio's cable is */
     S.ambe_fd = -1;
     S.ambe.fd = -1;
     S.ambe.state = AMBE_CLOSED;

@@ -60,7 +60,8 @@ keyup mute
 waitlog radio: TX ended
 wait 800
 run sh -c "$RF stats | grep -q 'tx DMR Local on dmr to TG 91: '"
-run sh -c "$RF stats | grep -q 'ignored while transmitting 0'"
+# one look at the radio during it, to see whether it took the frames: a radio that did answers nothing, and no more
+run sh -c "$RF stats | grep -q 'ignored while transmitting 1'"
 # FM on a radio without FM transmit audio: it refuses the frames and says so; Radio unkeys
 key 3
 key hash
@@ -130,3 +131,58 @@ waitlog radio: TX confirmed
 wait 1500
 keyup mute
 waitlog radio: TX ended
+run sh -c "$RF stats | grep -q '3 transmissions'"
+# a radio whose DMR modem keeps the voice (dmr.modem_voice=1, RadioFoundry 2062: the radios without a PCM stream of
+# their own): said once linked, DMR refused at once, FM linked both ways
+run $RF modem on
+run $RF kick
+waitlog radio: rfoundry: the radio hung up
+wait 3500
+waitlog radio: rfoundry: the radio's DMR modem keeps the voice: DMR audio stays on the radio, FM is linked
+# still on DMR Local
+wait 500
+keydown mute
+waitlog radio: PTT refused: receive_only
+keyup mute
+shot build/t48-rf-modem.png
+key 3
+key hash
+waitlog radio: rfoundry: FM Simplex, 145.5000 MHz fm
+wait 300
+keydown mute
+waitlog radio: TX confirmed
+wait 1500
+keyup mute
+waitlog radio: TX ended
+wait 800
+run sh -c "$RF stats | grep -q '4 transmissions; last: tx FM Simplex on fm'"
+# the same radio not saying so: the refusal is DMR's, and FM still talks on the same link
+run $RF modem unsaid
+run $RF kick
+waitlog radio: rfoundry: the radio hung up
+wait 3500
+waitlog radio: rfoundry: DM-32UV test, DMR ID 2345678
+key 1
+key hash
+waitlog radio: rfoundry: DMR Local
+wait 300
+keydown mute
+waitlog radio: rfoundry: the radio refused DMR audio
+waitlog radio: TX ended: receive_only
+keyup mute
+wait 300
+keydown mute
+waitlog radio: PTT refused: receive_only
+keyup mute
+key 3
+key hash
+waitlog radio: rfoundry: FM Simplex, 145.5000 MHz fm
+wait 300
+keydown mute
+waitlog radio: TX confirmed
+wait 1500
+keyup mute
+waitlog radio: TX ended
+wait 800
+run sh -c "$RF stats | grep -q '5 transmissions; last: tx FM Simplex on fm'"
+run $RF modem off

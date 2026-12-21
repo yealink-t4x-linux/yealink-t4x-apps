@@ -276,6 +276,7 @@ static void take_view(struct rf *r, int section, const char *t, size_t n)
     } else if (section == 2) {
         v->target_id = (unsigned)kv_int(t, n, "dmr.target_id", 0);
         v->target_private = (int)kv_int(t, n, "dmr.target_private", 0);
+        v->modem_voice = (int)kv_int(t, n, "dmr.modem_voice", 0);
         kv_str(t, n, "dmr.target_name", v->target_name, sizeof v->target_name);
         v->target_fresh = 1;
     } else if (section == 3) {
@@ -294,8 +295,13 @@ static void take_view(struct rf *r, int section, const char *t, size_t n)
         v->usrp_tx = (int)kv_int(t, n, "usrp.tx", 0);
         v->usrp_refused = (long)kv_int(t, n, "usrp.refused", 0);
         v->usrp_have = 1;
-        /* our frames reached it (keyed) but it isn't transmitting for us: FM audio it can't take (usb-audio.md 9.1) */
-        if (r->keyed && v->usrp_keyed && !v->usrp_tx) r->tx_refused = r->fm_refused = 1;
+        /* our frames reached it (keyed) but it isn't transmitting for us: audio it can't take in that mode, FM on a
+         * board without the transmit tap, DMR on one whose modem keeps the voice (usb-audio.md 9.1) */
+        if (r->keyed && v->usrp_keyed && !v->usrp_tx) {
+            r->tx_refused = 1;
+            if (!strcmp(r->tx_mode, "fm")) r->fm_refused = 1;
+            else r->dmr_refused = 1;
+        }
         /* no USRP in its firmware: nothing we send is taken, in any mode */
         if (r->keyed && !v->usrp_built) r->tx_refused = 1;
     }
@@ -522,9 +528,10 @@ void rf_tick(struct rf *r, long long now_ms)
         memmove(&r->q[0], &r->q[1], sizeof r->q[0] * (size_t)(r->qn - 1));
         r->qn--;
     }
-    /* but once during an FM transmission: a radio without FM transmit audio refused the frames, isn't transmitting
-     * and still answers; one that took them answers nothing, and the request just lapses */
-    if (r->keyed && !r->tx_probed && !r->waiting && !strcmp(r->view.mode, "fm") && now_ms - r->keyed_at >= 400) {
+    /* but once during a transmission: a radio that refused the frames (FM without the transmit tap, DMR where the
+     * modem keeps the voice) isn't transmitting and still answers; one that took them answers nothing, and the
+     * request just lapses */
+    if (r->keyed && !r->tx_probed && !r->waiting && now_ms - r->keyed_at >= 400) {
         uint8_t s = RF_VIEW_USRP;
         r->tx_probed = 1;
         send_request(r, RF_CMD_GET_VIEW, &s, 1, RF_VIEW_USRP, now_ms);
@@ -554,6 +561,7 @@ int rf_send(struct rf *r, const int16_t *pcm)
         if (!r->keyed) {   /* from rest, each transmission */
             r->keyed = 1; r->enc.pred = r->enc.index = 0; r->keyed_at = r->now;
             r->tx_probed = r->tx_refused = 0;
+            snprintf(r->tx_mode, sizeof r->tx_mode, "%s", r->view.mode);
         }
         rf_adpcm_encode(&r->enc, pcm, a);
         n = rf_usrp_build(u, r->tx_seq++, 1, RF_USRP_ADPCM, a, sizeof a);

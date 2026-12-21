@@ -24,6 +24,13 @@ on top of that pull request, not yet tried on a radio. A firmware without it ref
 in (a radio that took the audio answers nothing while it transmits, one that refused it answers that it isn't), and
 on a refusal unkeys and says "FM audio stays on the radio". It then refuses PTT on FM at once until it links again.
 
+The radios without a PCM stream of their own, such as the AT-D578UV, are the other way round since RadioFoundry
+[pull request 2062](https://github.com/RadioFoundry/RadioFoundry/pull/2062): their DMR modem keeps the voice, so USRP
+carries FM both ways, and DMR from the cable is refused while DMR heard is silent there. Such a radio says so in its
+view (`dmr.modem_voice` 1): Radio logs it once linked and refuses PTT on DMR at once ("DMR audio stays on the radio"),
+while FM talks. A refusal is the mode's it was sent in, so a radio that refuses DMR without saying so is refused on
+DMR from then on, not on FM.
+
 ## The code plug
 
 The radio is a device whose module is `rfoundry`, found by its cable's USB ids, as the DVstick is:
@@ -60,10 +67,11 @@ RadioFoundry's specifications:
 3. **The debug link over UDP 3334**: the radio's view (GET_VIEW: the core section once a second, less while audio
    flows; its talk target, the call heard, the battery) and its requests (RADIO: channel, zone, VFO, power, squelch,
    monitor, talk target). Over UDP it is the serial port's byte stream: a reply longer than 512 bytes comes in more
-   than one datagram. Nothing is asked while the phone transmits: the radio answers nothing then.
+   than one datagram. Nothing is asked while the phone transmits but the one look below: the radio answers nothing then.
 4. **USRP over UDP** (usb-audio.md 9.1, usrp-adpcm.md 5): what the radio hears, as IMA ADPCM frames with keyup while
-   it hears it, in any mode; the phone's speech, as ADPCM frames with keyup, keys it, DMR or FM. During an FM
-   transmission, one GET_VIEW of the `usrp` section (18): `usrp.keyed` 1 with `usrp.tx` 0 is a refusal.
+   it hears it, in any mode; the phone's speech, as ADPCM frames with keyup, keys it, DMR or FM. During a
+   transmission, one GET_VIEW of the `usrp` section (18): `usrp.keyed` 1 with `usrp.tx` 0 is a refusal, in the mode
+   the transmission was keyed in. A radio that took the frames answers nothing, and the request lapses.
 
 The link to the radio is checked as the DVstick's is: a radio that stops answering, hangs up or is unplugged is
 shown, and Radio links again when it comes back.
@@ -75,7 +83,8 @@ shown, and Radio links again when it comes back.
   answering as RadioFoundry's specifications say. The simulator scripts `tests/net/rfoundry.script` and
   `rfoundry-t46.script` run the app with it: channels, zones, VFO, talk target, a call heard, talking (the stand-in
   checks what it gets), FM refused by a radio without FM audio and then refused at once, the radio hanging up, and
-  FM taken by one with it (the stand-in's `-f`, or `fm accept`), and a firmware without USRP (`usrp off`).
+  FM taken by one with it (the stand-in's `-f`, or `fm accept`), a firmware without USRP (`usrp off`), and a radio
+  whose DMR modem keeps the voice (`modem on`, saying so in its view; `modem unsaid`, refusing DMR without saying so).
 - **The real firmware, in [DM32EMU](https://github.com/SarahRoseLives/DM32EMU)**: an emulator of the DM-32UV that
   runs RadioFoundry's image, its programming cable a terminal. Not part of `make check`, as it needs both:
 

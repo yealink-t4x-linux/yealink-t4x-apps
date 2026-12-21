@@ -13,7 +13,11 @@
  *      its transmitter, DMR to the channel's talk target, and FM on a radio
  *      whose board has FM transmit audio. One without refuses FM frames and
  *      counts them (usrp.refused): tx_refused says so during the transmission,
- *      fm_refused for the rest of the link. A firmware built without USRP
+ *      fm_refused (or dmr_refused, by the mode it was sent in) for the rest of
+ *      the link. A radio whose DMR modem keeps the voice (dmr.modem_voice=1,
+ *      the radios without a PCM stream of their own since RadioFoundry 2062)
+ *      links FM alone: DMR is silent to us and refused from us, said before
+ *      the press. A firmware built without USRP
  *      (usrp.built=0, the default on HR_C7000 radios since RadioFoundry 1402)
  *      links neither way: view.usrp_built 0, asked once the link is up.
  *
@@ -89,6 +93,7 @@ struct rf_view {
     int squelch, monitor, rssi_dbm;
     /* DMR: the talk target, and the call heard */
     unsigned target_id; int target_private; char target_name[32];
+    int modem_voice;                   /* dmr.modem_voice: the DMR voice stays in the radio's modem, not on USRP */
     int target_fresh;                  /* the talk target has been read since the channel last changed */
     long long chan_key;                /* what the channel was: a change makes the talk target stale */
     int call_have; unsigned call_src, call_dst; int call_group, call_to_us;
@@ -126,7 +131,8 @@ struct rf {
     int waiting; uint8_t wait_seq, wait_cmd; int wait_section; long long wait_at; int wait_tries;
     long long poll_at; unsigned poll_n;
     /* FM transmit: one look at the usrp section during it (a radio that took the frames answers nothing then) */
-    int tx_probed, tx_refused, fm_refused;
+    int tx_probed, tx_refused, fm_refused, dmr_refused;
+    char tx_mode[8];                   /* the mode a transmission was keyed in: a refusal is that mode's */
     /* USRP */
     uint32_t tx_seq;
     struct rf_adpcm enc;

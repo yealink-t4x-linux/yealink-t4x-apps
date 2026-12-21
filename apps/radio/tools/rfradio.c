@@ -26,6 +26,9 @@
  *   kick                         LCP Terminate: the radio hangs up
  *   fm accept|refuse             FM transmit audio taken, or refused (the default without -f)
  *   usrp off|on                  a firmware built without USRP (usrp.built=0, nothing sent or taken on 34001), or with
+ *   modem on|unsaid|off          a radio whose DMR modem keeps the voice (dmr.modem_voice=1, RadioFoundry 2062):
+ *                                FM both ways on USRP, DMR frames from the host refused; unsaid: the same without
+ *                                dmr.modem_voice in its view, so the host learns it from the refusal; off: a DM-32UV
  *   mute on|off                  stop answering anything, as if unplugged
  *
  *   rfradio DIR [-c CTLPORT] [-i DMRID] [-f]     DIR/pty names the terminal, DIR/ready says it is there
@@ -47,7 +50,7 @@
 #include "../rfoundry.h"
 #include "../rfppp.h"
 
-static int pty = -1, ctl = -1, muted, fm_tx, no_usrp;
+static int pty = -1, ctl = -1, muted, fm_tx, no_usrp, modem_voice, modem_said;
 static struct ppp P;
 static int in_ppp;
 static struct rf_dl_rx dlrx;
@@ -113,8 +116,9 @@ static void view_text(int section, char *t, size_t n)
                  R.zone, R.pos, zones[R.zone].n, zones[R.zone].name, R.zone * 10 + R.pos + 1, R.vfo ? "VFO" : c->name,
                  rx, tx, R.power, powers[R.power], R.squelch, R.monitor, R.rx ? -78 : -121, R.ops);
     else if (section == 2)
-        snprintf(t, n, "section=dmr\ndmr.built=1\ndmr.target_id=%u\ndmr.target_private=%d\ndmr.target_name=%s\ndmr.cc=1\ndmr.ts=2\n",
-                 R.target_set ? R.target : c->tg, R.target_private, (R.target_set ? R.target : c->tg) == 2350 ? "UK Wide" : "");
+        snprintf(t, n, "section=dmr\ndmr.built=1\ndmr.modem_voice=%d\ndmr.target_id=%u\ndmr.target_private=%d\ndmr.target_name=%s\n"
+                       "dmr.cc=1\ndmr.ts=2\n",
+                 modem_voice && modem_said, R.target_set ? R.target : c->tg, R.target_private, (R.target_set ? R.target : c->tg) == 2350 ? "UK Wide" : "");
     else if (section == 3)
         snprintf(t, n, "section=dmr_call\ncall.src=%u\ncall.dst=%u\ncall.group=1\ncall.to_us=0\ncall.src_name=%s\ncall.dst_name=%s\n",
                  R.rx ? R.call_src : 0, R.rx ? R.call_dst : 0, R.rx ? R.call_name : "", R.rx && R.call_dst == 2350 ? "UK Wide" : "");
@@ -262,6 +266,10 @@ static void on_udp(void *ctx, uint32_t src, uint16_t sport, uint16_t dport, cons
         if (!R.fm_refusing) { R.fm_refusing = 1; R.refused++; say("refused: FM transmit audio is not linked on this radio"); }
         return;
     }
+    if (!strcmp(cur_mode(), "dmr") && modem_voice) {
+        if (!R.fm_refusing) { R.fm_refusing = 1; R.refused++; say("refused: the DMR modem keeps the voice on this radio"); }
+        return;
+    }
     if (!R.keyed) {
         R.keyed = 1; R.keyed_at = now_ms(); R.tx_frames = 0; R.tx_calls++;
         R.tx_energy = 0; R.tx_crossings = 0; R.tx_samples = 0; R.tx_last_sign = 0;
@@ -354,6 +362,11 @@ static void command(char *line, char *reply, size_t n)
     } else if (!strcmp(argv[0], "usrp") && argc > 1) {
         no_usrp = !strcmp(argv[1], "off");
         snprintf(reply, n, "ok: USRP %s", no_usrp ? "not built" : "built");
+    } else if (!strcmp(argv[0], "modem") && argc > 1) {
+        modem_voice = strcmp(argv[1], "off") != 0;
+        modem_said = !strcmp(argv[1], "on");
+        fm_tx = modem_voice;
+        snprintf(reply, n, "ok: the DMR voice %s", modem_voice ? "stays in the modem, FM linked" : "on USRP");
     } else if (!strcmp(argv[0], "mute") && argc > 1) {
         muted = !strcmp(argv[1], "on");
         snprintf(reply, n, "ok");
