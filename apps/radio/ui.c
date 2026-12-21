@@ -749,14 +749,12 @@ static void draw_main_rf(void)
     hit(24, y, s->w - 48, rh, A_RF_ZONE);
 
     y += rh + (big ? 16 : 8);
-    /* can it talk? on the right of the line above the channel */
+    /* can it talk? only when it can't: on the right of the line above the channel */
     if (!U.tx_allowed && U.selected && !strcmp(U.link, "up")) {
         const char *word2 = !strcmp(U.tx_code, "tx_disabled") ? "TX off" : "No TX";
         int w2 = t48_ui_tag_width(word2);
         t48_ui_tag(s, s->w - m - w2, y - (t48_ui_tag_h() - fs->height) / 2, word2, T48_UI_LIT);
         if (big) t48_text_right(s, s->w - m - w2 - 12, y, fs, t->dim, U.tx_text);
-    } else if (U.selected && big && !strcmp(U.link, "up")) {
-        t48_text_right(s, s->w - m, y, fs, t->dim, "Hold Mute to talk through the radio");
     }
     if (big) {
         if (U.rf.vfo) snprintf(b, sizeof b, "VFO");

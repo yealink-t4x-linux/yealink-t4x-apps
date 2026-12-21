@@ -174,7 +174,8 @@ static struct {
     long long vm_next;            /* when to start it (again) */
     /* a RadioFoundry radio on its cable: the app as its control head (rfoundry.h) */
     struct rf rf;
-    int rf_fd, rf_close_pending, port_for, rf_no_usrp_said, rf_modem_voice_said;   /* port_for: what the port asked for is for, 0 the vocoder, 1 the radio */
+    int rf_fd, rf_close_pending, port_for, rf_no_usrp_said, rf_modem_voice_said;
+    char rf_tx_said[48];               /* why the radio can't talk, as the form last said (empty: it can) */   /* port_for: what the port asked for is for, 0 the vocoder, 1 the radio */
     long long rf_next;            /* when to ask for its port (again) */
     char rf_seen[96];             /* its channel last logged */
     /* GSM for EchoLink: made when EchoLink is chosen */
@@ -2015,6 +2016,12 @@ static void on_rf_view(void *ctx)
     if (S.rx.active && rf_call_fill()) {
         send_call("update");
         if (S.rx.src) logf_("call %d: %s to %s", S.rx.id, S.rx.src_call, S.rx.dst_call);
+    }
+    /* whether it can talk is in the form: what the radio said (usrp.built, dmr.modem_voice, a refusal) can change it */
+    const char *txt, *tx = tx_refusal(&txt);
+    if (strcmp(tx ? txt : "", S.rf_tx_said)) {
+        snprintf(S.rf_tx_said, sizeof S.rf_tx_said, "%s", tx ? txt : "");
+        S.form_dirty = 1;
     }
     S.status_dirty = 1;
 }
