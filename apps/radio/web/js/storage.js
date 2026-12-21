@@ -112,6 +112,8 @@
       var where = FILE + ' on the phone';
       return {
         kind: 'phone',
+        /* the phone's theme, for the page to wear: one of its names, or null */
+        theme: typeof hello.theme === 'string' && /^[a-z]{1,20}$/.test(hello.theme) ? hello.theme : null,
         writesBack: function () { return true; },
         name: function () { return where; },
         reset: function () {},

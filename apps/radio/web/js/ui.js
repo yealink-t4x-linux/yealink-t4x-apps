@@ -219,7 +219,7 @@ message: 'Sent with your calls. Up to 20 characters.', suffix: 'Up to 4 characte
   function put(el, child) { if (child) el.appendChild(child); }
 
 
-  /* a button, in LuCI's colours: Add green, primary blue, danger red, quiet a link */
+  /* a button, as the phone's web setup page has them: primary inverse, danger red type, quiet bare */
   function button(label, f, cls) {
     var c = 'btn btn-sm cbi-button' + (cls ? ' ' + cls : '');
     var has = function (k) { return (' ' + (cls || '') + ' ').indexOf(' ' + k + ' ') >= 0; };
@@ -1210,11 +1210,6 @@ message: 'Sent with your calls. Up to 20 characters.', suffix: 'Up to 4 characte
     doc.getElementById('undo').addEventListener('click', function () { undoRedo(-1); });
     doc.getElementById('redo').addEventListener('click', function () { undoRedo(1); });
     doc.getElementById('json').addEventListener('click', function () { if (state.cp) { state.json = true; render(); } });
-    /* Bootstrap's dark colours when the system is dark, as LuCI's bootstrap-dark */
-    var dark = root.matchMedia ? root.matchMedia('(prefers-color-scheme: dark)') : null;
-    function theme() { doc.documentElement.setAttribute('data-bs-theme', dark && dark.matches ? 'dark' : 'light'); }
-    theme();
-    if (dark && dark.addEventListener) dark.addEventListener('change', theme);
     root.addEventListener('beforeunload', function (e) { if (state.dirty) { e.preventDefault(); e.returnValue = ''; } });
     /* #example or #example/channels opens the example at once: for trying it out, and for pictures of it */
     var hash = (root.location.hash || '').slice(1).split('/');
@@ -1222,9 +1217,21 @@ message: 'Sent with your calls. Up to 20 characters.', suffix: 'Up to 4 characte
       load(CPE.parse(CPE.exampleText), 'example.json');
       if (VIEW_FN[hash[1]]) { state.view = hash[1]; if (hash[1] === 'channels') state.channel = { mode: 'dmr', index: 0 }; render(); }
     } else render();
-    /* framed by the phone's web setup page: open and save the phone's own code plug */
+    /* framed by the phone's web setup page: open and save the phone's own code plug, and wear
+     * the phone's theme (its /theme.css); shown once that has come, so it does not change colour */
+    var framed = root.parent && root.parent !== root;
+    var shown = function () { doc.documentElement.classList.remove('theming'); };
+    if (framed) { doc.documentElement.classList.add('theming'); setTimeout(shown, 3000); }
     CPE.phoneStorage(root).then(function (phone) {
-      if (!phone) return;
+      if (!phone) return shown();
+      if (phone.theme) {
+        doc.documentElement.setAttribute('data-theme', phone.theme);
+        var sheet = doc.createElement('link');
+        sheet.rel = 'stylesheet';
+        sheet.href = '/theme.css';
+        sheet.onload = sheet.onerror = shown;
+        doc.head.appendChild(sheet);
+      } else shown();
       state.file = state.storage;
       state.storage = phone;
       state.phone = true;
