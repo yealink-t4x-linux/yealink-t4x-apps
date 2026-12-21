@@ -1,0 +1,209 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later
+ * Over Bootstrap 5 (vendor/bootstrap): the look of OpenWrt's web interface,
+ * LuCI's bootstrap theme. A dark bar with the menu, label-left form rows,
+ * plain tables, green Add, red Delete, blue Save, and editing in a window. */
+:root {
+  --luci-bar: #222; --luci-bar-2: #333; --luci-bar-ink: #bfbfbf; --luci-bar-on: #fff;
+  --luci-bg: #fff; --luci-ink: #404040; --luci-muted: #808080; --luci-line: #ddd; --luci-zebra: #f9f9f9;
+  --luci-sel: #e8f0fa; --luci-link: #0069d6; --luci-head: #f5f5f5;
+  --luci-blue: #0064cd; --luci-blue-2: #049cdb; --luci-green: #57a957; --luci-green-2: #62c462;
+  --luci-red: #c43c35; --luci-red-2: #ee5f5b; --luci-orange: #f89406;
+  --luci-btn: #fff; --luci-btn-2: #e6e6e6; --luci-btn-line: #ccc; --luci-btn-ink: #333;
+  --luci-bad: #b94a48; --luci-bad-bg: #fbeceb; --luci-input: #fff;
+  --mono: ui-monospace, "DejaVu Sans Mono", Menlo, Consolas, monospace;
+}
+[data-bs-theme="dark"] {
+  --luci-bar: #111; --luci-bar-2: #1b1b1b; --luci-bar-ink: #aaa;
+  --luci-bg: #1e1e1e; --luci-ink: #ddd; --luci-muted: #999; --luci-line: #3a3a3a; --luci-zebra: #252525;
+  --luci-sel: #1f3348; --luci-link: #5aa3f0; --luci-head: #262626;
+  --luci-btn: #3a3a3a; --luci-btn-2: #2e2e2e; --luci-btn-line: #4a4a4a; --luci-btn-ink: #ddd;
+  --luci-bad: #ff8a80; --luci-bad-bg: #3a2220; --luci-input: #262626;
+}
+body { margin: 0; font: 13px/18px "Helvetica Neue", Helvetica, Arial, sans-serif; color: var(--luci-ink); background: var(--luci-bg);
+  display: flex; flex-direction: column; min-height: 100vh; }
+a { color: var(--luci-link); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+/* ---- the bar: brand, menu, indicators; the file's buttons under it ---- */
+header.luci-header { position: sticky; top: 0; z-index: 20; }
+.luci-bar { display: flex; align-items: stretch; padding: 0 20px; min-height: 40px;
+  background: linear-gradient(to bottom, var(--luci-bar-2), var(--luci-bar)); box-shadow: 0 1px 3px rgba(0, 0, 0, .25), inset 0 -1px 0 rgba(0, 0, 0, .1); }
+.brand { color: #fff; font-size: 20px; font-weight: 200; line-height: 1; align-self: center; margin-right: 24px; white-space: nowrap; }
+#nav[hidden], .actions [hidden] { display: none; }
+#nav { display: flex; flex-wrap: wrap; align-items: stretch; }
+#nav button { color: var(--luci-bar-ink); background: none; border: 0; border-radius: 0; padding: 10px 10px 11px; font-size: 13px;
+  display: flex; align-items: center; gap: 6px; text-shadow: 0 -1px 0 rgba(0, 0, 0, .25); }
+#nav button:hover { color: var(--luci-bar-on); background: rgba(255, 255, 255, .05); }
+#nav button.on { color: var(--luci-bar-on); background: rgba(0, 0, 0, .5); }
+.count { background: var(--luci-red); color: #fff; border-radius: 9px; font-size: 11px; line-height: 16px; padding: 0 6px; min-width: 18px; text-align: center; font-weight: 600; }
+.count.none { display: none; }
+.indicators { margin-left: auto; display: flex; align-items: center; gap: 10px; padding-left: 16px; }
+#dirty { background: var(--luci-orange); color: #fff; font-size: 12px; font-weight: 600; visibility: hidden; text-shadow: 0 -1px 0 rgba(0, 0, 0, .25); }
+#dirty.on { visibility: visible; }
+#probs { background: var(--luci-red); color: #fff; font-size: 12px; font-weight: 600; text-decoration: none; text-shadow: 0 -1px 0 rgba(0, 0, 0, .25); }
+#probs[hidden] { display: none; }
+.problems-box .problems { max-height: 50vh; overflow: auto; }
+.file { color: var(--luci-bar-ink); font-family: var(--mono); font-size: 12px; }
+.luci-actions { display: flex; align-items: center; gap: 12px; padding: 6px 20px; background: var(--luci-head); border-bottom: 1px solid var(--luci-line); }
+#status { color: var(--luci-green); font-size: 13px; font-weight: 600; }
+.actions { margin-left: auto; display: flex; gap: 6px; align-items: center; }
+.actions .gap { width: 10px; }
+.btn.cbi-button:disabled { opacity: .45; }
+
+main { flex: 1; padding: 18px 20px 40px; min-width: 0; }
+footer { padding: 10px 20px; color: var(--luci-muted); font-size: 11px; text-align: right; border-top: 1px solid var(--luci-line); }
+
+/* ---- pages and sections ---- */
+h2 { font-size: 24px; font-weight: normal; margin: 0 0 6px; color: var(--luci-ink); }
+h3 { font-size: 18px; font-weight: normal; margin: 0 0 10px; color: var(--luci-ink); }
+.lead { color: var(--luci-muted); font-size: 13px; font-weight: normal; margin: 0 0 18px; max-width: 90ch; }
+.muted, .small { color: var(--luci-muted); }
+.small { font-size: 12px; }
+.card { background: transparent; border: 0; border-radius: 0; padding: 0; margin-bottom: 28px; color: inherit; }
+.card > h3 { padding-bottom: 6px; border-bottom: 1px solid var(--luci-line); }
+.card > p:last-child { margin-bottom: 0; }
+.extras { font-size: 12px; color: var(--luci-muted); margin: 8px 0 0; }
+.notice { background: #fcf8e3; color: #8a6d3b; border: 1px solid #fbeed5; padding: 8px 12px; border-radius: 4px; margin: 0 0 12px; }
+[data-bs-theme="dark"] .notice { background: #3b3320; color: #e6cf8f; border-color: #5a4a26; }
+code, pre, .mono { font-family: var(--mono); font-size: 12px; }
+code { color: var(--luci-red); }
+pre { background: var(--luci-zebra); border: 1px solid var(--luci-line); border-radius: 3px; padding: 10px; overflow: auto; color: var(--luci-ink); }
+pre.file { max-height: 75vh; }
+
+/* ---- buttons: LuCI's cbi-button, white, blue, green and red ---- */
+.btn.cbi-button { font-size: 13px; line-height: 18px; padding: 4px 12px; border-radius: 4px; border: 1px solid var(--luci-btn-line);
+  color: var(--luci-btn-ink); background: linear-gradient(to bottom, var(--luci-btn), var(--luci-btn-2));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .2), 0 1px 2px rgba(0, 0, 0, .05); text-shadow: 0 1px 1px rgba(255, 255, 255, .5); }
+[data-bs-theme="dark"] .btn.cbi-button { text-shadow: none; }
+.btn.cbi-button:hover { color: var(--luci-btn-ink); background: var(--luci-btn-2); border-color: var(--luci-btn-line); }
+.btn.cbi-button-apply, .btn.cbi-button-add, .btn.cbi-button-remove { color: #fff; text-shadow: 0 -1px 0 rgba(0, 0, 0, .25); }
+.btn.cbi-button-apply { background: linear-gradient(to bottom, var(--luci-blue-2), var(--luci-blue)); border-color: var(--luci-blue) var(--luci-blue) #003f81; }
+.btn.cbi-button-apply:hover { color: #fff; background: var(--luci-blue); border-color: #003f81; }
+.btn.cbi-button-add { background: linear-gradient(to bottom, var(--luci-green-2), var(--luci-green)); border-color: var(--luci-green) var(--luci-green) #3d773d; }
+.btn.cbi-button-add:hover { color: #fff; background: var(--luci-green); border-color: #3d773d; }
+.btn.cbi-button-remove { background: linear-gradient(to bottom, var(--luci-red-2), var(--luci-red)); border-color: var(--luci-red) var(--luci-red) #882a25; }
+.btn.cbi-button-remove:hover { color: #fff; background: var(--luci-red); border-color: #882a25; }
+.btn.cbi-button-link { background: none; border-color: transparent; box-shadow: none; color: var(--luci-link); text-shadow: none; }
+.btn.cbi-button-link:hover { background: none; text-decoration: underline; color: var(--luci-link); }
+.btn.cbi-button.on { background: var(--luci-sel); border-color: var(--luci-link); }
+
+/* ---- form rows: the title on the left, the field and its description on the right ---- */
+.form-control, .form-select { font-size: 13px; line-height: 18px; padding: 4px 8px; border: 1px solid var(--luci-btn-line); border-radius: 3px;
+  background-color: var(--luci-input); color: var(--luci-ink); box-shadow: inset 0 1px 3px rgba(0, 0, 0, .1); min-width: 0; }
+.form-select { padding-right: 28px; }
+.form-control:focus, .form-select:focus { border-color: rgba(82, 168, 236, .8); box-shadow: inset 0 1px 3px rgba(0, 0, 0, .1), 0 0 8px rgba(82, 168, 236, .6); outline: 0; }
+.form-control::placeholder { color: var(--luci-muted); }
+.grid { display: block; }
+.field { display: grid; grid-template-columns: minmax(120px, 200px) minmax(0, 1fr); column-gap: 18px; align-items: start;
+  padding: 7px 0; border-bottom: 1px solid var(--luci-line); margin: 0; }
+.grid > .field:last-child { border-bottom: 0; }
+.field .name { grid-column: 1; grid-row: 1 / span 3; text-align: right; padding-top: 5px; color: var(--luci-ink); font-weight: normal; }
+.field .control { grid-column: 2; display: flex; align-items: center; gap: 6px; max-width: 420px; }
+.field .unit { color: var(--luci-muted); font-size: 12px; white-space: nowrap; }
+.field .help { grid-column: 2; font-size: 12px; color: var(--luci-muted); line-height: 16px; margin-top: 3px; max-width: 70ch; }
+.field .err { grid-column: 2; font-size: 12px; color: var(--luci-bad); font-weight: 600; margin-top: 3px; }
+.field .err:empty { display: none; }
+.field.bad .form-control, .field.bad .form-select { border-color: var(--luci-bad); background-color: var(--luci-bad-bg); }
+@media (max-width: 700px) { .field { grid-template-columns: 1fr; } .field .name { grid-row: auto; text-align: left; } .field .control, .field .help, .field .err { grid-column: 1; } }
+
+/* ---- tables: LuCI's section tables ---- */
+.table { --bs-table-bg: transparent; --bs-table-color: var(--luci-ink); --bs-table-striped-bg: var(--luci-zebra); --bs-table-striped-color: var(--luci-ink);
+  --bs-table-hover-bg: var(--luci-sel); --bs-table-hover-color: var(--luci-ink); --bs-table-active-bg: var(--luci-sel); --bs-table-active-color: var(--luci-ink);
+  border: 1px solid var(--luci-line); border-collapse: separate; border-spacing: 0; border-radius: 4px; margin: 0; font-size: 13px; }
+.table th { font-weight: bold; color: var(--luci-ink); background: var(--luci-head); border-bottom: 1px solid var(--luci-line); padding: 7px 10px; white-space: nowrap; }
+.table td { border-color: var(--luci-line); padding: 7px 10px; vertical-align: middle; }
+table.list tr[data-path] { cursor: pointer; }
+table.list tr.sel > td { box-shadow: inset 0 0 0 9999px var(--luci-sel); }
+table.list tr.sel > td:first-child { box-shadow: inset 3px 0 var(--luci-link), inset 0 0 0 9999px var(--luci-sel); }
+table.list tr.kept { color: var(--luci-muted); font-style: italic; }
+tr.bad > td:first-child { box-shadow: inset 3px 0 var(--luci-bad); }
+.num { text-align: right; font-variant-numeric: tabular-nums; width: 1%; white-space: nowrap; }
+.grid-table td { padding: 4px 6px; }
+.grid-table .field { display: block; padding: 0; border: 0; }
+.grid-table .field .name { display: none; }
+.grid-table .field .control { max-width: none; }
+.add { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+.add .form-select { width: auto; }
+.split { display: block; }
+
+/* ---- tabs: LuCI's cbi-tabmenu ---- */
+.tabs { display: flex; flex-wrap: wrap; gap: 2px; border-bottom: 1px solid var(--luci-line); margin-bottom: 16px; }
+.tabs .btn.cbi-button { background: none; box-shadow: none; text-shadow: none; border: 1px solid transparent; border-radius: 4px 4px 0 0;
+  margin-bottom: -1px; color: var(--luci-link); padding: 7px 14px; }
+.tabs .btn.cbi-button:hover { background: var(--luci-zebra); border-color: var(--luci-zebra) var(--luci-zebra) var(--luci-line); }
+.tabs .btn.cbi-button.on { color: var(--luci-ink); background: var(--luci-bg); border-color: var(--luci-line) var(--luci-line) transparent; }
+
+/* ---- editing in a window: LuCI's modal ---- */
+.cbi-modal-wrap { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, .5); overflow: auto; display: flex; justify-content: center; align-items: flex-start; padding: 50px 16px; }
+.cbi-modal { background: var(--luci-bg); color: var(--luci-ink); width: 100%; max-width: 760px; border-radius: 6px; padding: 18px 22px;
+  box-shadow: 0 3px 7px rgba(0, 0, 0, .3); border: 1px solid rgba(0, 0, 0, .3); margin: 0; }
+.cbi-modal.wide { max-width: 980px; }
+.cbi-modal > h3 { font-size: 18px; padding-bottom: 10px; border-bottom: 1px solid var(--luci-line); }
+.modal-actions { display: flex; gap: 6px; justify-content: flex-end; border-top: 1px solid var(--luci-line); padding-top: 12px; margin: 14px 0 0; }
+.modal-actions .left { margin-right: auto; display: flex; gap: 6px; }
+body.modal-open { overflow: hidden; }
+.picker-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.picker-filters .form-select { width: auto; }
+.picker-filters .form-control { flex: 1 1 180px; width: auto; }
+table.picks td { padding: 4px 10px; }
+table.picks .btn.cbi-button { padding: 1px 10px; }
+.picks-wrap { max-height: 55vh; overflow: auto; }
+
+/* ---- problems, help, the welcome ---- */
+.problems { padding-left: 18px; }
+.problems li { margin: 4px 0; }
+.problems a { color: var(--luci-bad); font-weight: 600; }
+.problems .ok { color: var(--luci-green); list-style: none; margin-left: -18px; }
+.help-list { font-size: 12px; color: var(--luci-muted); margin-top: 18px; }
+.help-list div { display: grid; grid-template-columns: 90px 1fr; gap: 10px; margin: 4px 0; }
+.help-list dt { font-weight: 600; } .help-list dd { margin: 0; }
+.welcome { margin-top: 30px; }
+.buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+.json-box pre.file { color: var(--luci-ink); max-height: 65vh; }
+
+/* ---- channels: the mode shown, and sorting by a column ---- */
+.add .show { margin-left: auto; display: flex; align-items: center; gap: 6px; color: var(--luci-muted); }
+th.sortable { cursor: pointer; user-select: none; }
+th.sortable:hover { color: var(--luci-link); }
+th.sortable.on { color: var(--luci-link); }
+
+/* ---- tablets and phones ---- */
+@media (max-width: 900px) {
+  .luci-bar { flex-wrap: wrap; padding: 0 10px; }
+  .brand { font-size: 18px; margin: 8px 16px 8px 0; }
+  #nav { order: 3; flex: 1 0 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  #nav button { padding: 9px 10px; white-space: nowrap; }
+  .indicators { padding-left: 0; }
+  .luci-actions { flex-wrap: wrap; padding: 6px 10px; }
+  .actions { margin-left: 0; flex-wrap: wrap; }
+  .actions .gap { display: none; }
+  main { padding: 14px 10px 30px; }
+  .table .opt { display: none; }
+  .cbi-modal-wrap { padding: 10px 6px; }
+  .cbi-modal { padding: 14px 12px; }
+  .grid-table-wrap { overflow-x: auto; }
+}
+@media (max-width: 600px) {
+  .file { display: none; }
+  .table .opt-s { display: none; }
+  .field { grid-template-columns: 1fr; padding: 6px 0; }
+  .field .name { grid-row: auto; text-align: left; padding-top: 0; font-weight: 600; }
+  .field .control, .field .help, .field .err { grid-column: 1; }
+  .field .control { max-width: none; }
+  .add .show { margin-left: 0; }
+  h2 { font-size: 21px; }
+}
+
+/* a zone's channels, each to take out; below them, a search to add more */
+.field .control.zone-edit { display: block; max-width: 560px; }
+.zone-channels, .zone-found { list-style: none; padding: 0; margin: 4px 0 0; }
+.zone-channels { max-height: 40vh; overflow-y: auto; }
+.zone-channels li, .zone-found li { display: flex; align-items: baseline; gap: 6px; padding: 3px 0; border-bottom: 1px solid var(--luci-zebra); }
+.zone-channels li .btn { margin-left: auto; padding: 0 4px; }
+.zone-add input { width: 100%; }
+.zone-channels li:last-child, .zone-found li:last-child { border-bottom: 0; }
+.zone-channels .num, .zone-found .num { display: inline-block; min-width: 2.2em; text-align: right; font-variant-numeric: tabular-nums; }
+.zone-channels .muted, .zone-found .muted { font-size: 0.85em; }
+.zone-add { margin-top: 12px; }
+.zone-add label { display: block; font-weight: 600; }
+.zone-add input { max-width: 420px; margin-top: 4px; font-weight: normal; }

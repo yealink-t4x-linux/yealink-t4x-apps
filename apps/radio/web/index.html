@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Radio code plug editor</title>
+<link rel="stylesheet" href="vendor/bootstrap/bootstrap.min.css">
+<link rel="stylesheet" href="editor.css">
+<script src="js/schemas.js"></script>
+<script src="js/example.js"></script>
+<script src="js/validate.js"></script>
+<script src="js/checks.js"></script>
+<script src="js/model.js"></script>
+<script src="js/hostlists.js"></script>
+<script src="js/storage.js"></script>
+<script src="js/ui.js" defer></script>
+</head>
+<body>
+<header class="luci-header">
+  <div class="luci-bar">
+    <span class="brand">Radio code plug</span>
+    <nav id="nav" aria-label="Parts of the code plug"></nav>
+    <span class="indicators">
+      <a id="probs" class="badge" href="#" hidden></a>
+      <span id="dirty" class="badge" title="Not saved">Unsaved changes</span>
+      <span class="file"><span id="filename">no file</span></span>
+    </span>
+  </div>
+  <div class="luci-actions">
+    <span id="status" role="status"></span>
+    <span class="actions">
+      <button type="button" id="undo" class="btn btn-sm cbi-button" title="Ctrl+Z">Undo</button>
+      <button type="button" id="redo" class="btn btn-sm cbi-button" title="Ctrl+Y">Redo</button>
+      <span class="gap"></span>
+      <button type="button" id="new" class="btn btn-sm cbi-button cbi-button-apply">New</button>
+      <button type="button" id="open" class="btn btn-sm cbi-button cbi-button-apply">Open…</button>
+      <button type="button" id="import" class="btn btn-sm cbi-button cbi-button-apply" hidden>Open file…</button>
+      <button type="button" id="example" class="btn btn-sm cbi-button cbi-button-apply">Example</button>
+      <span class="gap"></span>
+      <button type="button" id="json" class="btn btn-sm cbi-button">View JSON</button>
+      <button type="button" id="saveas" class="btn btn-sm cbi-button" title="Ctrl+Shift+S">Save as…</button>
+      <button type="button" id="save" class="btn btn-sm cbi-button cbi-button-apply" title="Ctrl+S">Save</button>
+    </span>
+  </div>
+</header>
+<main id="main" class="container-fluid"></main>
+<footer>Radio app code plug, format 2 · <span id="version"></span></footer>
+</body>
+</html>

@@ -6,6 +6,9 @@ LDLIBS = -lpthread
 # the code plug's schemas go in the app's folder, beside the program (schema/README.md)
 # and libgsm's licence, from its release (below). Codec2 is in its module (../radio.codec2).
 EXTRA = schema/codeplug-2.json schema/dmr-1.json schema/ysf-1.json schema/dstar-1.json schema/sdr-1.json schema/m17-1.json schema/echolink-1.json schema/allstar-1.json $(O)/LICENSE.gsm
+# the code plug editor, the phone's web setup page's page for Radio (firmware API level 14):
+# copied from radio-codeplug-editor by its tools/to-radio.sh, not edited here
+WEB = web
 # an SDR receiver: the session, the spectrum store, the waterfall and the
 # tuner, shared with the UberSDR app (lib/sdr)
 include ../../lib/sdr/sdr.mk

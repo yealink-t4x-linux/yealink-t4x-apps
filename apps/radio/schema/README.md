@@ -21,6 +21,8 @@ The Radio app keeps its configuration in one JSON file, the code plug: `codeplug
 
 On the phone's web setup page: Apps, Radio, Code plug, then Download or Upload. An upload replaces the file whole, and the app reads it at once (never while transmitting). A file it cannot load changes nothing, and the screen says why.
 
+With firmware from API level 14 the web setup page also has Radio's own page, Apps, Radio, Code plug editor: the code plug editor (`web/`, copied from radio-codeplug-editor by its `tools/to-radio.sh`), which opens the phone's code plug and saves it back the same way, so Radio reads it at once. Older firmware does not show it.
+
 ## Versions
 
 - **`version` at the top** covers the top level. **Each mode's `version`** covers that section only. Each version has a schema file named after it: `codeplug-N.json`, `MODE-N.json`.
