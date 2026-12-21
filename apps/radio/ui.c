@@ -459,19 +459,12 @@ static void read_items(const char *m, const char *e)
                 if (!keep_sel) U.sel = U.nrows - 1;
             }
         } else if (!strcmp(src, "zones")) {
-            /* a zone: its name, how many channels, of which modes */
+            /* a zone: its name and how many channels */
             r->value = (int)jr_int_or(v, e, "index", -1);
             jr_str(v, e, "name", r->title, sizeof r->title);
-            int n = (int)jr_int_or(v, e, "count", 0), nm = 0;
-            char m1[16] = "", m2[16] = "";
-            for (const char *x = t48_json_first(t48_json_get(v, e, "modes"), e); x; x = t48_json_next(x, e), nm++) {
-                if (nm == 0) t48_json_str(x, e, m1, sizeof m1);
-                if (nm == 1) t48_json_str(x, e, m2, sizeof m2);
-            }
+            int n = (int)jr_int_or(v, e, "count", 0);
             if (!n) snprintf(r->sub, sizeof r->sub, "No channels");
-            else if (nm == 1) snprintf(r->sub, sizeof r->sub, "%d %s channel%s", n, mode_word(m1), n == 1 ? "" : "s");
-            else if (nm == 2) snprintf(r->sub, sizeof r->sub, "%d channels, %s and %s", n, mode_word(m1), mode_word(m2));
-            else snprintf(r->sub, sizeof r->sub, "%d channels, %d modes", n, nm);
+            else snprintf(r->sub, sizeof r->sub, "%d channel%s", n, n == 1 ? "" : "s");
             if (jr_bool_or(v, e, "active", 0)) { snprintf(r->right, sizeof r->right, "Now"); r->lamp = T48_UI_GO; if (!keep_sel) U.sel = U.nrows - 1; }
         } else if (!strcmp(src, "memories")) {
             r->value = (int)jr_int_or(v, e, "number", 0);
