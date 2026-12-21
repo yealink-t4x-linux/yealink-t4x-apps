@@ -43,7 +43,7 @@ wait 500
 shot build/t48-lastheard.png
 key x
 # servers: the wrong password is refused, and not tried again
-touch 400 92
+key right
 wait 500
 shot build/t48-servers.png
 key down

@@ -829,27 +829,37 @@ static void draw_main_idle(void)
     header(word, what, t->head, t->on_head, t->on_head_dim, !strcmp(U.link, "up") ? T48_UI_GO : T48_UI_LIT, 0);
     int hh = t48_ui_head_h();
 
-    /* the server */
+    /* the server: only when it is not linked and something is wrong (it is in the Menu, too); the
+     * header says Connecting while it is merely on its way, and EchoLink waiting for calls is fine */
     int y = hh + (big ? 16 : 6), rh = big ? 56 : 32;
-    t48_ui_ink ink;
-    t48_ui_row(s, big ? 24 : 6, y, s->w - (big ? 48 : 12), rh, !big, &ink);
     const t48_font *fs = F(T48_FACE_SMALL, T48_FACE_SMALL), *fb = F(T48_FACE_BOLD, T48_FACE_BOLD);
-    int x = t48_text(s, m + (big ? 18 : 6), y + (rh - fs->height) / 2, fs, ink.dim, "Server");
-    t48_text_fit(s, x + (big ? 34 : 10), y + (rh - fb->height) / 2, s->w / 2, fb, ink.text, U.server_name);
-    int tw = row_tag_width(lw);
-    row_tag(s->w - m - (big ? 44 : 22) - tw, y, rh, lw, lamp, ink.text);
-    t48_ui_chevron(s, s->w - m - (big ? 22 : 12), y + rh / 2, big ? 7 : 5, 1, 2, ink.text);
-    hit(24, y, s->w - 48, rh, A_SERVERS);
+    int show_server = U.selected && strcmp(U.link, "up") && strcmp(U.link_code, "echolink.listening") &&
+                      (strcmp(U.link, "connecting") || U.link_code[0]);
+    if (show_server) {
+        t48_ui_ink ink;
+        t48_ui_row(s, big ? 24 : 6, y, s->w - (big ? 48 : 12), rh, !big, &ink);
+        int x = t48_text(s, m + (big ? 18 : 6), y + (rh - fs->height) / 2, fs, ink.dim, "Server");
+        t48_text_fit(s, x + (big ? 34 : 10), y + (rh - fb->height) / 2, s->w / 2, fb, ink.text, U.server_name);
+        int tw = row_tag_width(lw);
+        row_tag(s->w - m - (big ? 44 : 22) - tw, y, rh, lw, lamp, ink.text);
+        t48_ui_chevron(s, s->w - m - (big ? 22 : 12), y + rh / 2, big ? 7 : 5, 1, 2, ink.text);
+        hit(24, y, s->w - 48, rh, A_SERVERS);
+        y += rh + (big ? 16 : 8);
+    }
 
-    /* the memory */
-    y += rh + (big ? 16 : 8);
+    /* the channel: its number, small, and the zone */
     char b[96];
     if (big) {
         char z[48];
         zone_words(z, sizeof z);
-        if (U.has_memory) snprintf(b, sizeof b, "Channel %d%s%s", U.mem_number, U.modified ? ", changed" : "", z);
-        else snprintf(b, sizeof b, "No channel%s", z);
-        t48_text_fit(s, m, y, s->w - 2 * m, fs, t->dim, b);
+        int x = m;
+        if (U.has_memory) { snprintf(b, sizeof b, "%03d", U.mem_number); x = t48_text(s, m, y, fs, t->faint, b) + 4; }
+        /* after it: changed, and the zone; the zone alone when nothing else */
+        const char *zn = z[0] ? z + 5 : "";   /* zone_words: "  -  Name" */
+        if (!U.has_memory) snprintf(b, sizeof b, "No channel%s", z);
+        else if (U.modified) snprintf(b, sizeof b, "changed%s", z);
+        else snprintf(b, sizeof b, "%s", zn);
+        t48_text_fit(s, x + 8, y, s->w - m - x - 8, fs, t->dim, b);
         if (U.zones) hit(m, y - 4, s->w - 2 * m, fs->height + 8, A_ZONES);   /* the zone: touched, the Zones list */
         y += fs->height + 4;
         t48_text_fit(s, m, y, s->w / 2, &t48_font_big, t->text, U.contact_name[0] && U.modified ? U.contact_name : U.has_memory ? U.mem_name : U.contact_name);
@@ -860,11 +870,11 @@ static void draw_main_idle(void)
         else snprintf(b, sizeof b, "%s %u  -  Slot %d", !strcmp(U.kind, "private") ? "Private call" : "Talkgroup", U.dmr_id, U.slot);
         t48_text(s, m, y + t48_font_big.height + 6, F(T48_FACE_NORMAL, T48_FACE_SMALL), t->dim, b);
     } else {
-        if (m17()) snprintf(b, sizeof b, "Channel %d%s  -  To %s  -  Module %s", U.mem_number, U.modified ? "*" : "", U.callsign, U.module);
-        else if (node_mode()) snprintf(b, sizeof b, "Channel %d%s  -  Node %s", U.mem_number, U.modified ? "*" : "", U.callsign);
-        else if (ysf()) { char l[32]; ysf_line(l, sizeof l); snprintf(b, sizeof b, "Channel %d%s  -  %s", U.mem_number, U.modified ? "*" : "", l); }
-        else if (ds()) snprintf(b, sizeof b, "Channel %d%s  -  To %s  -  Module %s", U.mem_number, U.modified ? "*" : "", U.callsign, U.module);
-        else snprintf(b, sizeof b, "Channel %d%s  -  %s %u  -  Slot %d", U.mem_number, U.modified ? "*" : "", !strcmp(U.kind, "private") ? "Private" : "TG",
+        if (m17()) snprintf(b, sizeof b, "%03d%s  -  To %s  -  Module %s", U.mem_number, U.modified ? "*" : "", U.callsign, U.module);
+        else if (node_mode()) snprintf(b, sizeof b, "%03d%s  -  Node %s", U.mem_number, U.modified ? "*" : "", U.callsign);
+        else if (ysf()) { char l[32]; ysf_line(l, sizeof l); snprintf(b, sizeof b, "%03d%s  -  %s", U.mem_number, U.modified ? "*" : "", l); }
+        else if (ds()) snprintf(b, sizeof b, "%03d%s  -  To %s  -  Module %s", U.mem_number, U.modified ? "*" : "", U.callsign, U.module);
+        else snprintf(b, sizeof b, "%03d%s  -  %s %u  -  Slot %d", U.mem_number, U.modified ? "*" : "", !strcmp(U.kind, "private") ? "Private" : "TG",
                  U.dmr_id, U.slot);
         if (U.zone[0]) { char zb[sizeof b]; snprintf(zb, sizeof zb, "%s  -  %s", U.zone, b); snprintf(b, sizeof b, "%s", zb); }
         t48_text_fit(s, m, y, s->w - 2 * m, fs, t->dim, b);
@@ -880,17 +890,15 @@ static void draw_main_idle(void)
         int w2 = t48_ui_tag_width(word2);
         t48_ui_tag(s, s->w - m - w2, ty, word2, T48_UI_LIT);
         if (big) t48_text_right(s, s->w - m, ty + t48_ui_tag_h() + 2, fs, t->dim, why);
-    } else if (U.selected) {
-        const char *hint = "Hold Mute to talk";
-        if (big) t48_text_right(s, s->w - m, ty + 8, fs, t->dim, hint);
     }
 
-    /* last heard */
+    /* last heard: a row more where the server is not shown */
     y = big ? 256 : 136;
+    if (!show_server) y -= rh + (big ? 16 : 8);
     t48_fill(s, m, y, s->w - 2 * m, 1, t->line);
     y += big ? 10 : 6;
     if (big) { t48_text(s, m, y, fs, t->dim, "Last heard"); y += fs->height + 8; }
-    int shown = 0, lh = big ? 32 : 24, max = big ? 2 : 2;
+    int shown = 0, lh = big ? 32 : 24, max = show_server ? 2 : 3;
     for (int i = 0; i < U.ncalls && shown < max; i++) {
         struct call *k = &U.calls[i];
         const t48_font *fn = F(T48_FACE_NORMAL, T48_FACE_SMALL);
@@ -1083,7 +1091,7 @@ static void draw_main_sdr(void)
         y += rh + 10;
         char z[48];
         zone_words(z, sizeof z);
-        if (U.has_memory) snprintf(b, sizeof b, "Channel %d%s  -  %s%s", U.mem_number, U.modified ? ", changed" : "", U.mem_name, z);
+        if (U.has_memory) snprintf(b, sizeof b, "%03d%s  -  %s%s", U.mem_number, U.modified ? ", changed" : "", U.mem_name, z);
         else snprintf(b, sizeof b, "No channel%s", z);
         t48_text_fit(s, m, y, s->w - 2 * m, fs, t->dim, b);
         if (U.zones) hit(m, y - 4, s->w - 2 * m, fs->height + 8, A_ZONES);
@@ -1101,7 +1109,7 @@ static void draw_main_sdr(void)
         static const int A[] = {A_MEMORY, A_MODE, A_TALKGROUP, A_WATERFALL, A_MENU};
         buttons(L, A, 5);
     } else {
-        if (U.has_memory) snprintf(b, sizeof b, "Channel %d%s  -  %s", U.mem_number, U.modified ? "*" : "", U.mem_name);
+        if (U.has_memory) snprintf(b, sizeof b, "%03d%s  -  %s", U.mem_number, U.modified ? "*" : "", U.mem_name);
         else snprintf(b, sizeof b, "%s", U.server_name);
         t48_text_fit(s, m, y, s->w - 2 * m, fs, t->dim, b);
         y += fs->height;

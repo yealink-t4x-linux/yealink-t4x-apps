@@ -63,7 +63,7 @@ run $YSF kick
 waitlog radio: link connecting: link_lost
 waitlog radio: link up
 # a reflector that never answers: shown as such, then back to ours
-touch 400 92
+key right
 wait 500
 key down
 key ok

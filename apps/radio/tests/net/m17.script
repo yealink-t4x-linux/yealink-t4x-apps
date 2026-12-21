@@ -58,7 +58,7 @@ key ok
 wait 500
 shot build/t48-m17-memories.png
 key x
-touch 400 92
+key right
 wait 500
 shot build/t48-m17-servers.png
 key x
