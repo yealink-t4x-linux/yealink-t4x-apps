@@ -66,6 +66,8 @@ int down2(struct down2 *d, const int16_t *in, int n, int16_t *out)
 
 static int16_t fifo[FIFO];
 static int fifo_n, playing, sound_ok = -1, gain = 512;
+static unsigned holes;            /* ran out, then more came: counted for the receive stats */
+static int dried;                /* ran out since the last push */
 static struct up2 up;
 
 /* above about -6 dBFS, squeeze rather than clip: past 16384 each step counts a quarter */
@@ -106,6 +108,7 @@ void play_volume(int v)
 void play_push(const int16_t *pcm, int n)
 {
     int16_t o[512];
+    if (dried && n > 0) { holes++; dried = 0; }
     while (n > 0) {
         int k = n > 256 ? 256 : n;
         up2(&up, pcm, k, o);
@@ -126,10 +129,13 @@ void play_tick(void)
         memmove(fifo, fifo + k, (size_t)(fifo_n - k) * sizeof fifo[0]);
         fifo_n -= k;
     }
-    if (playing && fifo_n == 0 && t48_sound_queued() == 0) playing = 0;
+    if (playing && fifo_n == 0 && t48_sound_queued() == 0) { playing = 0; dried = 1; }
 }
 
-void play_flush(void) { fifo_n = 0; playing = 0; up2_init(&up); }
+unsigned play_holes(void) { return holes; }
+void play_hole_reset(void) { dried = 0; }
+
+void play_flush(void) { fifo_n = 0; playing = 0; dried = 0; up2_init(&up); }
 int play_active(void) { return fifo_n > 0 || (sound_ok && t48_sound_queued() > 0); }
 
 /* ---------- capture ---------- */

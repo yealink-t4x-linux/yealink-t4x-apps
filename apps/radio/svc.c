@@ -195,6 +195,13 @@ static struct {
         int can, to_me, audio;
         uint16_t fn;
     } rx;
+    /* how a call arrived, logged when it ends: packets, sequence numbers missing (DMR), the gaps between packets,
+     * and the holes heard: the sound ran out and more came after */
+    struct {
+        unsigned packets, missing, late, holes0;
+        long long worst_us;
+        int have_seq; uint8_t seq;
+    } rxs;
     int next_call_id;
     char recent[RECENT][1024];
     int nrecent;
@@ -1635,10 +1642,31 @@ static void on_link(void *ctx, enum net_link link, const char *code, const char 
     S.status_dirty = S.form_dirty = 1;
 }
 
+static void rxs_start(void)
+{
+    memset(&S.rxs, 0, sizeof S.rxs);
+    play_hole_reset();
+    S.rxs.holes0 = play_holes();
+}
+
+/* a packet of the call: the gap since the one before */
+static void rx_arrival(long long now)
+{
+    if (S.rxs.packets) {
+        long long gap = now - S.rx.last;
+        if (gap > S.rxs.worst_us) S.rxs.worst_us = gap;
+        if (gap > 150000) S.rxs.late++;   /* past a YSF packet's 100 ms and a DMR burst's 60, with room */
+    }
+    S.rxs.packets++;
+    S.rx.last = now;
+}
+
 static void rx_end(void)
 {
     if (!S.rx.active) return;
     send_call("end");
+    logf_("call %d stats: %u packets, %u missing, worst gap %lld ms, %u gaps over 150 ms, %u holes in the sound", S.rx.id,
+          S.rxs.packets, S.rxs.missing, S.rxs.worst_us / 1000, S.rxs.late, play_holes() - S.rxs.holes0);
     if (!is_dmr()) logf_("call %d ended: %s to %s, %lld ms", S.rx.id, S.rx.src_call, S.rx.dst_call, (S.rx.last - S.rx.start) / 1000);
     else logf_("call %d ended: %u to %u, %lld ms", S.rx.id, S.rx.src, S.rx.dst, (S.rx.last - S.rx.start) / 1000);
     S.rx.active = 0;
@@ -1662,13 +1690,19 @@ static void on_dmrd(void *ctx, const struct hb_dmrd *d)
         S.rx.id = ++S.next_call_id;
         S.rx.stream = d->stream;
         S.rx.src = d->src; S.rx.dst = d->dst; S.rx.slot = d->slot; S.rx.priv = d->priv;
-        S.rx.start = S.rx.last = now;
+        S.rx.start = S.rx.last = now; rxs_start();
         play_flush();
         send_call("start");
         logf_("call %d: %u to %s%u slot %d", S.rx.id, d->src, d->priv ? "private " : "TG ", d->dst, d->slot);
         S.status_dirty = 1;
     }
-    S.rx.last = now;
+    if (S.rxs.have_seq) {
+        uint8_t skip = (uint8_t)(d->seq - S.rxs.seq - 1);
+        if (skip && skip < 128) S.rxs.missing += skip;   /* a big step back is a repeat or a reorder, not a loss */
+    }
+    S.rxs.have_seq = 1;
+    S.rxs.seq = d->seq;
+    rx_arrival(now);
     if (term) { rx_end(); return; }
     if (d->ftype == HB_FT_VOICE || d->ftype == HB_FT_VOICE_SYNC) {
         uint8_t a[3][DMR_AMBE];
@@ -1703,13 +1737,13 @@ static void on_ysf_packet(void *ctx, const struct ysf_packet *k)
         snprintf(S.rx.via, sizeof S.rx.via, "%s", k->gateway);
         S.rx.can = fich ? f.sq : 0;
         S.rx.dt = fich ? f.dt : YSF_DT_VD2;
-        S.rx.start = S.rx.last = now;
+        S.rx.start = S.rx.last = now; rxs_start();
         play_flush();
         send_call("start");
         logf_("call %d: %s to %s via %s, YSF", S.rx.id, S.rx.src_call, S.rx.dst_call, S.rx.via);
         S.status_dirty = 1;
     }
-    S.rx.last = now;
+    rx_arrival(now);
     if (term) { rx_end(); return; }
     if (!fich || f.fi != YSF_FI_COMM) return;
     if (f.dt != S.rx.dt) { S.rx.dt = f.dt; send_call("update"); }
@@ -1755,7 +1789,7 @@ static void ds_call_start(const struct ds_frame *f, long long now)
     S.rx.stream = f->stream;
     if (f->is_header) ds_names(f);
     else { snprintf(S.rx.src_call, sizeof S.rx.src_call, "?"); snprintf(S.rx.dst_call, sizeof S.rx.dst_call, "CQCQCQ"); }
-    S.rx.start = S.rx.last = now;
+    S.rx.start = S.rx.last = now; rxs_start();
     play_flush();
     send_call("start");
     logf_("call %d: %s to %s via %s, D-STAR", S.rx.id, S.rx.src_call, S.rx.dst_call, S.rx.via[0] ? S.rx.via : "?");
@@ -1778,7 +1812,7 @@ static void on_ds_frame(void *ctx, const struct ds_frame *f)
         ds_names(f);   /* a header after all: the caller named */
         send_call("update");
     }
-    S.rx.last = now;
+    rx_arrival(now);
     if (!f->voice) return;   /* DExtra's header alone */
     if (f->last) { rx_end(); return; }
     if (f->text[0] && S.ds_text.parts != 15) {   /* DCS carries the message whole in each packet */
@@ -1815,14 +1849,14 @@ static void on_m17_stream(void *ctx, const struct m17_stream *m)
         /* Codec2 3200 without encryption is what can be played; anything else is shown */
         S.rx.audio = (m->type & M17_TYPE_DATA_MASK) == M17_TYPE_VOICE && !(m->type & M17_TYPE_ENC_MASK);
         S.rx.fn = 0xFFFF;
-        S.rx.start = S.rx.last = now;
+        S.rx.start = S.rx.last = now; rxs_start();
         play_flush();
         vmod_reset(&S.vm);   /* a fresh decoder for each call */
         send_call("start");
         logf_("call %d: %s to %s, CAN %d", S.rx.id, S.rx.src_call, S.rx.dst_call, S.rx.can);
         S.status_dirty = 1;
     }
-    S.rx.last = now;
+    rx_arrival(now);
     uint16_t fn = m->fn & ~M17_FN_LAST;
     if (fn != S.rx.fn && S.rx.audio) {   /* a frame sent twice is played once; the speech comes back from the module */
         voc_decode(m->payload);
@@ -1846,7 +1880,7 @@ static void on_el_audio(void *ctx, const uint8_t gsm[EL_FRAMES][EL_GSM_BYTES])
         snprintf(S.rx.dst_call, sizeof S.rx.dst_call, "%s", S.cp.callsign);
         S.rx.to_me = 1;
         S.rx.audio = 1;
-        S.rx.start = S.rx.last = now;
+        S.rx.start = S.rx.last = now; rxs_start();
         play_flush();
         if (S.gsm_dec) gsm_destroy(S.gsm_dec);   /* a fresh decoder for each call */
         S.gsm_dec = gsm_create();
@@ -1854,7 +1888,7 @@ static void on_el_audio(void *ctx, const uint8_t gsm[EL_FRAMES][EL_GSM_BYTES])
         logf_("call %d: %s", S.rx.id, S.rx.src_call);
         S.status_dirty = 1;
     }
-    S.rx.last = now;
+    rx_arrival(now);
     for (int i = 0; i < EL_FRAMES && S.gsm_dec; i++) {
         gsm_signal pcm[EL_SAMPLES];
         if (gsm_decode(S.gsm_dec, (gsm_byte *)gsm[i], pcm) < 0) memset(pcm, 0, sizeof pcm);   /* not a GSM frame: silence */
@@ -1876,13 +1910,13 @@ static void on_as_audio(void *ctx, const int16_t *pcm, int n)
         snprintf(S.rx.dst_call, sizeof S.rx.dst_call, "%s", S.cp.callsign);
         S.rx.to_me = 1;
         S.rx.audio = 1;
-        S.rx.start = S.rx.last = now;
+        S.rx.start = S.rx.last = now; rxs_start();
         play_flush();
         send_call("start");
         logf_("call %d: node %s", S.rx.id, S.rx.src_call);
         S.status_dirty = 1;
     }
-    S.rx.last = now;
+    rx_arrival(now);
     play_push(pcm, n);
 }
 
@@ -1966,7 +2000,7 @@ static void on_rf_cos(void *ctx, int on)
     memset(&S.rx, 0, sizeof S.rx);
     S.rx.active = 1;
     S.rx.id = ++S.next_call_id;
-    S.rx.start = S.rx.last = now;
+    S.rx.start = S.rx.last = now; rxs_start();
     S.rx.audio = 1;
     rf_call_fill();
     play_flush();
@@ -1979,7 +2013,7 @@ static void on_rf_pcm(void *ctx, const int16_t *pcm, int n)
 {
     (void)ctx;
     if (!S.rx.active || S.paused || S.ptt == P_KEYING || S.ptt == P_TX) return;
-    S.rx.last = now_us();
+    rx_arrival(now_us());
     play_push(pcm, n);
 }
 

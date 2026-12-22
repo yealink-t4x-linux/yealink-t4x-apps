@@ -1,7 +1,7 @@
 {
   "id": "radio",
   "name": "Radio",
-  "version": "0.18.7",
+  "version": "0.18.8",
   "description": "A radio control head: DMR over IP to a DMR master, YSF and D-STAR to reflectors, with a DVstick or AMBEserver vocoder, EchoLink, with GSM in software, AllStarLink as an app, an SDR receiver, and a RadioFoundry radio (a DM-32UV on its cable) as its control head. M17 over IP with the Codec2 module. Mute is PTT",
   "api": 12,
   "exec": "radio",
