@@ -27,6 +27,7 @@ int play_active(void);              /* something is queued or playing */
 unsigned play_holes(void);          /* times the sound ran out and more came after: a hole heard, since the start */
 void play_hole_reset(void);         /* what ran out before this is not a hole: a new call */
 void play_hole_report(char *out, int n, unsigned *sound_dry);   /* where this call's holes were; the phone's dry count */
+int play_rate(void);                /* samples a second the phone took in this call (16000 if its clock is true), 0: too short */
 void play_prime(int ms);            /* sound held back before playing starts (120 ms until set); each hole adds 60 */
 void play_volume(int v);            /* 0 to 15, the app's own volume; main thread only */
 

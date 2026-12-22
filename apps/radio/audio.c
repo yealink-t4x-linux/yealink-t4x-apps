@@ -74,6 +74,10 @@ static int dried;                /* ran out since the last push */
 static long long hole_base, hole_at[4];   /* when the call began, and its first holes */
 static int nhole_at;
 static unsigned sound_dry0;      /* the phone's own count of its queue running dry, at the call's start */
+/* the rate the phone plays at, measured: what it has taken from the queue since the call's sound started, over the
+ * time, up to the first hole (while it plays silence it takes nothing) */
+static long long rate_t0, rate_t1, rate_put, rate_taken1;
+static int rate_done;
 static struct up2 up;
 
 /* above about -6 dBFS, squeeze rather than clip: past 16384 each step counts a quarter */
@@ -136,10 +140,15 @@ void play_tick(void)
     if (!playing && fifo_n >= prime) playing = 1;
     if (playing && fifo_n > 0) {
         int k = t48_sound_put(fifo, fifo_n);
+        if (k > 0 && !rate_t0) rate_t0 = t48_now_us();
+        rate_put += k;
         memmove(fifo, fifo + k, (size_t)(fifo_n - k) * sizeof fifo[0]);
         fifo_n -= k;
     }
-    if (playing && fifo_n == 0 && t48_sound_queued() == 0) { playing = 0; dried = 1; }
+    if (playing && fifo_n == 0 && t48_sound_queued() == 0) {
+        playing = 0; dried = 1;
+        if (rate_t0 && !rate_done) { rate_done = 1; rate_t1 = t48_now_us(); rate_taken1 = rate_put; }
+    }
 }
 
 unsigned play_holes(void) { return holes; }
@@ -150,6 +159,17 @@ void play_hole_reset(void)
     nhole_at = 0;
     hole_base = t48_now_us();
     sound_dry0 = sound_ok ? t48_sound_dry() : 0;
+    rate_t0 = rate_t1 = rate_put = rate_taken1 = 0;
+    rate_done = 0;
+}
+
+/* samples a second the phone took, over the call so far (to its first hole): 0 if too short to say */
+int play_rate(void)
+{
+    long long t1 = rate_done ? rate_t1 : t48_now_us();
+    long long taken = rate_done ? rate_taken1 : rate_put - (sound_ok ? t48_sound_queued() : 0);
+    if (!rate_t0 || t1 - rate_t0 < 3000000) return 0;
+    return (int)(taken * 1000000 / (t1 - rate_t0));
 }
 
 /* where the holes since play_hole_reset() were, as text ("4.1 s, 9.0 s"), and how often the phone's own sound ran
