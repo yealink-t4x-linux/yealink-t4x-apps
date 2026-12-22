@@ -73,6 +73,7 @@ static struct {
 static struct client clients[MAXC];
 static int fd, ctl, muted, parrot = 1;
 static unsigned long rx_pkts, tx_pkts;
+static long pace_us = 100000;   /* between frames played: 100 ms is real time; a sender may be off it ("pace US") */
 static char last_check[400] = "none";
 
 static long long now_us(void)
@@ -288,7 +289,7 @@ static void play_tick(long long now)
             to(&c->addr, out.pkts[out.at], YSF_NET_LEN);
         }
         out.at++;
-        out.next += 100000;
+        out.next += pace_us;
         if (out.at >= out.n) { out.active = 0; say("played %d frames", out.n); }
     }
 }
@@ -339,6 +340,10 @@ static void command(char *cmd, char *reply, size_t rn)
     } else if (!strcmp(argv[0], "parrot") && argc == 2) {
         parrot = !strcmp(argv[1], "on");
         snprintf(reply, rn, "parrot %s", parrot ? "on" : "off");
+    } else if (!strcmp(argv[0], "pace") && argc == 2) {
+        pace_us = atol(argv[1]);
+        if (pace_us < 50000 || pace_us > 200000) pace_us = 100000;
+        snprintf(reply, rn, "pace %ld us", pace_us);
     } else if (!strcmp(argv[0], "mute") && argc == 2) {
         muted = !strcmp(argv[1], "on");
         snprintf(reply, rn, "mute %s", muted ? "on" : "off");

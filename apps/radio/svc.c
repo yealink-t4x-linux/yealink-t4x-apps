@@ -1363,6 +1363,10 @@ static void sdr_connect(struct cp_server *s)
     sdr_state_set(&S.sdr_st, 1, 0, 0, 0, 0, "Connecting", "");
     S.sdr_up = -1;
     logf_("connecting to %s (%s), %s", s->name, a.url, svc ? svc->label : "?");
+    /* a steady stream, not calls: what the last call left held back (240 ms or more) would only add delay to tuning */
+    play_flush();
+    play_prime(120);
+    play_hole_reset();
     S.sdr = sdr_start(svc, &a, s->password, &p, S.sp, &sink, &S.sdr_st);
     S.sdr_retry_at = 0;
 }

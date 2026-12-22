@@ -84,6 +84,7 @@ static struct {
 static struct client clients[MAXC];
 static int fdx, fdd, ctl, refuse, muted;
 static unsigned long rx_pkts, tx_pkts, crc_bad_total;
+static long pace_us = 20000;   /* between frames played: 20 ms is real time; a sender may be off it ("pace US") */
 static char last_check[500] = "none";
 
 static long long now_us(void)
@@ -301,7 +302,7 @@ static void play_tick(long long now)
             }
         }
         out.at++;
-        if (voice) out.next += 20000;   /* a header goes with the first frame */
+        if (voice) out.next += pace_us;   /* a header goes with the first frame */
         if (out.at >= out.n) { out.active = 0; say("played %d packets", out.n); }
     }
 }
@@ -390,6 +391,10 @@ static void command(char *cmd, char *reply, size_t rn)
     } else if (!strcmp(argv[0], "refuse") && argc == 2) {
         refuse = !strcmp(argv[1], "on");
         snprintf(reply, rn, "refuse %s", refuse ? "on" : "off");
+    } else if (!strcmp(argv[0], "pace") && argc == 2) {
+        pace_us = atol(argv[1]);
+        if (pace_us < 10000 || pace_us > 40000) pace_us = 20000;
+        snprintf(reply, rn, "pace %ld us", pace_us);
     } else if (!strcmp(argv[0], "mute") && argc == 2) {
         muted = !strcmp(argv[1], "on");
         snprintf(reply, rn, "mute %s", muted ? "on" : "off");

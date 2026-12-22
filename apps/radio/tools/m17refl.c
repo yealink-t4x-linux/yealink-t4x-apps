@@ -83,6 +83,7 @@ static struct instream in;
 static struct outstream out;
 static int fd, ctl, refuse, muted;
 static unsigned long rx_pkts, tx_pkts, crc_bad_total;
+static long pace_us = 40000;   /* between frames played: 40 ms is real time; a sender may be off it ("pace US") */
 static char last_check[320] = "none";
 static uint8_t me[6];
 
@@ -296,7 +297,7 @@ static void play_tick(long long now)
             to(&c->addr, out.pkts[out.at], M17_PKT_LEN);
         }
         out.at++;
-        out.next += 40000;
+        out.next += pace_us;
         if (out.at >= out.n) { out.active = 0; say("played %d packets", out.n); }
     }
 }
@@ -353,6 +354,10 @@ static void command(char *cmd, char *reply, size_t rn)
     } else if (!strcmp(argv[0], "refuse") && argc == 2) {
         refuse = !strcmp(argv[1], "on");
         snprintf(reply, rn, "refuse %s", refuse ? "on" : "off");
+    } else if (!strcmp(argv[0], "pace") && argc == 2) {
+        pace_us = atol(argv[1]);
+        if (pace_us < 20000 || pace_us > 80000) pace_us = 40000;
+        snprintf(reply, rn, "pace %ld us", pace_us);
     } else if (!strcmp(argv[0], "mute") && argc == 2) {
         muted = !strcmp(argv[1], "on");
         snprintf(reply, rn, "mute %s", muted ? "on" : "off");

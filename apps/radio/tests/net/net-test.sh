@@ -43,21 +43,17 @@ ASBIN=$(pwd)/$O/host/tools/asnode
 YSFBIN=$(pwd)/$O/host/tools/ysfrefl
 DSBIN=$(pwd)/$O/host/tools/dsrefl
 RFBIN=$(pwd)/$O/host/tools/rfradio
-PORT=$((40000 + $$ % 10000)) CTL=$((50000 + $$ % 10000))
-M17PORT=$((30000 + $$ % 10000)) M17CTL=$((20000 + $$ % 10000))
-ELDIR=$((10000 + $$ % 5000)) ELPORT=$((15000 + $$ % 5000 * 2)) ELRTP=$((25000 + $$ % 2500 * 2)) ELCTL=$((60000 + $$ % 5000))
-ELPX=$((30000 + $$ % 2500 * 4))
-ASPORT=$((41000 + $$ % 3000)) ASAPI=$((44000 + $$ % 3000)) ASCTL=$((47000 + $$ % 3000))
-# YSF and the AMBEserver from 5000 to 9499, which nothing above uses
-YSFPORT=$((5000 + $$ % 1500)) YSFCTL=$((6500 + $$ % 1500)) AMBEPORT=$((8000 + $$ % 1500))
-# D-STAR from 1100 to 4999
-DSXPORT=$((1100 + $$ % 1300)) DSDPORT=$((2400 + $$ % 1300)) DSCTL=$((3700 + $$ % 1300))
-# the RadioFoundry radio's commands from 9950 to 9999
-RFCTL=$((9950 + $$ % 50))
-# the SDR receiver from 9500 to 9949
-SDRPORT=$((9500 + $$ % 450))
-# the DMR ID lookup's stand-in from 65000 to 65499
-IDPORT=$((65000 + $$ % 500))
+# Every port from one number, each in a block of its own so that no two can meet, whatever the process id: N from
+# 0 to 999, a block of 1000 for each (2000 for EchoLink's even pairs, 4000 for its proxy's four), all below Linux's
+# ephemeral ports (32768 up), and clear of 18080, where the UberSDR stub's list points (../ubersdr/tests/stub.py)
+N=$(($$ % 1000))
+DSXPORT=$((2000 + N)) DSDPORT=$((3000 + N)) DSCTL=$((4000 + N))
+YSFPORT=$((5000 + N)) YSFCTL=$((6000 + N)) AMBEPORT=$((7000 + N))
+SDRPORT=$((8000 + N)) RFCTL=$((9000 + N))
+ELDIR=$((10000 + N)) ELCTL=$((11000 + N)) ELPORT=$((12000 + N * 2)) ELRTP=$((14000 + N * 2))
+PORT=$((20000 + N)) CTL=$((21000 + N)) M17PORT=$((22000 + N)) M17CTL=$((23000 + N))
+ASPORT=$((24000 + N)) ASAPI=$((25000 + N)) ASCTL=$((26000 + N))
+IDPORT=$((27000 + N)) ELPX=$((28000 + N * 4))
 export MASTER="$MASTERBIN ctl -c $CTL"
 export M17="$M17BIN ctl -c $M17CTL"
 export SPEECH=$(pwd)/$O/codec2-1.2.0/raw/hts1a.raw

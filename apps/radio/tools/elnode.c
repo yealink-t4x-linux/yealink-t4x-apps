@@ -62,6 +62,7 @@ static int station_port, dport, nport;
 static char logins[MAXLOGINS][16];
 static int nlogins;
 static unsigned long rx_pkts, tx_pkts;
+static long pace_us = 80000;   /* between frames played: 80 ms is real time; a sender may be off it ("pace US") */
 static char last_check[320] = "none";
 static uint32_t my_ssrc;
 static uint16_t my_seq;
@@ -445,7 +446,7 @@ static void play_tick(long long now)
             el_audio_pack(p, my_seq++, my_ssrc, (const uint8_t (*)[EL_GSM_BYTES])out.pkts[out.at]);
             to(rtp, &st.rtp, p, EL_AUDIO_LEN);
         }
-        out.next += 80000;
+        out.next += pace_us;
         if (++out.at >= out.n) { out.active = 0; say("played %d packets", out.n); }
     }
 }
@@ -462,6 +463,7 @@ static void command(char *cmd, char *reply, size_t rn)
     argc = !cmd[0] ? 0 : argv[1] && argv[1][0] ? 2 : 1;
     if (!argc) { snprintf(reply, rn, "no command"); return; }
     if (!strcmp(argv[0], "mute") && argc > 1) { muted = !strcmp(argv[1], "on"); snprintf(reply, rn, "mute %s", muted ? "on" : "off"); }
+    else if (!strcmp(argv[0], "pace") && argc > 1) { pace_us = atol(argv[1]); if (pace_us < 40000 || pace_us > 160000) pace_us = 80000; snprintf(reply, rn, "pace %ld us", pace_us); }
     else if (!strcmp(argv[0], "offline") && argc > 1) { offline = !strcmp(argv[1], "on"); snprintf(reply, rn, "offline %s", offline ? "on" : "off"); }
     else if (!strcmp(argv[0], "connect")) {
         /* the node calls the station: SDES to its RTCP port, information to its RTP port */

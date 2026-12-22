@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# codeplug: ysf
+# T48S, YSF: a sender whose clock is off real time, as drift.script does for DMR. A call 1.7% slow would run the
+# held-back sound out (340 ms short over 20 s); stretched, it plays through with no hole. One 1.7% fast is squeezed.
+waitframe 5000
+expect app
+waitlog radio: link up
+wait 2000
+run $YSF pace 101700
+run $YSF call N0TST 20
+waitlog radio: call 1:
+wait 21000
+waitlog radio: call 1 ended
+run sh -c "grep 'call 1 stats' build/sim.log | grep -q ', 0 holes in the sound'"
+run sh -c "grep 'call 1 stats' build/sim.log | grep -q 'stretched +'"
+run $YSF pace 98300
+run $YSF call N0TST 20
+waitlog radio: call 2:
+wait 21000
+waitlog radio: call 2 ended
+run sh -c "grep 'call 2 stats' build/sim.log | grep -q ', 0 holes in the sound'"
+run sh -c "grep 'call 2 stats' build/sim.log | grep -q 'stretched -'"
+run $YSF pace 100000

@@ -48,6 +48,7 @@ static char tokens[8][65];
 static int ntokens;
 static char last_check[300] = "none";
 static unsigned long rx_frames, tx_frames;
+static long pace_us = 20000;   /* between frames played: 20 ms is real time; a sender may be off it ("pace US") */
 
 /* the call */
 static struct {
@@ -343,7 +344,7 @@ static void play_tick(long long now)
             memcpy(f + 4, out.f[out.at], 160);
             to_station(f, 164);
         }
-        out.next += 20000;
+        out.next += pace_us;
         if (++out.at >= out.n) {
             full(4, 13, ts_now(), NULL, 0, 1);   /* RADIO_UNKEY */
             out.active = 0;
@@ -433,6 +434,10 @@ static void command(char *cmd, char *reply, size_t rn)
         call.up = 0;
         say("hung up on %s", call.who);
         snprintf(reply, rn, "hung up");
+    } else if (!strcmp(cmd, "pace") && arg) {
+        pace_us = atol(arg);
+        if (pace_us < 10000 || pace_us > 40000) pace_us = 20000;
+        snprintf(reply, rn, "pace %ld us", pace_us);
     } else if (!strcmp(cmd, "stats")) {
         snprintf(reply, rn, "tokens %d, call %s%s, NEWKEY1 answered %d, rx %lu, tx %lu, last: %s", ntokens, call.up ? "up with " : "none",
                  call.up ? call.who : "", call.newkey_answered, rx_frames, tx_frames, last_check);
