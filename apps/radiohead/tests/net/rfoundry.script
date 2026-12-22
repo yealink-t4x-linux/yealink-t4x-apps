@@ -1,0 +1,188 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# codeplug: rf
+# T48S, a RadioFoundry radio on its cable (the stand-in DM-32UV, tools/rfradio, beside the DVstick):
+# RadioHead finds its port, links (VERSION, then PPP) and shows its channel; channel up and down, a
+# channel by number, the VFO typed with * as its point, the zones, a talkgroup; a call heard; talking,
+# which the radio checks; FM refused by a radio without FM transmit audio, then refused at once; the radio
+# hangs up, RadioHead links to it again, and a radio with FM transmit audio takes FM.
+waitframe 5000
+expect app
+waitlog radiohead: setup Radio Foundry radio
+waitlog radiohead: rfoundry: the radio's cable is open
+waitlog radiohead: rfoundry: DM-32UV test, DMR ID 2345678, at 12.35.202.206
+waitlog radiohead: rfoundry: DMR Local, 438.8000 MHz dmr to 9
+wait 800
+shot build/t48-rf-idle.png
+key down
+waitlog radiohead: rfoundry: DMR UK Wide, 439.4125 MHz dmr to 2350
+key up
+waitlog radiohead: rfoundry: DMR Local, 438.8000 MHz dmr to 9
+key 4
+key hash
+waitlog radiohead: rfoundry: FM Repeater, 145.6500 MHz fm
+key 1
+key hash
+waitlog radiohead: rfoundry: DMR Local
+key 1
+key 4
+key 5
+key star
+key 5
+key 2
+key 5
+key hash
+waitlog radiohead: rfoundry: VFO, 145.5250 MHz dmr to 9
+key right
+waitlog radiohead: rfoundry: Hotspot, 434.0000 MHz dmr to 9990
+key left
+waitlog radiohead: rfoundry: DMR Local, 438.8000 MHz dmr to 9
+# a talkgroup, typed on the talkgroup screen
+key ok
+key 9
+key 1
+key hash
+waitlog radiohead: rfoundry: DMR Local, 438.8000 MHz dmr to 91
+# a call heard: the radio's ADPCM, played
+run $RF call 2345001 91 3 Alice
+waitlog radiohead: call 1: heard on DMR Local
+waitlog radiohead: call 1: Alice to TG 91
+wait 600
+shot build/t48-rf-rx.png
+wait 2500
+waitlog radiohead: call 1 ended
+# talking: the radio checks what it gets
+wait 500
+keydown mute
+waitlog radiohead: TX confirmed
+wait 1500
+shot build/t48-rf-tx.png
+keyup mute
+waitlog radiohead: TX ended
+wait 800
+run sh -c "$RF stats | grep -q 'tx DMR Local on dmr to TG 91: '"
+# one look at the radio during it, to see whether it took the frames: a radio that did answers nothing, and no more
+run sh -c "$RF stats | grep -q 'ignored while transmitting 1'"
+# FM on a radio without FM transmit audio: it refuses the frames and says so; RadioHead unkeys
+key 3
+key hash
+waitlog radiohead: rfoundry: FM Simplex, 145.5000 MHz fm
+wait 300
+keydown mute
+waitlog radiohead: TX confirmed
+waitlog radiohead: rfoundry: the radio refused FM audio
+waitlog radiohead: TX ended: receive_only
+keyup mute
+wait 300
+shot build/t48-rf-fm.png
+run sh -c "$RF stats | grep -q 'refused 1;'"
+# and refuses the next press at once, on this link
+keydown mute
+waitlog radiohead: PTT refused: receive_only
+keyup mute
+# the menu: power and squelch, changed on the radio
+key 1
+key hash
+waitlog radiohead: rfoundry: DMR Local
+# the radio hangs up; linked again
+run $RF kick
+waitlog radiohead: rfoundry: the radio hung up
+wait 3500
+waitlog radiohead: rfoundry: DM-32UV test, DMR ID 2345678
+# a radio with FM transmit audio: FM taken, as DMR is
+run $RF fm accept
+key 3
+key hash
+waitlog radiohead: rfoundry: FM Simplex, 145.5000 MHz fm
+wait 300
+keydown mute
+waitlog radiohead: TX confirmed
+wait 1500
+keyup mute
+waitlog radiohead: TX ended
+wait 800
+run sh -c "$RF stats | grep -q 'tx FM Simplex on fm'"
+run sh -c "$RF stats | grep -q 'refused 1;'"
+# a firmware built without USRP (usrp.built=0, RadioFoundry's default on HR_C7000 radios): controlled, but the audio
+# stays on the radio, so PTT is refused on DMR too, at once
+run $RF usrp off
+run $RF kick
+waitlog radiohead: rfoundry: the radio hung up
+wait 3500
+waitlog radiohead: rfoundry: no USRP in the radio's firmware (CONFIG_NET_USRP): audio stays on the radio
+key 1
+key hash
+waitlog radiohead: rfoundry: DMR Local
+wait 300
+keydown mute
+waitlog radiohead: PTT refused: receive_only
+keyup mute
+run sh -c "$RF stats | grep -q '2 transmissions'"
+# built with it again: talks
+run $RF usrp on
+run $RF kick
+waitlog radiohead: rfoundry: the radio hung up
+wait 3500
+waitlog radiohead: rfoundry: DM-32UV test, DMR ID 2345678
+key 1
+key hash
+wait 1500
+keydown mute
+waitlog radiohead: TX confirmed
+wait 1500
+keyup mute
+waitlog radiohead: TX ended
+run sh -c "$RF stats | grep -q '3 transmissions'"
+# a radio whose DMR modem keeps the voice (dmr.modem_voice=1, RadioFoundry 2062: the radios without a PCM stream of
+# their own): said once linked, DMR refused at once, FM linked both ways
+run $RF modem on
+run $RF kick
+waitlog radiohead: rfoundry: the radio hung up
+wait 3500
+waitlog radiohead: rfoundry: the radio's DMR modem keeps the voice: DMR audio stays on the radio, FM is linked
+# still on DMR Local
+wait 500
+keydown mute
+waitlog radiohead: PTT refused: receive_only
+keyup mute
+shot build/t48-rf-modem.png
+key 3
+key hash
+waitlog radiohead: rfoundry: FM Simplex, 145.5000 MHz fm
+wait 300
+keydown mute
+waitlog radiohead: TX confirmed
+wait 1500
+keyup mute
+waitlog radiohead: TX ended
+wait 800
+run sh -c "$RF stats | grep -q '4 transmissions; last: tx FM Simplex on fm'"
+# the same radio not saying so: the refusal is DMR's, and FM still talks on the same link
+run $RF modem unsaid
+run $RF kick
+waitlog radiohead: rfoundry: the radio hung up
+wait 3500
+waitlog radiohead: rfoundry: DM-32UV test, DMR ID 2345678
+key 1
+key hash
+waitlog radiohead: rfoundry: DMR Local
+wait 300
+keydown mute
+waitlog radiohead: rfoundry: the radio refused DMR audio
+waitlog radiohead: TX ended: receive_only
+keyup mute
+wait 300
+keydown mute
+waitlog radiohead: PTT refused: receive_only
+keyup mute
+key 3
+key hash
+waitlog radiohead: rfoundry: FM Simplex, 145.5000 MHz fm
+wait 300
+keydown mute
+waitlog radiohead: TX confirmed
+wait 1500
+keyup mute
+waitlog radiohead: TX ended
+wait 800
+run sh -c "$RF stats | grep -q '5 transmissions; last: tx FM Simplex on fm'"
+run $RF modem off

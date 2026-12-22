@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
  *
  * sdr: listening to a software-defined receiver on the network, for any app.
- * Taken out of the UberSDR app so that the Radio app, and anything else, can
+ * Taken out of the UberSDR app so that the RadioHead app, and anything else, can
  * use the same code and so behave the same way:
  *
  *   - the spectrum store: rows of levels, each with the view it was taken
@@ -58,7 +58,7 @@ typedef struct sdr_spectrum {
 } sdr_spectrum;
 
 /* shared: the lock works across processes, for a store in shared memory
- * (mmap of a memfd), as the Radio service hands one to its UI. 0, or -1. */
+ * (mmap of a memfd), as the RadioHead service hands one to its UI. 0, or -1. */
 int sdr_spectrum_init(sdr_spectrum *s, int shared);
 /* Forget the rows and the view, as a new connection does. */
 void sdr_spectrum_reset(sdr_spectrum *s);

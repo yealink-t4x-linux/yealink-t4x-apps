@@ -57,7 +57,7 @@ No transmit, no recording, no IQ stream, no background listening. Audio needs a 
 
 ## How it is made
 
-`main.c` pumps the UI; `ui.c` is the list and the receiver screen, for both screen sizes; `audio.c` plays what the session decodes into the 16 kHz sound ring, with the volume and mute. The receiver itself is in [lib/sdr](../../lib/sdr), shared with the Radio app so both behave alike: the session and its two sockets, Opus, the spectrum frames, the HTTP/HTTPS and WebSocket layers, the receiver directory, the waterfall, the band, mode and step tables and the tuning rules.
+`main.c` pumps the UI; `ui.c` is the list and the receiver screen, for both screen sizes; `audio.c` plays what the session decodes into the 16 kHz sound ring, with the volume and mute. The receiver itself is in [lib/sdr](../../lib/sdr), shared with the RadioHead app so both behave alike: the session and its two sockets, Opus, the spectrum frames, the HTTP/HTTPS and WebSocket layers, the receiver directory, the waterfall, the band, mode and step tables and the tuning rules.
 
 ## Tests
 

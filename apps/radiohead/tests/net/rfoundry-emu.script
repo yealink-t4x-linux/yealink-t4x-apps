@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# codeplug: rfemu
+# rfemu-usrp: 1
+# T48S, the real RadioFoundry firmware for the DM-32UV running in DM32EMU, its programming cable a terminal:
+# RadioHead links (VERSION, then the firmware's PPP), shows its channel (its six built-in FM channels, with a
+# DMR ID set on the radio), steps through them, takes a channel by number and the VFO, and talks on FM: a
+# firmware without FM transmit audio refuses it (RadioHead unkeys, "FM audio stays on the radio"), one with it
+# takes it (its usrp and board view sections show it afterwards: RADIOFOUNDRY.md, Testing).
+# A firmware built with USRP (make BOARD=dm32 CONFIG_NET_USRP=y); rfoundry-emu-nousrp.script is for one without.
+# Run only with RFEMU_PTY set (RADIOFOUNDRY.md, Testing).
+waitframe 5000
+expect app
+waitlog radiohead: setup Radio Foundry radio
+waitlog radiohead: rfoundry: DM-32UV
+waitlog radiohead: link up
+key 1
+key hash
+waitlog radiohead: rfoundry: Simplex 145.500, 145.5000 MHz fm
+wait 1000
+shot build/t48-rfemu-idle.png
+key down
+waitlog radiohead: rfoundry: Simplex 146.520, 146.5200 MHz fm
+key up
+waitlog radiohead: rfoundry: Simplex 145.500, 145.5000 MHz fm
+key 1
+key 4
+key 5
+key star
+key 5
+key 2
+key 5
+key hash
+waitlog radiohead: rfoundry: VFO, 145.5250 MHz fm
+# in the VFO, up and down step the frequency, as on the radio
+key down
+waitlog radiohead: rfoundry: VFO, 145.5375 MHz fm
+wait 500
+shot build/t48-rfemu-vfo.png
+keydown mute
+waitlog radiohead: TX confirmed
+wait 1500
+keyup mute
+waitlog radiohead: TX ended
+wait 800
+key 1
+key hash
+waitlog radiohead: rfoundry: Simplex 145.500, 145.5000 MHz fm

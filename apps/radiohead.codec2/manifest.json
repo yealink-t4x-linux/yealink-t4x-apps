@@ -1,0 +1,12 @@
+{
+  "id": "radiohead.codec2",
+  "name": "Codec2",
+  "version": "0.2.0",
+  "description": "Codec2 3200 in software, for the RadioHead app: M17's voice. With it, RadioHead offers M17",
+  "api": 9,
+  "exec": "radiohead.codec2",
+  "module_of": "radiohead",
+  "category": "Radio",
+  "permissions": [],
+  "radio": { "role": "codec", "protocol": 1, "codecs": ["codec2-3200"] }
+}

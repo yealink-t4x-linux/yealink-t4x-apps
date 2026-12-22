@@ -4,7 +4,7 @@ SRC = main.c ui.c audio.c
 CFLAGS = -O2 -pthread
 LDLIBS = -pthread -lz
 # the receiver, the spectrum store, the waterfall and the tuner, shared with
-# the Radio app (lib/sdr)
+# the RadioHead app (lib/sdr)
 include ../../lib/sdr/sdr.mk
 include $(T48_SDK)/share/t48/app.mk
 

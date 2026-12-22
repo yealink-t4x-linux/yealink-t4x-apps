@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# codeplug: ds
+# T48S, D-STAR: a sender whose clock is off real time, as drift.script does for DMR. A call 1.7% slow would run the
+# held-back sound out (340 ms short over 20 s); stretched, it plays through with no hole. One 1.7% fast is squeezed.
+waitframe 5000
+expect app
+waitlog radiohead: vocoder AMBE3003 V120.FAKE, 3 channels, D-STAR
+wait 2000
+run $DS pace 20340
+run $DS call N0TST C 20 Drift
+waitlog radiohead: call 1:
+wait 21000
+waitlog radiohead: call 1 ended
+run sh -c "grep 'call 1 stats' build/sim.log | grep -q ', 0 holes in the sound'"
+run sh -c "grep 'call 1 stats' build/sim.log | grep -q 'stretched +'"
+run $DS pace 19660
+run $DS call N0TST C 20 Drift
+waitlog radiohead: call 2:
+wait 21000
+waitlog radiohead: call 2 ended
+run sh -c "grep 'call 2 stats' build/sim.log | grep -q ', 0 holes in the sound'"
+run sh -c "grep 'call 2 stats' build/sim.log | grep -q 'stretched -'"
+run $DS pace 20000

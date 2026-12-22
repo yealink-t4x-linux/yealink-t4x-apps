@@ -1,0 +1,65 @@
+# model: t46s
+# codeplug: m17
+# T46S, M17: the same screens on 480x272 with soft keys; the module stepped with the right key.
+waitframe 5000
+expect app
+waitlog radiohead: setup M17 over IP
+waitlog radiohead: link up
+wait 400
+shot build/t46-m17-idle.png
+run $M17 call N0TST ALL A $SPEECH
+waitlog radiohead: call 1: N0TST to ALL
+wait 1200
+shot build/t46-m17-rx.png
+waitlog radiohead: call 1 ended
+keydown mute
+waitlog radiohead: TX confirmed
+wait 1200
+shot build/t46-m17-tx.png
+keyup mute
+waitlog radiohead: TX ended
+wait 300
+run sh -c "$M17 stats | grep -q 'module A CAN 0: GOOD'"
+# reply to the call heard: Last heard (from the menu), OK
+key soft4
+wait 300
+shot build/t46-m17-menu.png
+key down
+key down
+key down
+key ok
+wait 300
+shot build/t46-m17-lastheard.png
+key ok
+wait 300
+shot build/t46-m17-reply.png
+# the module: soft key 3, right steps A to B, OK connects on it
+key soft3
+wait 500
+shot build/t46-m17-module.png
+key right
+key ok
+waitlog module B as N0CALL
+waitlog radiohead: link up
+run sh -c "grep -q 'linked N0CALL on module B' $M17LOG"
+wait 300
+shot build/t46-m17-idle-b.png
+keydown mute
+waitlog radiohead: TX confirmed
+wait 1200
+keyup mute
+waitlog radiohead: TX ended
+wait 300
+run sh -c "$M17 stats | grep -q 'to M17-TST B module B CAN 0: GOOD'"
+# the contacts, from the module screen's soft key 1: choose the test station
+key soft3
+wait 300
+key soft1
+wait 500
+shot build/t46-m17-contacts.png
+key down
+key ok
+wait 300
+shot build/t46-m17-to-n0tst.png
+key x
+waitscreen launcher 3000
