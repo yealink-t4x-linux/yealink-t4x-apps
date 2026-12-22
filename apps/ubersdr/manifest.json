@@ -1,0 +1,17 @@
+{
+  "id": "ubersdr",
+  "name": "UberSDR",
+  "version": "0.2.0",
+  "description": "Listen to UberSDR receivers: live waterfall, USB, LSB, CW and AM",
+  "api": 12,
+  "screen": "any",
+  "exec": "ubersdr",
+  "icon": "icon.ppm",
+  "category": "Radio",
+  "permissions": ["audio-out", "network"],
+  "settings": [
+    { "key": "my_receiver", "label": "My receiver", "type": "text", "default": "http://ubersdr.lan/", "hint": "Address on your network" },
+    { "key": "directory", "label": "Receiver list", "type": "text", "default": "https://instances.ubersdr.org/api/instances", "hint": "The public directory" },
+    { "key": "password", "label": "Password", "type": "password", "default": "", "hint": "Only if the receiver asks for one" }
+  ]
+}

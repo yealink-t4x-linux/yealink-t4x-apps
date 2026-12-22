@@ -1,0 +1,34 @@
+{
+  "format": "radio-codeplug",
+  "version": 2,
+  "station": { "callsign": "N0CALL" },
+  "settings": { "tx_timeout": 180, "tx_audio": "tone", "channel": "m17-a" },
+  "devices": [
+    { "id": "dmr-net", "name": "DMR network", "module": "mmdvm-net", "server": "test" },
+    { "id": "m17-net", "name": "M17 network", "module": "m17-net", "server": "refl" },
+    { "id": "codec", "name": "Vocoder", "module": "ambe", "connection": { "type": "usb", "vid": 1027, "pid": 24597 } }
+  ],
+  "servers": [
+    { "id": "test", "name": "Test master", "module": "mmdvm-net", "host": "127.0.0.1", "port": @PORT@, "password": "passw0rd" },
+    { "id": "refl", "name": "Test reflector", "module": "m17-net", "host": "127.0.0.1", "port": @M17PORT@, "designator": "M17-TST" }
+  ],
+  "modes": {
+    "dmr": {
+      "version": 1,
+      "radio_id": 1234567,
+      "contacts": [ { "id": "tg-parrot", "name": "Parrot", "call": "group", "number": 9990 } ],
+      "channels": [ { "id": "parrot", "number": 1, "name": "Parrot", "server": "test", "slot": 2, "contact": "tg-parrot" } ]
+    },
+    "m17": {
+      "version": 1,
+      "contacts": [
+        { "id": "all", "name": "All", "callsign": "ALL" },
+        { "id": "n0tst", "name": "Test station", "callsign": "N0TST" }
+      ],
+      "channels": [
+        { "id": "m17-a", "number": 11, "name": "Reflector A", "server": "refl", "reflector_module": "A", "can": 0, "contact": "all" },
+        { "id": "m17-parrot", "number": 12, "name": "Parrot", "server": "refl", "reflector_module": "Z", "can": 0, "contact": "all" }
+      ]
+    }
+  }
+}

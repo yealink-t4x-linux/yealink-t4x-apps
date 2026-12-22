@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The list and its selection (down, the wrap at the end, up), the Controls
+# page and its back arrow, a USB stick that appears while the list is up,
+# Doom started from the stick, its menu, and Home.
+#
+# The stick is a folder of WADs named by a mount table in /proc/mounts form;
+# DOOM_MOUNTS says where that table is. The app looks again every two seconds.
+# A stick left by an earlier run is cleared, then the app is closed and opened
+# again so that its first scan sees none of it; X in the list is the close.
+run sh -c '[ -z "$DOOM_MOUNTS" ] || rm -rf "$DOOM_MOUNTS"; rm -rf "$PWD/build/test-usb"'
+waitframe 10000
+expect app
+key x
+waitscreen launcher 5000
+key ok
+waitframe 10000
+expect app
+
+# Freedoom is the first row and is chosen; Controls is under it.
+expectpixel 400 80 sel
+expectpixel 400 155 panel
+shot build/launcher.png
+
+# Down moves to Controls, down again wraps to the game, up is Controls again.
+key down
+waitframe 3000
+expectpixel 400 80 panel
+expectpixel 400 155 sel
+key down
+waitframe 3000
+expectpixel 400 80 sel
+key up
+waitframe 3000
+expectpixel 400 155 sel
+
+# OK opens Controls; a tap on the header's back arrow (x < 130, y < 48) returns.
+key ok
+waitframe 3000
+shot build/controls.png
+touch 60 20
+waitframe 3000
+expect app
+expectpixel 400 155 sel
+
+# The stick appears while the list is up: a folder with doom/doom.wad in it,
+# and a mount table naming it. The next rescan adds it below Freedoom.
+run sh -c 'mkdir -p "$PWD/build/test-usb/doom"'
+run sh -c 'gzip -dc freedoom1.wad.gz > "$PWD/build/test-usb/doom/doom.wad"'
+run sh -c 'printf "/dev/sda1 %s vfat rw 0 0\n" "$PWD/build/test-usb" > "$DOOM_MOUNTS"'
+wait 2600
+key up
+waitframe 6000
+expectpixel 400 141 sel
+shot build/launcher-usb.png
+
+# A tap on the Doom row plays it; it is not packed, so Doom starts at once.
+touch 400 141
+waitstate flip on 20000
+wait 4000
+shot build/doom-title.png
+wait 4000
+key x
+wait 700
+shot build/doom-menu.png
+# Home, since a held X freezes Doom and shows the launcher.
+key x 1000
+waitscreen launcher 5000
+run sh -c '[ -z "$DOOM_MOUNTS" ] || rm -rf "$DOOM_MOUNTS"; rm -rf "$PWD/build/test-usb"'

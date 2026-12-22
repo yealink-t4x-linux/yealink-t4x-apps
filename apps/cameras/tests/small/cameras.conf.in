@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Four cameras from files, one of them a grey picture of another shape.
+cam1_name=Driveway
+cam1_url=file://@DIR@/drive.jpg
+cam2_name=Front door
+cam2_url=file://@DIR@/door.jpg
+cam3_name=Garden
+cam3_url=file://@DIR@/garden.jpg
+cam4_name=Gate
+cam4_url=file://@DIR@/gate.jpg
+interval=250

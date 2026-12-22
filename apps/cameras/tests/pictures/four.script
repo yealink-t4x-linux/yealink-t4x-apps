@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Four tiles: pictures from files and over HTTP, one camera refusing. A tap
+# on a tile shows it on the whole screen with what is known about it; a tap
+# hides that, Next moves on, Tiles and X go back, and X again leaves.
+run sh -c "cd tests/pictures && (python3 -m http.server 18471 --bind 127.0.0.1 >/dev/null 2>&1 &)"
+wait 1000
+waitframe 5000
+expect app
+wait 3000
+shot build/tiles.png
+touch 600 120
+wait 1500
+shot build/full-info.png
+touch 400 240
+wait 800
+shot build/full.png
+touch 400 240
+wait 300
+touch 676 436
+wait 1500
+shot build/full-next.png
+touch 400 436
+wait 800
+key right
+wait 300
+shot build/tiles-picked.png
+key x
+waitscreen launcher 3000
+run sh -c "pkill -f 'http[.]server 18471' || true"

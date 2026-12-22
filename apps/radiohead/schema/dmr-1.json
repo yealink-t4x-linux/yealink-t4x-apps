@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:yealink-t48s:radio:dmr:1",
+  "title": "RadioHead code plug, DMR section version 1",
+  "description": "modes.dmr in a code plug of format version 2. Keys not described here are allowed and must be kept. See README.md beside this file.",
+  "type": "object",
+  "required": ["version"],
+  "properties": {
+    "version": { "const": 1, "description": "This section's own version. A newer one is kept whole and not used." },
+    "radio_id": { "type": "integer", "minimum": 1, "maximum": 999999999, "description": "The station's DMR id, sent to servers: 7 digits, or 9 with a hotspot suffix." },
+    "id_lookup": { "type": "string", "maxLength": 239, "description": "Where the names of callers not in the contacts are asked for, one at a time: the caller's id is appended. The answer is kept in memory only. Missing: dv-lists (https://dv-lists.big-cdn.com/v1/dmr/id/, from RadioID); empty: callers are shown by id." },
+    "contacts": {
+      "type": "array",
+      "description": "Who to talk to. The app uses the first 256 with an id of their own; the rest are kept. Calls heard are named from these; any other caller is shown by the id received, and named once id_lookup answers.",
+      "items": { "$ref": "#/$defs/contact" }
+    },
+    "rx_groups": {
+      "type": "array",
+      "description": "Not used by the app yet; kept.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": { "$ref": "urn:yealink-t48s:radio:codeplug:2#/$defs/id" },
+          "name": { "$ref": "urn:yealink-t48s:radio:codeplug:2#/$defs/name" },
+          "contacts": { "type": "array", "items": { "$ref": "urn:yealink-t48s:radio:codeplug:2#/$defs/id" } }
+        }
+      }
+    },
+    "channels": {
+      "type": "array",
+      "description": "The app uses up to 100 channels that go through a server and name a contact it has; the rest are kept, and their numbers and ids stay taken.",
+      "items": { "$ref": "#/$defs/channel" }
+    }
+  },
+  "$defs": {
+    "contact": {
+      "type": "object",
+      "required": ["id", "number"],
+      "properties": {
+        "id": { "$ref": "urn:yealink-t48s:radio:codeplug:2#/$defs/id" },
+        "name": { "$ref": "urn:yealink-t48s:radio:codeplug:2#/$defs/name" },
+        "call": { "enum": ["group", "private"], "default": "group", "description": "group: a talkgroup. private: a person or a service." },
+        "number": { "type": "integer", "minimum": 1, "maximum": 16777215, "description": "The talkgroup or DMR id (24 bits)." }
+      }
+    },
+    "channel": {
+      "allOf": [{ "$ref": "urn:yealink-t48s:radio:codeplug:2#/$defs/channel_base" }],
+      "type": "object",
+      "required": ["contact"],
+      "properties": {
+        "slot": { "enum": [1, 2], "default": 1, "description": "The DMR time slot." },
+        "contact": { "$ref": "urn:yealink-t48s:radio:codeplug:2#/$defs/id", "description": "Who to talk to, by contact id." },
+        "colour_code": { "type": "integer", "minimum": 0, "maximum": 15, "description": "Over rf only; kept." },
+        "rx_group": { "$ref": "urn:yealink-t48s:radio:codeplug:2#/$defs/id", "description": "Not used yet; kept." }
+      }
+    }
+  }
+}

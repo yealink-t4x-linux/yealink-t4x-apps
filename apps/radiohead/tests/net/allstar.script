@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# codeplug: as
+# T48S, AllStarLink as an app: a client id made and kept, a token from the test API, the call to node 2001 with it
+# (asnode), "!NEWKEY1!" answered; hear the node; talk (keyed, every frame checked) and hear it played back; the
+# nodes; a node that refuses the call, not called again; the node hanging up, then Reconnect; leaving, hanging up.
+waitframe 5000
+expect app
+waitlog radiohead: setup AllStarLink
+waitlog radiohead: allstar: client id
+waitlog radiohead: link up
+wait 500
+shot build/t48-as-idle.png
+run sh -c "grep -q 'token request from N0CALL, client ........-....-4...-' $ASLOG && grep -q 'call from N0CALL accepted' $ASLOG"
+run sh -c "$AS stats | grep -q 'NEWKEY1 answered 1'"
+run grep -q '"client_id":"........-....-4' build/sim/radiohead/codeplug.json
+# the node talks: shown as it comes, then in last heard
+run $AS call $SPEECH
+waitlog radiohead: call 1: node 2001
+wait 1200
+shot build/t48-as-rx.png
+wait 2500
+waitlog radiohead: call 1 ended
+# talking: keyed, each frame checked, then played back
+keydown mute
+waitlog radiohead: TX confirmed
+wait 2000
+shot build/t48-as-tx.png
+keyup mute
+waitlog radiohead: TX ended
+wait 500
+run sh -c "$AS stats | grep -q 'transmission from N0CALL: GOOD'"
+waitlog radiohead: call 2: node 2001
+wait 2500
+waitlog radiohead: call 2 ended
+# the nodes in the contacts
+touch 399 423
+wait 500
+shot build/t48-as-nodes.png
+key x
+# the next memory: a node that refuses the call; then back
+key down
+waitlog connecting to node 2999 at 127.0.0.1
+waitlog radiohead: link down: login_refused
+wait 300
+shot build/t48-as-refused.png
+run sh -c "grep -q 'call refused: No such node' $ASLOG"
+key up
+waitlog connecting to node 2001 at 127.0.0.1
+waitlog radiohead: link up
+# the node hangs up: shown, not called again; Reconnect calls it, with a new token
+run $AS hangup
+waitlog radiohead: link down: allstar.hangup
+wait 300
+shot build/t48-as-hungup.png
+touch 703 423
+wait 300
+key down
+key down
+key down
+key down
+key ok
+waitlog radiohead: link up
+run sh -c "test \$(grep -c 'token given' $ASLOG) -eq 4"
+key x
+# leaving: hung up
+key x
+waitscreen launcher 3000
+wait 500
+run sh -c "grep -q 'N0CALL hung up' $ASLOG"

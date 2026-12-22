@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# One camera with pictures and a stream: it opens on the whole screen, playing the stream.
+cam1_name=Doorstep
+cam1_url=file://@DIR@/door.jpg
+cam1_rtsp=rtsp://admin:secret@127.0.0.1:18555/live

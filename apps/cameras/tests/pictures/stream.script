@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Opening Driveway plays its stream (from rtsp-server.py, with a Digest
+# login) in place of its pictures. Street's stream refuses, so it falls back
+# to its pictures and says why. X goes back to the tiles, and X again leaves.
+run sh -c "cd tests/pictures && (python3 rtsp-server.py 18554 stream.h264 >/dev/null 2>&1 &)"
+wait 1000
+waitframe 5000
+expect app
+wait 2500
+touch 200 120
+wait 5000
+key ok
+wait 300
+shot build/stream.png
+key left
+wait 3000
+shot build/stream-refused.png
+key x
+wait 500
+expect app
+key x
+waitscreen launcher 3000
+run sh -c "pkill -f 'rtsp-serve[r].py' || true"

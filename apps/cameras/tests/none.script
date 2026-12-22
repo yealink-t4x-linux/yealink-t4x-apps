@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# No camera set: the app says where to set them, and X leaves.
+waitframe 5000
+expect app
+shot build/none.png
+key x
+waitscreen launcher 3000

@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# No master and no vocoder: it starts, says it is connecting, and leaves on X.
+waitframe 5000
+expect app
+wait 1500
+wait 500
+shot build/smoke.png
+key x
+waitscreen launcher 3000

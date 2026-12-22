@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# With one camera the app opens on the whole screen and plays its stream at
+# once, never its pictures; X leaves.
+run sh -c "cd tests/pictures && (python3 rtsp-server.py 18555 stream.h264 >/dev/null 2>&1 &)"
+wait 1000
+waitframe 5000
+expect app
+wait 6000
+key ok
+wait 300
+shot build/single.png
+key x
+waitscreen launcher 3000
+run sh -c "pkill -f 'rtsp-serve[r].py 18555' || true"

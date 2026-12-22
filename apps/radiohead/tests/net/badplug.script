@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# codeplug: bad
+# A code plug that does not load at start is never saved over: it is kept as codeplug.json.bad,
+# the app starts from codeplug.json.old (the good one), logs in with it, and saves that as version 2.
+waitframe 5000
+expect app
+waitlog kept as
+run grep -q "starting from .*codeplug.json.old" build/sim.log
+waitlog radiohead: link up
+run grep -q "cut short" build/sim/radiohead/codeplug.json.bad
+run grep -q '"version":2' build/sim/radiohead/codeplug.json
+run grep -q '"modes":{"dmr":{"version":1,"radio_id":2340001' build/sim/radiohead/codeplug.json
+wait 300
+shot build/t48-badplug.png

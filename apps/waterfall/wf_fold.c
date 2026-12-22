@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Adapted from M0LTE/esp32-knob-pages main/wf_fold.c (AGPL-3.0): lines per row is a field.
-// Moved here from the firmware repo (M0LTE/yealink-t48s native/wf_fold.c).
+// Moved here from the firmware repo (yealink-t4x-linux/yealink-t4x-linux native/wf_fold.c).
 #include "wf_fold.h"
 
 #include <math.h>

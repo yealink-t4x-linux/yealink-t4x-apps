@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Freedoom unpacked from the app's own copy, with its progress screen and the
+# file it leaves; Doom played from it, the menu's QUIT GAME, the launcher it
+# returns to, and the configuration Doom should leave in the app's data folder.
+#
+# The cache is cleared first so the unpack really happens. A stick left by an
+# earlier run is cleared too, and the app is closed and opened again so that
+# its first scan sees neither; X in the list is the close.
+run sh -c '[ -z "$DOOM_MOUNTS" ] || rm -rf "$DOOM_MOUNTS"; rm -rf "$PWD/build/test-usb" "${TMPDIR:-/tmp}/t48-doom"'
+
+# The app's data folder is the simulator's --data plus the app id. Find --data
+# in the simulator's own command line, and drop a configuration left by an
+# earlier run so the check after the quit is this run's.
+run sh -c 'p=$(ps -o ppid= -p $PPID | tr -d " "); set -- $(tr "\0" "\n" < /proc/$p/cmdline); data=; while [ $# -gt 0 ]; do if [ "$1" = "--data" ]; then shift; data=$1; fi; shift; done; printf "%s\n" "$data" > build/doom-data; rm -f "$data/doom/.default.cfg"'
+
+waitframe 10000
+expect app
+key x
+waitscreen launcher 5000
+key ok
+waitframe 10000
+expect app
+expectpixel 400 80 sel
+key ok
+
+# The progress screen is drawn before the unpack starts and stays until Doom's
+# first frame, so the shot is taken at once.
+shot build/freedoom-unpacking.png
+waitstate flip on 20000
+wait 4000
+shot build/freedoom-title.png
+
+# The unpacked file is the size the gzip header says, 28,795,076 bytes.
+run sh -c 'set -- "${TMPDIR:-/tmp}"/t48-doom/freedoom1-*.wad; [ -f "$1" ] && [ "$(wc -c < "$1")" -eq 28795076 ]'
+
+# A few seconds more and the title has given way to a demo; X opens the menu
+# over it. QUIT GAME is the last of the six rows.
+wait 4000
+key x
+wait 700
+shot build/freedoom-menu.png
+key down
+key down
+key down
+key down
+key down
+wait 700
+shot build/freedoom-quit-game.png
+
+# One OK chooses QUIT GAME and puts up the question; a second answers yes and
+# Doom leaves, and the launcher comes back. (The first press's Enter is
+# ignored by the question, so it stays up until the second press.)
+key ok
+wait 700
+shot build/freedoom-quit.png
+key ok
+waitscreen launcher 5000
+
+# Doom writes its settings from its atexit list as it leaves, in the folder it
+# runs in: the app's data folder. The name has a leading dot: the engine joins
+# the configuration folder "." and "default.cfg" without a separator.
+run sh -c 'd=$(cat build/doom-data)/doom; test -s "$d/.default.cfg" || { echo "no .default.cfg in $d:"; ls -la "$d"; exit 1; }'

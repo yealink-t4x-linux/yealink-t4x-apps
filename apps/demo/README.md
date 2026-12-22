@@ -1,6 +1,6 @@
 # Demo
 
-Real-time graphics and a chiptune on a desk phone, in the old demo style: a loop of about two and a half minutes, drawn and played by a 500 MHz ARM1176 with no GPU and no usable FPU. The tune is made as it plays; there is not a sample in the package. Issue [#13](https://github.com/M0LTE/yealink-t48s-apps/issues/13).
+Real-time graphics and a chiptune on a desk phone, in the old demo style: a loop of about two and a half minutes, drawn and played by a 500 MHz ARM1176 with no GPU and no usable FPU. The tune is made as it plays; there is not a sample in the package. Issue [#13](https://github.com/yealink-t4x-linux/yealink-t4x-apps/issues/13).
 
 | Key | |
 |---|---|

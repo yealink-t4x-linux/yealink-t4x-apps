@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# codeplug: amb
+# T48S, the vocoder an AMBEserver on the network (fakeambe.py's, an AMBE-3000R: one channel for both
+# ways): YSF hears a call through it and talks through it; the server goes quiet and the vocoder is
+# missing; it comes back and is found again; then DMR through it too.
+waitframe 5000
+expect app
+waitlog radiohead: setup YSF over IP
+waitlog radiohead: vocoder: AMBEserver 127.0.0.1
+waitlog radiohead: vocoder AMBE3000R V120.FAKE, 1 channels
+wait 400
+run grep -q "radiohead: link up" build/sim.log
+shot build/t48-amb-idle.png
+# a call: decoded by the server, on its one channel
+run $YSF call N0TST 2
+waitlog radiohead: call 1: N0TST to ALL via N0TST, YSF
+waitlog radiohead: call 1 ended
+run sh -c "grep -q 'decoded [1-9]' build/sim/ambe/stats"
+# talking: encoded on the same channel
+keydown mute
+waitlog radiohead: TX confirmed
+wait 1500
+keyup mute
+waitlog radiohead: TX ended
+wait 300
+run sh -c "$YSF stats | grep -q 'transmission N0CALL to ALL DG-ID 0: GOOD'"
+waitlog radiohead: call 2 ended
+# the server stops answering: talking finds it gone
+run touch build/sim/ambe/mute
+keydown mute
+waitlog radiohead: vocoder failed (stopped answering)
+keyup mute
+wait 500
+shot build/t48-amb-gone.png
+# back: found again on the next try
+run rm build/sim/ambe/mute
+waitlog radiohead: vocoder ready (AMBE3000R)
+wait 300
+keydown mute
+waitlog radiohead: TX confirmed
+wait 1000
+keyup mute
+waitlog radiohead: TX ended
+# DMR through it too
+key 1
+key hash
+waitlog radiohead: setup DMR over IP
+waitlog radiohead: vocoder: AMBEserver 127.0.0.1
+waitlog radiohead: vocoder ready (AMBE3000R)
+wait 500
+keydown mute
+waitlog radiohead: TX confirmed
+wait 1000
+keyup mute
+waitlog radiohead: TX ended
+key x
+waitscreen launcher 3000

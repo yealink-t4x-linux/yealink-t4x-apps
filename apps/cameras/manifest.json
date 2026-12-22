@@ -1,0 +1,30 @@
+{
+  "id": "cameras",
+  "name": "CCTV",
+  "version": "0.2.3",
+  "description": "Up to 4 cameras: Tiled JPEGs, select one to open the H.264 stream (RTSP). Low resolution / FPS recommended.",
+  "api": 6,
+  "screen": "any",
+  "exec": "cameras",
+  "icon": "icon.ppm",
+  "category": "Media",
+  "permissions": ["network"],
+  "settings": [
+    { "key": "cam1_name", "label": "Name", "group": "Camera 1", "type": "text", "default": "Camera 1" },
+    { "key": "cam1_url", "label": "Picture URL", "group": "Camera 1", "type": "text", "default": "", "hint": "A JPEG, for the tiles" },
+    { "key": "cam1_rtsp", "label": "Stream URL", "group": "Camera 1", "type": "text", "default": "", "hint": "rtsp://, H.264, for the whole screen" },
+    { "key": "cam2_name", "label": "Name", "group": "Camera 2", "type": "text", "default": "Camera 2" },
+    { "key": "cam2_url", "label": "Picture URL", "group": "Camera 2", "type": "text", "default": "", "hint": "A JPEG, for the tiles" },
+    { "key": "cam2_rtsp", "label": "Stream URL", "group": "Camera 2", "type": "text", "default": "", "hint": "rtsp://, H.264, for the whole screen" },
+    { "key": "cam3_name", "label": "Name", "group": "Camera 3", "type": "text", "default": "Camera 3" },
+    { "key": "cam3_url", "label": "Picture URL", "group": "Camera 3", "type": "text", "default": "", "hint": "A JPEG, for the tiles" },
+    { "key": "cam3_rtsp", "label": "Stream URL", "group": "Camera 3", "type": "text", "default": "", "hint": "rtsp://, H.264, for the whole screen" },
+    { "key": "cam4_name", "label": "Name", "group": "Camera 4", "type": "text", "default": "Camera 4" },
+    { "key": "cam4_url", "label": "Picture URL", "group": "Camera 4", "type": "text", "default": "", "hint": "A JPEG, for the tiles" },
+    { "key": "cam4_rtsp", "label": "Stream URL", "group": "Camera 4", "type": "text", "default": "", "hint": "rtsp://, H.264, for the whole screen" },
+    { "key": "interval", "label": "One camera", "group": "New picture every", "type": "number", "default": "1000", "hint": "ms, 100 or more" },
+    { "key": "interval_tiles", "label": "Tiles", "group": "New picture every", "type": "number", "default": "1000", "hint": "ms, 100 or more" },
+    { "key": "fill", "label": "Fill the screen", "group": "Screen", "type": "bool", "default": "false", "hint": "Cuts the edges" },
+    { "key": "deblock", "label": "Deblocking", "group": "Screen", "type": "bool", "default": "true", "hint": "Streams: off is faster, blockier" }
+  ]
+}

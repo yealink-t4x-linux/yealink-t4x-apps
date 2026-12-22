@@ -1,0 +1,32 @@
+{
+  "format": "radio-codeplug",
+  "version": 2,
+  "station": { "callsign": "N0CALL" },
+  "settings": { "tx_timeout": 180, "tx_audio": "tone", "channel": "sdr-ft8" },
+  "devices": [
+    { "id": "dmr-net", "name": "DMR network", "module": "mmdvm-net", "server": "test" },
+    { "id": "sdr", "name": "SDR receiver", "module": "sdr", "server": "stub" },
+    { "id": "codec", "name": "Vocoder", "module": "ambe", "connection": { "type": "usb", "vid": 1027, "pid": 24597 } }
+  ],
+  "servers": [
+    { "id": "test", "name": "Test master", "module": "mmdvm-net", "host": "127.0.0.1", "port": @PORT@, "password": "passw0rd" },
+    { "id": "stub", "name": "Test receiver", "module": "ubersdr", "url": "http://127.0.0.1:@SDRPORT@/" },
+    { "id": "gone", "name": "Nobody there", "module": "ubersdr", "url": "http://127.0.0.1:9/" }
+  ],
+  "modes": {
+    "dmr": {
+      "version": 1,
+      "radio_id": 1234567,
+      "contacts": [ { "id": "tg-parrot", "name": "Parrot", "call": "group", "number": 9990 } ],
+      "channels": [ { "id": "parrot", "number": 1, "name": "Parrot", "server": "test", "slot": 2, "contact": "tg-parrot" } ]
+    },
+    "sdr": {
+      "version": 1,
+      "directory": "http://127.0.0.1:@SDRPORT@/api/instances",
+      "channels": [
+        { "id": "sdr-ft8", "number": 41, "name": "40 m FT8", "server": "stub", "frequency": 7074000, "demod": "usb", "bandwidth": 2700, "span": 200000 },
+        { "id": "sdr-mw", "number": 42, "name": "MW", "server": "stub", "frequency": 1000000, "demod": "am", "bandwidth": 9000, "span": 1071000 }
+      ]
+    }
+  }
+}

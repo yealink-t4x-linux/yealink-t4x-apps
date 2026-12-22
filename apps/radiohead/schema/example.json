@@ -1,0 +1,111 @@
+{
+  "format": "radio-codeplug",
+  "version": 2,
+  "station": { "callsign": "N0CALL" },
+  "settings": { "tx_timeout": 180, "tx_audio": "mic", "channel": "xlx-9" },
+  "devices": [
+    { "id": "dmr-net", "name": "DMR network", "module": "mmdvm-net", "server": "xlx" },
+    { "id": "ysf-net", "name": "YSF network", "module": "ysf-net", "server": "ysf-ref" },
+    { "id": "dstar-net", "name": "D-STAR network", "module": "dstar-net", "server": "xlx-dstar" },
+    { "id": "sdr", "name": "SDR receiver", "module": "sdr", "server": "my-sdr" },
+    { "id": "m17-net", "name": "M17 network", "module": "m17-net", "server": "m17-ref" },
+    { "id": "echolink-net", "name": "EchoLink", "module": "echolink-net", "server": "echolink" },
+    { "id": "allstar-net", "name": "AllStarLink", "module": "allstar-net", "server": "allstar" },
+    { "id": "codec", "name": "Vocoder", "module": "ambe", "connection": { "type": "usb", "vid": 1027, "pid": 24597 } }
+  ],
+  "servers": [
+    { "id": "xlx", "name": "XLX reflector", "module": "mmdvm-net", "host": "xlx.example.org", "port": 62030, "password": "passw0rd" },
+    { "id": "master", "name": "DMR master", "module": "mmdvm-net", "host": "master.example.net", "port": 62031, "password": "passw0rd", "options": "TS2=2350;" },
+    { "id": "ysf-ref", "name": "YSF reflector", "module": "ysf-net", "host": "ysf.example.org", "port": 42000 },
+    { "id": "xlx-dstar", "name": "XLX reflector, D-STAR", "module": "dstar-net", "host": "xlx.example.org", "port": 30001, "designator": "XLX123", "protocol": "dextra" },
+    { "id": "dcs-ref", "name": "DCS reflector", "module": "dstar-net", "host": "dcs.example.org", "designator": "DCS001", "protocol": "dcs" },
+    { "id": "my-sdr", "name": "My receiver", "module": "ubersdr", "url": "http://ubersdr.lan/" },
+    { "id": "m17-ref", "name": "M17 reflector", "module": "m17-net", "host": "m17.example.org", "port": 17000, "designator": "M17-XYZ" },
+    { "id": "echolink", "name": "EchoLink", "module": "echolink-net", "host": "servers.echolink.org", "port": 5200, "password": "passw0rd" },
+    { "id": "allstar", "name": "AllStarLink", "module": "allstar-net", "host": "api.allstarlink.org", "password": "passw0rd" }
+  ],
+  "modes": {
+    "dmr": {
+      "version": 1,
+      "radio_id": 1234567,
+      "contacts": [
+        { "id": "tg-9", "name": "Local", "call": "group", "number": 9 },
+        { "id": "xlx-unlink", "name": "XLX unlink", "call": "group", "number": 4000 },
+        { "id": "xlx-a", "name": "XLX module A", "call": "group", "number": 4001 },
+        { "id": "tg-2350", "name": "UK Wide", "call": "group", "number": 2350 },
+        { "id": "alice", "name": "Alice", "call": "private", "number": 1234568 }
+      ],
+      "channels": [
+        { "id": "xlx-9", "number": 1, "name": "XLX TG 9", "server": "xlx", "slot": 2, "contact": "tg-9" },
+        { "id": "xlx-off", "number": 2, "name": "XLX unlink", "server": "xlx", "slot": 2, "contact": "xlx-unlink" },
+        { "id": "xlx-mod-a", "number": 3, "name": "XLX A", "server": "xlx", "slot": 2, "contact": "xlx-a" },
+        { "id": "uk-wide", "number": 4, "name": "UK Wide", "server": "master", "slot": 2, "contact": "tg-2350" },
+        { "id": "alice-pc", "number": 5, "name": "Alice", "server": "master", "slot": 1, "contact": "alice" }
+      ]
+    },
+    "ysf": {
+      "version": 1,
+      "channels": [
+        { "id": "ysf", "number": 13, "name": "YSF reflector", "server": "ysf-ref" },
+        { "id": "ysf-dg", "number": 14, "name": "YSF, DG-ID 20", "server": "ysf-ref", "dg_id": 20 }
+      ]
+    },
+    "dstar": {
+      "version": 1,
+      "message": "Yealink T48S radio",
+      "suffix": "T48",
+      "channels": [
+        { "id": "xlx-c", "number": 15, "name": "XLX123 C", "server": "xlx-dstar", "reflector_module": "C" },
+        { "id": "dcs-a", "number": 16, "name": "DCS001 A", "server": "dcs-ref", "reflector_module": "A" }
+      ]
+    },
+    "sdr": {
+      "version": 1,
+      "channels": [
+        { "id": "ft8-40", "number": 17, "name": "40 m FT8", "server": "my-sdr", "frequency": 7074000, "demod": "usb", "bandwidth": 2700, "span": 200000 },
+        { "id": "mw", "number": 18, "name": "Medium wave", "server": "my-sdr", "frequency": 909000, "demod": "am", "bandwidth": 9000 }
+      ]
+    },
+    "m17": {
+      "version": 1,
+      "contacts": [
+        { "id": "m17-all", "name": "All", "callsign": "ALL" },
+        { "id": "m17-echo", "name": "Echo", "callsign": "ECHO" },
+        { "id": "m17-bob", "name": "Bob", "callsign": "N0BOB" }
+      ],
+      "channels": [
+        { "id": "m17-c", "number": 6, "name": "M17 C", "server": "m17-ref", "reflector_module": "C", "can": 0, "contact": "m17-all" },
+        { "id": "m17-e", "number": 7, "name": "M17 echo", "server": "m17-ref", "reflector_module": "E", "contact": "m17-echo" },
+        { "id": "bob-c", "number": 8, "name": "Bob on C", "server": "m17-ref", "reflector_module": "C", "contact": "m17-bob" }
+      ]
+    },
+    "echolink": {
+      "version": 1,
+      "name": "Test Operator",
+      "location": "Somewhere",
+      "contacts": [
+        { "id": "el-echotest", "name": "Echo test", "callsign": "*ECHOTEST*", "node": 9999 },
+        { "id": "el-link", "name": "A link", "callsign": "N0CALL-L" }
+      ],
+      "channels": [
+        { "id": "echotest", "number": 9, "name": "EchoLink test", "server": "echolink", "contact": "el-echotest" },
+        { "id": "link", "number": 10, "name": "A link", "server": "echolink", "contact": "el-link" }
+      ]
+    },
+    "allstar": {
+      "version": 1,
+      "contacts": [
+        { "id": "as-2000", "name": "A hub", "node": "2000" },
+        { "id": "as-private", "name": "Home node", "node": "1999", "host": "node.example.net", "port": 4569 }
+      ],
+      "channels": [
+        { "id": "hub", "number": 11, "name": "A hub", "server": "allstar", "contact": "as-2000" },
+        { "id": "home", "number": 12, "name": "Home node", "server": "allstar", "contact": "as-private" }
+      ]
+    }
+  },
+  "zones": [
+    { "id": "local", "name": "Local", "channels": ["uk-wide", "alice-pc", "ysf", "m17-c", "bob-c"] },
+    { "id": "tests", "name": "Tests", "channels": ["xlx-9", "m17-e", "echotest", "uk-wide"] }
+  ]
+}

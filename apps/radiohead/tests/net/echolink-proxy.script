@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# codeplug: elproxy
+# T48S, EchoLink through a proxy (elnode's): the proxy's login, then the addressing server (the old login) and the
+# node, all over the one TCP connection; hear the node; talk, every packet checked; leave, saying OFF through it.
+waitframe 5000
+expect app
+waitlog radiohead: setup EchoLink
+waitlog proxy 127.0.0.1) as N0CALL, plain login
+waitlog radiohead: link up
+run sh -c "grep -q 'proxy: N0CALL logged in' $ELLOG && grep -q 'login N0CALL BUSY3.40(.....): good' $ELLOG"
+run $EL call $SPEECH
+waitlog radiohead: call 1: *ELTEST*
+wait 3500
+waitlog radiohead: call 1 ended
+keydown mute
+waitlog radiohead: TX confirmed
+wait 2000
+keyup mute
+waitlog radiohead: TX ended
+wait 1500
+run sh -c "$EL stats | grep -q 'over from N0CALL: GOOD'"
+waitlog radiohead: call 2: *ELTEST*
+wait 2500
+waitlog radiohead: call 2 ended
+key x
+waitscreen launcher 3000
+wait 500
+run sh -c "grep -q 'N0CALL said BYE' $ELLOG && grep -q 'login N0CALL OFF-V3.40: good' $ELLOG"

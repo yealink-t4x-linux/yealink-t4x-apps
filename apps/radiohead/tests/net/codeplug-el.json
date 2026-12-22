@@ -1,0 +1,28 @@
+{
+  "format": "radio-codeplug",
+  "version": 2,
+  "station": { "callsign": "N0CALL" },
+  "settings": { "tx_timeout": 180, "tx_audio": "tone", "channel": "el-test" },
+  "devices": [
+    { "id": "echolink-net", "name": "EchoLink", "module": "echolink-net", "server": "el" }
+  ],
+  "servers": [
+    { "id": "el", "name": "Test EchoLink", "module": "echolink-net", "host": "127.0.0.1", "port": @ELDIR@, "password": "passw0rd",
+      "rtp_port": @ELRTP@, "peer_rtp_port": @ELPORT@, "proxy_host": "" }
+  ],
+  "modes": {
+    "echolink": {
+      "version": 1,
+      "name": "Test Op",
+      "location": "Test bench",
+      "contacts": [
+        { "id": "eltest", "name": "Test node", "callsign": "*ELTEST*", "node": 9999 },
+        { "id": "nobody", "name": "Nobody", "callsign": "N0NONE-L" }
+      ],
+      "channels": [
+        { "id": "el-test", "number": 21, "name": "Test node", "server": "el", "contact": "eltest" },
+        { "id": "el-none", "number": 22, "name": "Nobody", "server": "el", "contact": "nobody" }
+      ]
+    }
+  }
+}

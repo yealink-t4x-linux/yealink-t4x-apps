@@ -135,6 +135,86 @@ def snake():
     save(im.resize((S, S), Image.LANCZOS), "snake")
 
 
+def cameras():
+    # CCTV: a video camera with a person in it, as Material's "Video Camera
+    # Front", white on dark blue; drawn four times over and scaled down smooth
+    k = 4
+    blue, white = (18, 42, 94), (244, 246, 250)
+    im = Image.new("RGB", (S * k, S * k), blue)
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle((14 * k, 26 * k, 66 * k, 70 * k), 7 * k, fill=white)         # the body
+    d.polygon([(66 * k, 41 * k), (84 * k, 30 * k), (84 * k, 66 * k), (66 * k, 55 * k)], fill=white)   # the lens
+    d.ellipse((33 * k, 33 * k, 47 * k, 47 * k), fill=blue)                            # the head
+    d.pieslice((26 * k, 50 * k, 54 * k, 78 * k), 180, 360, fill=blue)                 # the shoulders
+    d.rectangle((26 * k, 63 * k, 54 * k, 64 * k), fill=blue)
+    im = im.resize((S, S), Image.LANCZOS)
+    save(im, "cameras")
+
+
+def doom():
+    """A cacodemon: horns, one eye, teeth."""
+    N = 4
+    im = Image.new("RGB", (S * N, S * N), (10, 10, 14))
+    d = ImageDraw.Draw(im)
+
+    def P(*xy):
+        return tuple(v * N for v in xy)
+
+    d.polygon(P(14, 34, 26, 6, 40, 30), fill=(196, 188, 170))
+    d.polygon(P(82, 34, 70, 6, 56, 30), fill=(196, 188, 170))
+    d.ellipse(P(12, 20, 84, 92), fill=(158, 38, 36))
+    d.ellipse(P(16, 24, 80, 88), fill=(178, 46, 42))
+    d.ellipse(P(28, 34, 68, 50), fill=(120, 26, 26))
+    d.ellipse(P(34, 38, 62, 64), fill=(238, 232, 214))
+    d.ellipse(P(43, 44, 53, 56), fill=(24, 14, 12))
+    d.ellipse(P(24, 66, 72, 88), fill=(46, 8, 10))
+    for x in (30, 41, 52, 63):
+        d.polygon(P(x, 67, x + 8, 67, x + 4, 77), fill=(238, 232, 214))
+    save(im.resize((S, S), Image.LANCZOS), "doom")
+
+
+def ubersdr():
+    # a little waterfall: noise, three carriers, a tuning cursor and band ticks
+    N = 4
+    im = Image.new("RGB", (S * N, S * N), (8, 12, 24))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle((8 * N, 14 * N, 88 * N, 74 * N), 6 * N, fill=(14, 30, 64))
+    d.rounded_rectangle((10 * N, 16 * N, 86 * N, 72 * N), 4 * N, fill=(6, 12, 30))
+    for y in range(18, 71):
+        for x in range(11, 86):
+            v = 70 + 40 * math.sin(x * 0.7 + y * 0.3) + 30 * math.sin(x * 0.19 - y * 0.11)
+            if v < 0: v = 0
+            if v > 255: v = 255
+            col = (0, 0, 0)
+            if y < 24 + (x * 7) % 9:
+                col = (0, int(v * 0.55), int(v))
+            for j in range(N):
+                for i in range(N):
+                    im.putpixel((x * N + i, y * N + j), col)
+    # a few carriers
+    for cx, cc in ((22, (255, 210, 60)), (44, (255, 90, 50)), (68, (255, 210, 60))):
+        d.line((cx * N, 18 * N, cx * N, 71 * N), fill=cc, width=N)
+    d.line((52 * N, 18 * N, 52 * N, 71 * N), fill=(255, 40, 40), width=N)
+    for i in range(6):
+        x = 14 + i * 12
+        d.line((x * N, 78 * N, x * N, 84 * N), fill=(90, 150, 210), width=N)
+    d.rounded_rectangle((36 * N, 86 * N, 60 * N, 92 * N), 3 * N, fill=(150, 170, 200))
+    save(im.resize((S, S), Image.LANCZOS), "ubersdr")
+
+
+def radiohead():
+    # a handheld radio's outline: antenna, body, speaker grille, and a green RX lamp
+    im = Image.new("RGB", (S * 4, S * 4), BG)
+    d = ImageDraw.Draw(im)
+    k = 4
+    d.rounded_rectangle((60 * k, 8 * k, 66 * k, 34 * k), 3 * k, fill=(200, 200, 190))
+    d.rounded_rectangle((26 * k, 28 * k, 70 * k, 88 * k), 9 * k, fill=(244, 243, 238))
+    d.rounded_rectangle((32 * k, 36 * k, 64 * k, 52 * k), 3 * k, fill=(23, 23, 21))
+    d.ellipse((35 * k, 40 * k, 43 * k, 48 * k), fill=(53, 208, 127))
+    for i in range(4):
+        y = (60 + i * 6) * k
+        d.rounded_rectangle((34 * k, y, 62 * k, y + 3 * k), k, fill=(102, 101, 94))
+    save(im.resize((S, S), Image.LANCZOS), "radiohead")
 def loopback():
     # a 9-pin serial plug, TX joined to RX by a loop
     big = 384
@@ -166,4 +246,8 @@ links()
 demo()
 nes()
 snake()
+cameras()
+doom()
+ubersdr()
+radiohead()
 loopback()

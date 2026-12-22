@@ -1,0 +1,51 @@
+# model: t46s
+# codeplug: ysf
+# T46S, YSF: the same screens on 480x272 with soft keys; soft key 3 is the reflectors.
+waitframe 5000
+expect app
+waitlog radiohead: setup YSF over IP
+waitlog radiohead: link up
+wait 400
+shot build/t46-ysf-idle.png
+run $YSF call N0TST 2
+waitlog radiohead: call 1: N0TST to ALL via N0TST, YSF
+wait 800
+shot build/t46-ysf-rx.png
+waitlog radiohead: call 1 ended
+keydown mute
+waitlog radiohead: TX confirmed
+wait 1200
+shot build/t46-ysf-tx.png
+keyup mute
+waitlog radiohead: TX ended
+wait 300
+run sh -c "$YSF stats | grep -q 'transmission N0CALL to ALL DG-ID 0: GOOD'"
+waitlog radiohead: call 2 ended
+# Voice Wide: shown, not heard
+run $YSF call N0VW 1 vw
+waitlog radiohead: call 3: N0VW to ALL
+wait 300
+shot build/t46-ysf-vw.png
+waitlog radiohead: call 3 ended
+# Last heard, from the menu
+key soft4
+wait 300
+shot build/t46-ysf-menu.png
+key down
+key down
+key down
+key ok
+wait 300
+shot build/t46-ysf-lastheard.png
+key x
+# soft key 3: the reflectors
+key soft3
+wait 500
+shot build/t46-ysf-reflectors.png
+key x
+# the next memory, DG-ID 20
+key down
+wait 300
+shot build/t46-ysf-dg20.png
+key x
+waitscreen launcher 3000

@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# codeplug: mod
+# modules: fake
+# T48S, DMR with no vocoder device but a codec module that offers DMR's AMBE
+# alone (fakecodec/, a stand-in for a software vocoder): DMR and YSF are
+# available; D-STAR and M17 are listed as needing a vocoder. RadioHead starts it, hears a call through it
+# and talks through it; the master checks every burst. Then the module dies
+# mid-call: TX ends, and it is started again.
+waitframe 5000
+expect app
+waitlog radiohead: codec module radiohead.fakecodec 0.0.1: dmr-ambe
+waitlog radiohead: modes with a vocoder: DMR over IP, YSF over IP, EchoLink, AllStarLink, SDR receiver
+waitlog radiohead: link up
+waitlog radiohead: codec module radiohead.fakecodec: ready
+# its settings, handed on before the codec opened: the manifest's defaults here
+run sh -c "grep -q 'settings {\"greeting\":\"hello\",\"loud\":\"false\"}' $FAKECODEC_STATS"
+wait 300
+touch 247 423
+wait 500
+shot build/t48-module-modes.png
+key x
+wait 300
+run $MASTER call 2345678 2350 2 group $CALLFILE
+waitlog radiohead: call 1:
+wait 3500
+waitlog radiohead: call 1 ended
+run sh -c "grep -q 'decoded [1-9]' $FAKECODEC_STATS"
+keydown mute
+waitlog radiohead: TX confirmed
+wait 1500
+keyup mute
+waitlog radiohead: TX ended
+run sh -c "$MASTER stats | grep -q 'to TG 2350 slot 2: GOOD'"
+run sh -c "grep -q 'encoded [1-9]' $FAKECODEC_STATS"
+# the module dies while talking: TX ends with the vocoder missing, and it comes back
+keydown mute
+waitlog radiohead: TX confirmed
+run sh -c "pkill -f '[f]akecodec.py'"
+waitlog radiohead: codec module radiohead.fakecodec: failed
+waitlog radiohead: TX ended: vocoder_missing
+keyup mute
+wait 3000
+waitlog radiohead: codec module radiohead.fakecodec: ready

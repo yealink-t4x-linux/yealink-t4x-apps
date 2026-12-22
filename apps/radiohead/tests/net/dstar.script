@@ -1,0 +1,107 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# codeplug: ds
+# T48S, D-STAR: link to the test reflector over DExtra, the vocoder at D-STAR's rate, hear a call with a
+# message, talk (every frame checked, the message in the slow data), the parrot module, then the same
+# over DCS; a module typed on the keypad; a reflector that drops and refuses us; DMR and back.
+waitframe 5000
+expect app
+waitlog radiohead: setup D-STAR over IP
+waitlog radiohead: connecting to Test XLX (127.0.0.1
+waitlog radiohead: vocoder AMBE3003 V120.FAKE, 3 channels, D-STAR
+wait 1000
+run grep -q "radiohead: link up" build/sim.log
+run grep -q "linked N0CALL (D) on module C over DExtra" $DSLOG
+shot build/t48-ds-idle.png
+# a call: named from its header, its message read from the slow data
+run $DS call N0TST C 2 Hello from N0TST
+waitlog radiohead: call 1: N0TST/TEST to CQCQCQ via N0TST B, D-STAR
+wait 1000
+shot build/t48-ds-rx.png
+waitlog radiohead: call 1 ended
+wait 300
+# talking: every frame checked, and the message in the slow data
+keydown mute
+waitlog radiohead: keying: N0CALL to CQCQCQ, module C, D-STAR
+waitlog radiohead: TX confirmed
+wait 1500
+shot build/t48-ds-tx.png
+keyup mute
+waitlog radiohead: TX ended
+wait 300
+run sh -c "$DS stats | grep -q \"transmission N0CALL to CQCQCQ module C over DExtra: GOOD.*message 'T48 RadioHead test'\""
+# the parrot module: the next memory connects again; what was said comes back
+key down
+waitlog radiohead: connecting to Test XLX (127.0.0.1
+wait 1000
+run grep -q "linked N0CALL (D) on module Z over DExtra" $DSLOG
+keydown mute
+waitlog radiohead: TX confirmed
+wait 1500
+keyup mute
+waitlog radiohead: TX ended
+wait 300
+run sh -c "$DS stats | grep -q 'module Z over DExtra: GOOD'"
+waitlog radiohead: call 2: N0CALL/T48 to CQCQCQ
+waitlog radiohead: call 2 ended
+# DCS: the next memory
+key down
+waitlog radiohead: connecting to Test XLX, DCS
+wait 1000
+run grep -q "linked N0CALL (D) on module C over DCS" $DSLOG
+run $DS call N0TST C 2 Over DCS
+waitlog radiohead: call 3: N0TST/TEST to CQCQCQ
+waitlog radiohead: call 3 ended
+keydown mute
+waitlog radiohead: TX confirmed
+wait 1500
+keyup mute
+waitlog radiohead: TX ended
+wait 300
+run sh -c "$DS stats | grep -q \"module C over DCS: GOOD.*message 'T48 RadioHead test'\""
+# and its parrot
+key down
+waitlog radiohead: connecting to Test XLX, DCS
+wait 1000
+keydown mute
+waitlog radiohead: TX confirmed
+wait 1500
+keyup mute
+waitlog radiohead: TX ended
+wait 300
+run sh -c "$DS stats | grep -q 'module Z over DCS: GOOD'"
+waitlog radiohead: call 4: N0CALL/T48 to CQCQCQ
+waitlog radiohead: call 4 ended
+# the module: typed as on a phone (2, 2: B), OK
+touch 399 423
+wait 500
+shot build/t48-ds-module.png
+key 2
+key 2
+key ok
+waitlog radiohead: connecting to Test XLX, DCS
+wait 1000
+run grep -q "linked N0CALL (D) on module B over DCS" $DSLOG
+# the reflector drops us and then refuses
+run $DS refuse on
+run $DS kick
+waitlog radiohead: link connecting: link_lost
+waitlog radiohead: link down: login_refused
+wait 300
+shot build/t48-ds-refused.png
+run $DS refuse off
+# the mode list: DMR, then back by a D-STAR memory's number
+touch 247 423
+wait 500
+shot build/t48-ds-modes.png
+key up
+key up
+key ok
+waitlog radiohead: setup DMR over IP
+waitlog radiohead: vocoder AMBE3003 V120.FAKE, 3 channels, AMBE+2
+key 3
+key 1
+key hash
+waitlog radiohead: setup D-STAR over IP
+waitlog radiohead: vocoder AMBE3003 V120.FAKE, 3 channels, D-STAR
+key x
+waitscreen launcher 3000

@@ -1,0 +1,272 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later
+ * Over Bootstrap 5 (vendor/bootstrap): the look of the phone's web setup page (the
+ * yealink-t4x-linux firmware's webconfig/style.css). Its colours are CSS variables. On the
+ * phone, the page links the phone's /theme.css and wears the phone's theme (Switchboard,
+ * Directory or Two-tone) and its fonts. Anywhere else it is Switchboard, the variables below,
+ * dark unless the browser asks for light. Colour only in lamps: the small squares beside
+ * what is unsaved, wrong or done. */
+:root, [data-theme=switchboard] {
+  color-scheme: dark; --face: "T48 B612"; --bg: #000; --panel: #171715; --key: #24241f; --on-key: #f4f3ee; --line: #3a3a35;
+  --text: #f4f3ee; --dim: #a3a299; --lit: #ffb000; --good: #35d07f; --bad: #ff5a47; --sel: #f4f3ee; --on-sel: #000; --on-bad: #000;
+  --head: #000; --on-head: #f4f3ee; --first: #f4f3ee; --on-first: #000; --field: #000; --r: 3px;
+}
+@media (prefers-color-scheme: light) {
+  :root, [data-theme=switchboard] {
+    color-scheme: light; --bg: #f4f3ee; --panel: #fff; --key: #e3e2da; --on-key: #000; --line: #c4c3ba; --text: #000; --dim: #5e5d57;
+    --lit: #e09a00; --good: #0b9a52; --bad: #cf2f1a; --sel: #000; --on-sel: #f4f3ee; --on-bad: #fff; --head: #f4f3ee; --on-head: #000;
+    --first: #000; --on-first: #f4f3ee; --field: #f4f3ee;
+  }
+}
+:root {
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  /* Bootstrap's own colours, from ours */
+  --bs-body-bg: var(--bg); --bs-body-color: var(--text); --bs-emphasis-color: var(--text); --bs-secondary-color: var(--dim);
+  --bs-border-color: var(--line); --bs-border-radius: var(--r); --bs-border-radius-sm: var(--r); --bs-body-font-family: var(--face), system-ui, sans-serif;
+  --bs-body-font-size: 15px; --bs-body-line-height: 1.45; --bs-link-color: var(--text); --bs-link-hover-color: var(--text);
+  --bs-link-color-rgb: currentColor; --bs-code-color: inherit;
+}
+body { margin: 0; font: 15px/1.45 var(--face), system-ui, sans-serif; color: var(--text); background: var(--bg);
+  display: flex; flex-direction: column; min-height: 100vh; }
+a { color: inherit; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 2px; }
+a:hover { text-decoration-color: currentColor; }
+:focus-visible { outline: 2px solid var(--text); outline-offset: 1px; }
+.btn:focus-visible { outline: 2px solid var(--text); outline-offset: 1px; box-shadow: none; }
+
+/* ---- lamps: the only colour ---- */
+#dirty::before, #probs::before, #status:not(:empty)::before, .notice::before {
+  content: ""; display: inline-block; flex: none; width: 10px; height: 10px; border-radius: 2px; background: var(--line); }
+
+/* ---- the bar: its name, the parts of the code plug, what is unsaved; the file's buttons under it ---- */
+header.luci-header { position: sticky; top: 0; z-index: 20; background: var(--bg); }
+.luci-bar { display: flex; align-items: center; gap: 4px 16px; padding: 8px 24px; border-bottom: 2px solid var(--line); }
+.brand { font-weight: 700; font-size: 1.06rem; white-space: nowrap; margin-right: 8px; }
+#nav[hidden], .actions [hidden] { display: none; }
+#nav { display: flex; flex-wrap: wrap; gap: 4px; }
+#nav button { color: inherit; background: none; border: 0; border-radius: var(--r); padding: 6px 12px; font: inherit;
+  display: flex; align-items: center; gap: 8px; cursor: pointer; }
+#nav button:hover { background: var(--panel); }
+#nav button.on { background: var(--sel); color: var(--on-sel); font-weight: 700; }
+.count { background: var(--bad); color: var(--on-bad); border-radius: var(--r); font-size: .78rem; line-height: 18px; padding: 0 6px;
+  min-width: 18px; text-align: center; font-weight: 700; }
+.count.none { display: none; }
+.indicators { margin-left: auto; display: flex; align-items: center; gap: 16px; }
+#dirty, #probs { display: inline-flex; align-items: center; gap: 8px; padding: 0; background: none; color: var(--text);
+  font-size: .9rem; font-weight: 700; white-space: nowrap; border-radius: 0; }
+#dirty { visibility: hidden; }
+#dirty::before { background: var(--lit); }
+#dirty.on { visibility: visible; }
+#probs { text-decoration: none; }
+#probs::before { background: var(--bad); }
+#probs:hover { text-decoration: underline; }
+#probs[hidden] { display: none; }
+.problems-box .problems { max-height: 50vh; overflow: auto; }
+.file { color: var(--dim); font-family: var(--mono); font-size: .85rem; white-space: nowrap; }
+.luci-actions { display: flex; align-items: center; gap: 12px; padding: 8px 24px; border-bottom: 2px solid var(--line); }
+#status { display: inline-flex; align-items: center; gap: 8px; font-size: .9rem; font-weight: 700; }
+#status::before { background: var(--good); }
+.actions { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.actions .gap { width: 8px; }
+.btn.cbi-button:disabled { opacity: .4; }
+
+main, main.container-fluid { flex: 1; padding: 24px 24px 64px; min-width: 0; }
+footer { padding: 12px 24px; color: var(--dim); font-size: .82rem; text-align: right; }
+
+/* ---- pages and sections ---- */
+h2 { font-size: 1.5rem; line-height: 1.2; font-weight: 700; margin: 0 0 8px; color: inherit; }
+h3 { font-size: 1.06rem; font-weight: 700; margin: 0 0 12px; color: inherit; }
+.lead { color: var(--dim); font-size: inherit; font-weight: normal; margin: 0 0 16px; max-width: 80ch; }
+.muted, .small { color: var(--dim); }
+.small { font-size: .85rem; }
+.card { background: var(--panel); color: inherit; border: 0; border-radius: var(--r); padding: 20px 24px; margin: 0 0 8px; }
+.card > p:last-child { margin-bottom: 0; }
+.extras { font-size: .85rem; color: var(--dim); margin: 8px 0 0; }
+.notice { display: flex; align-items: baseline; gap: 12px; font-weight: 700; margin: 0 0 12px; }
+.notice::before { background: var(--lit); }
+code, pre, .mono { font-family: var(--mono); font-size: .88em; }
+code { color: inherit; }
+pre { background: var(--field); border: 1px solid var(--line); border-radius: var(--r); padding: 12px; overflow: auto; color: inherit; }
+pre.file { max-height: 75vh; white-space: pre; }
+
+/* ---- buttons: the phone's keys; the first thing to do inverse, Delete in red type ---- */
+.btn.cbi-button { font: inherit; font-size: .9rem; font-weight: 700; line-height: 1.3; padding: 6px 16px; border: 0; border-radius: var(--r);
+  color: var(--on-key); background: var(--key); box-shadow: none; text-shadow: none; }
+.btn.cbi-button:hover, .btn.cbi-button:active { color: var(--on-key); background: var(--line); }
+.btn.cbi-button-apply { background: var(--first); color: var(--on-first); }
+.btn.cbi-button-apply:hover, .btn.cbi-button-apply:active { background: var(--dim); color: var(--on-first); }
+.btn.cbi-button-remove { color: var(--bad); }
+.btn.cbi-button-remove:hover, .btn.cbi-button-remove:active { background: var(--bad); color: var(--on-bad); }
+.btn.cbi-button-link { background: transparent; color: inherit; }
+.btn.cbi-button-link:hover { background: var(--bg); color: inherit; }
+.btn.cbi-button.on { background: var(--sel); color: var(--on-sel); }
+
+/* ---- form rows: the title on the left, the field and its description on the right ---- */
+.form-control, .form-select { font: inherit; font-size: .95rem; line-height: 1.35; padding: 6px 10px; border: 1px solid var(--line); border-radius: var(--r);
+  background-color: var(--field); color: var(--text); box-shadow: none; min-width: 0; }
+.form-select { -webkit-appearance: auto; appearance: auto; background-image: none; padding-right: 6px; }
+.form-control-sm, .form-select-sm { font-size: .95rem; padding: 6px 10px; border-radius: var(--r); }
+.form-select-sm { padding-right: 6px; }
+.form-control:focus, .form-select:focus { border-color: var(--line); background-color: var(--field); color: var(--text); box-shadow: none;
+  outline: 2px solid var(--text); outline-offset: 1px; }
+.form-control::placeholder { color: var(--dim); opacity: .7; }
+.form-check-input { background-color: var(--field); border-color: var(--line); }
+.form-check-input:checked { background-color: var(--first); border-color: var(--first); }
+input[type=checkbox] { accent-color: var(--text); width: 18px; height: 18px; }
+.grid { display: block; }
+.field { display: grid; grid-template-columns: minmax(120px, 200px) minmax(0, 1fr); column-gap: 24px; align-items: start;
+  padding: 10px 0; border-bottom: 2px solid var(--bg); margin: 0; }
+.grid > .field:last-child { border-bottom: 0; padding-bottom: 0; }
+.grid > .field:first-child { padding-top: 0; }
+.field .name { grid-column: 1; grid-row: 1 / span 3; text-align: right; padding-top: 7px; color: var(--dim); font-weight: normal; font-size: .9rem; }
+.field .control { grid-column: 2; display: flex; align-items: center; gap: 8px; max-width: 440px; }
+.field .unit { color: var(--dim); font-size: .85rem; white-space: nowrap; }
+.field .help { grid-column: 2; font-size: .85rem; color: var(--dim); margin-top: 4px; max-width: 70ch; }
+.field .err { grid-column: 2; display: flex; align-items: baseline; gap: 8px; font-size: .85rem; color: var(--text); font-weight: 700; margin-top: 4px; }
+.field .err::before { content: ""; flex: none; width: 10px; height: 10px; border-radius: 2px; background: var(--bad); }
+.field .err:empty { display: none; }
+.field.bad .form-control, .field.bad .form-select { border-color: var(--bad); box-shadow: inset 0 0 0 1px var(--bad); }
+
+/* ---- tables: the phone's lists, a panel with rows parted by the page's colour ---- */
+.table { --bs-table-bg: var(--panel); --bs-table-color: var(--text); --bs-table-striped-bg: var(--panel); --bs-table-striped-color: var(--text);
+  --bs-table-hover-bg: var(--key); --bs-table-hover-color: var(--on-key); --bs-table-active-bg: var(--sel); --bs-table-active-color: var(--on-sel);
+  --bs-table-border-color: var(--bg);
+  background: var(--panel); border: 0; border-collapse: separate; border-spacing: 0; border-radius: var(--r); overflow: hidden; margin: 0; font-size: inherit; }
+.table th { font-weight: normal; font-size: .85rem; color: var(--dim); background: var(--panel); border-bottom: 0; padding: 12px 12px 8px; white-space: nowrap; }
+.table td { border-top: 2px solid var(--bg); border-bottom: 0; padding: 8px 12px; vertical-align: middle; }
+.table th:first-child, .table td:first-child { padding-left: 20px; }
+.table th:last-child, .table td:last-child { padding-right: 20px; }
+table.list tr[data-path] { cursor: pointer; }
+table.list tr.sel > td, table.list tr.sel > td:first-child { box-shadow: inset 0 0 0 9999px var(--sel); color: var(--on-sel); font-weight: 700; }
+table.list tr.sel > td .muted { color: inherit; }
+table.list tr.kept { color: var(--dim); font-style: italic; }
+tr.bad > td:first-child { box-shadow: inset 4px 0 var(--bad); }
+tr.bad.sel > td:first-child { box-shadow: inset 4px 0 var(--bad), inset 0 0 0 9999px var(--sel); }
+.num { text-align: right; font-variant-numeric: tabular-nums; width: 1%; white-space: nowrap; }
+.grid-table td { padding: 4px 6px; }
+.grid-table .field { display: block; padding: 0; border: 0; }
+.grid-table .field .name { display: none; }
+.grid-table .field .control { max-width: none; }
+.add { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 16px 0 0; }
+.add .form-select { width: auto; }
+.split { display: block; }
+
+/* ---- tabs: as the menu ---- */
+.tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 16px; }
+.tabs .btn.cbi-button { background: none; color: inherit; font-weight: normal; padding: 6px 12px; }
+.tabs .btn.cbi-button:hover { background: var(--panel); }
+.tabs .btn.cbi-button.on { background: var(--sel); color: var(--on-sel); font-weight: 700; }
+
+/* ---- editing in a window ---- */
+.cbi-modal-wrap { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, .6); overflow: auto; display: flex; justify-content: center; align-items: flex-start; padding: 48px 16px; }
+.cbi-modal { background: var(--panel); color: var(--text); width: 100%; max-width: 760px; border-radius: var(--r); padding: 20px 24px;
+  border: 2px solid var(--line); margin: 0; }
+.cbi-modal.wide { max-width: 980px; }
+.cbi-modal > h3 { font-size: 1.25rem; margin-bottom: 16px; }
+.cbi-modal .table, .cbi-modal .table th { --bs-table-bg: var(--panel); background: var(--panel); }
+.modal-actions { display: flex; gap: 8px; justify-content: flex-end; border-top: 2px solid var(--bg); padding-top: 16px; margin: 16px -24px 0; padding-left: 24px; padding-right: 24px; }
+.modal-actions .left { margin-right: auto; display: flex; gap: 8px; }
+body.modal-open { overflow: hidden; }
+.picker-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.picker-filters .form-select { width: auto; }
+.picker-filters .form-control { flex: 1 1 180px; width: auto; }
+table.picks td { padding: 4px 12px; }
+table.picks .btn.cbi-button { padding: 2px 10px; }
+.picks-wrap { max-height: 55vh; overflow: auto; }
+
+/* ---- problems, help, the welcome ---- */
+.problems { padding-left: 18px; }
+.problems li { margin: 4px 0; }
+.problems a { font-weight: 700; }
+.problems .ok { list-style: none; margin-left: -18px; display: flex; align-items: baseline; gap: 12px; font-weight: 700; }
+.problems .ok::before { content: ""; flex: none; width: 10px; height: 10px; border-radius: 2px; background: var(--good); }
+.help-list { font-size: .85rem; color: var(--dim); margin-top: 24px; }
+.help-list div { display: grid; grid-template-columns: 90px 1fr; gap: 12px; margin: 4px 0; }
+.help-list dt { font-weight: 700; } .help-list dd { margin: 0; }
+.welcome { margin-top: 24px; }
+.buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+.json-box pre.file { color: inherit; max-height: 65vh; }
+
+/* ---- channels: the mode shown, and sorting by a column ---- */
+.add .show { margin-left: auto; display: flex; align-items: center; gap: 8px; color: var(--dim); }
+th.sortable { cursor: pointer; user-select: none; }
+th.sortable:hover { color: var(--text); }
+th.sortable.on { color: var(--text); font-weight: 700; }
+
+/* ---- tablets and phones ---- */
+@media (max-width: 900px) {
+  .luci-bar { flex-wrap: wrap; padding: 8px 16px; }
+  #nav { order: 3; flex: 1 0 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  #nav button { white-space: nowrap; }
+  .luci-actions { flex-wrap: wrap; padding: 8px 16px; }
+  .actions { margin-left: 0; }
+  .actions .gap { display: none; }
+  main, main.container-fluid { padding: 20px 16px 48px; }
+  .card { padding: 16px; }
+  .table .opt { display: none; }
+  .cbi-modal-wrap { padding: 12px 8px; }
+  .cbi-modal { padding: 16px; }
+  .modal-actions { margin: 16px -16px 0; padding-left: 16px; padding-right: 16px; }
+  .grid-table-wrap { overflow-x: auto; }
+}
+@media (max-width: 600px) {
+  .file { display: none; }
+  .table .opt-s { display: none; }
+  .field { grid-template-columns: 1fr; }
+  .field .name { grid-row: auto; text-align: left; padding-top: 0; margin-bottom: 4px; }
+  .field .control, .field .help, .field .err { grid-column: 1; }
+  .field .control { max-width: none; }
+  .add .show { margin-left: 0; }
+  h2 { font-size: 1.3rem; }
+}
+
+/* a zone's channels, each to take out; below them, a search to add more */
+.field .control.zone-edit { display: block; max-width: 560px; }
+.zone-channels, .zone-found { list-style: none; padding: 0; margin: 4px 0 0; }
+.zone-channels { max-height: 40vh; overflow-y: auto; }
+.zone-channels li, .zone-found li { display: flex; align-items: baseline; gap: 8px; padding: 4px 0; border-bottom: 2px solid var(--bg); }
+.zone-acts { margin-left: auto; display: flex; gap: 2px; flex: none; }
+.zone-acts .btn.cbi-button { padding: 0 8px; }
+.zone-acts .move { min-width: 2em; }
+.zone-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.zone-head .btn.cbi-button { padding: 2px 10px; }
+.zone-add input { width: 100%; }
+.zone-channels li:last-child, .zone-found li:last-child { border-bottom: 0; }
+.zone-channels .num, .zone-found .num { display: inline-block; min-width: 2.2em; text-align: right; font-variant-numeric: tabular-nums; }
+.zone-channels .muted, .zone-found .muted { font-size: .85em; }
+.zone-add { margin-top: 12px; }
+.zone-add label { display: block; font-weight: 700; }
+.zone-add input { max-width: 440px; margin-top: 4px; font-weight: normal; }
+
+/* on the phone, the web setup page's bar above already names the page; until its theme has come, nothing */
+body.on-phone .luci-bar .brand { display: none; }
+html.theming body { visibility: hidden; }
+
+/* ---- Directory: paper and ink, rounder, a hairline round each panel and key, round lamps ---- */
+[data-theme=directory] .card, [data-theme=directory] .table, [data-theme=directory] .cbi-modal { border: 1px solid var(--line); border-radius: 6px; }
+[data-theme=directory] .table td { border-top: 1px solid var(--line); }
+[data-theme=directory] .field, [data-theme=directory] .zone-channels li, [data-theme=directory] .zone-found li { border-bottom-width: 1px; border-bottom-color: var(--line); }
+[data-theme=directory] .modal-actions { border-top: 1px solid var(--line); }
+[data-theme=directory] .btn.cbi-button { border: 1px solid var(--line); border-radius: 6px; }
+[data-theme=directory] .btn.cbi-button:hover { background: var(--bg); }
+[data-theme=directory] .btn.cbi-button-apply { border-color: var(--first); }
+[data-theme=directory] .btn.cbi-button-apply:hover { background: var(--dim); }
+[data-theme=directory] .btn.cbi-button-remove:hover { background: var(--bad); border-color: var(--bad); }
+[data-theme=directory] .btn.cbi-button-link, [data-theme=directory] .tabs .btn.cbi-button { border-color: transparent; }
+[data-theme=directory] .luci-bar, [data-theme=directory] .luci-actions { border-bottom-width: 1px; }
+[data-theme=directory] #dirty::before, [data-theme=directory] #probs::before, [data-theme=directory] #status:not(:empty)::before,
+[data-theme=directory] .notice::before, [data-theme=directory] .field .err::before, [data-theme=directory] .problems .ok::before { border-radius: 50%; }
+
+/* ---- Two-tone: rounded, the keys standing up on their lips, round lamps ---- */
+[data-theme=twotone] .card, [data-theme=twotone] .table, [data-theme=twotone] .cbi-modal { border-radius: 16px; }
+[data-theme=twotone] #nav button, [data-theme=twotone] .tabs .btn.cbi-button { border-radius: 12px; }
+[data-theme=twotone] .form-control, [data-theme=twotone] .form-select { border-radius: 10px; }
+[data-theme=twotone] .btn.cbi-button { border-radius: 12px; box-shadow: 0 3px 0 var(--lip); margin-bottom: 3px; }
+[data-theme=twotone] .btn.cbi-button:hover { background: var(--key); filter: brightness(.94); }
+[data-theme=twotone] .btn.cbi-button-apply { box-shadow: 0 3px 0 #b98a1f; }
+[data-theme=twotone] .btn.cbi-button-apply:hover { background: var(--first); }
+[data-theme=twotone] .btn.cbi-button-remove { background: var(--bad); color: var(--on-bad); box-shadow: 0 3px 0 rgba(0, 0, 0, .35); }
+[data-theme=twotone] .btn.cbi-button-remove:hover { background: var(--bad); color: var(--on-bad); }
+[data-theme=twotone] .btn.cbi-button-link, [data-theme=twotone] .tabs .btn.cbi-button { box-shadow: none; margin-bottom: 0; }
+[data-theme=twotone] .btn.cbi-button-link:hover, [data-theme=twotone] .tabs .btn.cbi-button:hover { background: var(--panel); filter: none; }
+[data-theme=twotone] .tabs .btn.cbi-button.on { background: var(--sel); }
+[data-theme=twotone] #dirty::before, [data-theme=twotone] #probs::before, [data-theme=twotone] #status:not(:empty)::before,
+[data-theme=twotone] .notice::before, [data-theme=twotone] .field .err::before, [data-theme=twotone] .problems .ok::before { border-radius: 50%; }

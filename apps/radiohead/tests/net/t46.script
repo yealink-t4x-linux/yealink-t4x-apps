@@ -1,0 +1,43 @@
+# model: t46s
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# T46S: the same screens on 480x272 with soft keys.
+waitframe 5000
+expect app
+waitlog radiohead: link up
+waitlog radiohead: vocoder ready
+wait 400
+shot build/t46-idle.png
+run $MASTER call 2345678 2350 2 group $CALLFILE
+waitlog radiohead: call 1:
+wait 1200
+shot build/t46-rx.png
+wait 3000
+waitlog radiohead: call 1 ended
+keydown mute
+waitlog radiohead: TX confirmed
+wait 1200
+shot build/t46-tx.png
+keyup mute
+waitlog radiohead: TX ended
+run sh -c "$MASTER stats | grep -q 'GOOD'"
+key soft4
+wait 300
+shot build/t46-menu.png
+key down
+key down
+key ok
+wait 500
+shot build/t46-servers.png
+key soft4
+key soft3
+wait 500
+shot build/t46-talkgroup.png
+key 9
+key 1
+wait 200
+shot build/t46-talkgroup-entry.png
+key hash
+wait 300
+shot build/t46-idle-91.png
+key x
+waitscreen launcher 3000

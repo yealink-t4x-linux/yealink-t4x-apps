@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# T48S: a sender whose clock is off real time. A call 1.7% slow would run the held-back sound out after some 14 s
+# (FreeSTAR's parrot was 1.1% slow); stretched, it plays through with no hole. One 1.7% fast is squeezed, so the
+# delay doesn't grow.
+waitframe 5000
+expect app
+waitlog radiohead: link up
+waitlog radiohead: vocoder ready
+wait 400
+# thirty seconds of a call
+run sh -c "python3 -c \"import sys; sys.stdout.buffer.write(bytes.fromhex('b9e881526173002a6b') * 1500)\" > $CALLFILE.long"
+run $MASTER pace 61000
+run $MASTER call 2345678 2350 2 group $CALLFILE.long
+waitlog radiohead: call 1:
+wait 31000
+waitlog radiohead: call 1 ended
+run sh -c "grep 'call 1 stats' build/sim.log | grep -q ', 0 holes in the sound'"
+run sh -c "grep 'call 1 stats' build/sim.log | grep -q 'stretched +'"
+run $MASTER pace 59000
+run $MASTER call 2345678 2350 2 group $CALLFILE.long
+waitlog radiohead: call 2:
+wait 30000
+waitlog radiohead: call 2 ended
+run sh -c "grep 'call 2 stats' build/sim.log | grep -q ', 0 holes in the sound'"
+run sh -c "grep 'call 2 stats' build/sim.log | grep -q 'stretched -'"
+run $MASTER pace 60000

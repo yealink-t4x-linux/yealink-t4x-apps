@@ -28,7 +28,7 @@ env:
   # firmware's main has added before sdk-latest catches up.
   SDK_STABLE: sdk-latest
   SDK_TESTING: system-latest
-  SDK_URL: https://github.com/M0LTE/yealink-t48s/releases/download
+  SDK_URL: https://github.com/yealink-t4x-linux/yealink-t4x-linux/releases/download
 
 jobs:
   build:
@@ -36,6 +36,10 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+
+      # The simulator build of ubersdr decodes Opus and reads gzip.
+      - name: Host libraries
+        run: sudo apt-get update && sudo apt-get install -y libopus-dev zlib1g-dev
 
       # Both SDKs: this branch builds with its own, and channels.sh builds the
       # other branch with the other's

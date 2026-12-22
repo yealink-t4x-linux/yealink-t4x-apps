@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:yealink-t48s:radio:allstar:1",
+  "title": "RadioHead code plug, AllStarLink section version 1",
+  "description": "modes.allstar in a code plug of format version 2. Keys not described here are allowed and must be kept. The app connects as an app, not a node: with App Authentication the station's callsign is station.callsign and the portal password is the allstar-net server's. See README.md beside this file.",
+  "type": "object",
+  "required": ["version"],
+  "properties": {
+    "version": { "const": 1, "description": "This section's own version. A newer one is kept whole and not used." },
+    "client_id": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", "description": "This app's client id for App Authentication: a version 4 UUID the app makes once and keeps. Leave it to the app." },
+    "contacts": {
+      "type": "array",
+      "description": "Nodes, by number. The app uses the first 256 with an id of their own and a node number; the rest are kept.",
+      "items": { "$ref": "#/$defs/contact" }
+    },
+    "channels": {
+      "type": "array",
+      "description": "The app uses channels that go through a server (module allstar-net) to a contact, up to 100 channels of every mode together; the rest are kept, and their numbers and ids stay taken.",
+      "items": { "$ref": "#/$defs/channel" }
+    }
+  },
+  "$defs": {
+    "contact": {
+      "type": "object",
+      "required": ["id", "node"],
+      "properties": {
+        "id": { "$ref": "urn:yealink-t48s:radio:codeplug:2#/$defs/id" },
+        "name": { "$ref": "urn:yealink-t48s:radio:codeplug:2#/$defs/name" },
+        "node": { "type": "string", "pattern": "^[0-9]{1,7}$", "description": "The node's number. Its address comes from the AllStarLink directory (DNS), unless host is given." },
+        "host": { "type": "string", "maxLength": 63, "description": "A private node's address, or one not in the directory." },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535, "default": 4569, "description": "With host: its IAX2 port." }
+      }
+    },
+    "channel": {
+      "allOf": [{ "$ref": "urn:yealink-t48s:radio:codeplug:2#/$defs/channel_base" }],
+      "type": "object",
+      "required": ["contact"],
+      "properties": {
+        "contact": { "$ref": "urn:yealink-t48s:radio:codeplug:2#/$defs/id", "description": "The node to connect to, by contact id. Part of where to connect, so changing channel connects again." }
+      }
+    }
+  }
+}

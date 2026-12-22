@@ -1,0 +1,12 @@
+{
+  "id": "doom",
+  "name": "Doom",
+  "version": "0.1.0",
+  "description": "Plays Doom and Freedoom: Freedoom comes with it, and WADs load from a USB stick",
+  "api": 4,
+  "exec": "doom",
+  "icon": "icon.ppm",
+  "category": "Games",
+  "permissions": ["audio-out"],
+  "settings": []
+}

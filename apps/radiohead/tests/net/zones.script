@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# codeplug: zones
+# T48S, zones: the channel list shows every channel of the mode, then one zone's of every mode in the
+# zone's order (picked from the Zones list, the Zones soft key 2; or right), the zone in use is kept in the code plug; up and down
+# step through the zone in its order, into another mode where the next channel is of it; left and
+# right on the main screen change zone, onto its first channel unless the one in use is in it.
+waitframe 5000
+expect app
+waitlog radiohead: link up
+wait 300
+# the channels: every channel; Zones opens the Zones list, All channels first and in use; Local picked
+key ok
+wait 500
+shot build/t48-zones-all.png
+key soft2
+wait 500
+shot build/t48-zones-list.png
+key down
+key ok
+waitlog radiohead: zone: Local
+wait 500
+shot build/t48-zones-local.png
+# the Zones list again, and back without picking: still Local
+key soft2
+wait 300
+key x
+wait 300
+run grep -q '"zone":"local"' build/sim/radiohead/codeplug.json
+run grep -q '"zone":"local"' build/sim/radiohead/codeplug.json
+key right
+waitlog radiohead: zone: Far away
+key left
+waitlog radiohead: zone: Local
+# changing zone in the list leaves the channel alone
+run grep -q '"channel":"one"' build/sim/radiohead/codeplug.json
+key x
+wait 300
+# Local is Three, Eleven (M17), One: down from One, the last, goes round to Three
+key down
+wait 800
+run grep -q '"channel":"three"' build/sim/radiohead/codeplug.json
+# then Eleven, an M17 channel: the mode changes with it
+key down
+waitlog radiohead: setup M17 over IP
+wait 500
+run grep -q '"channel":"m17-a"' build/sim/radiohead/codeplug.json
+shot build/t48-zones-m17.png
+# and up, back to Three, DMR again
+key up
+wait 800
+run grep -q '"channel":"three"' build/sim/radiohead/codeplug.json
+# right on the main screen: Far away, which has no Three, so its first, Two
+key right
+waitlog radiohead: zone: Far away
+wait 500
+run grep -q '"channel":"two"' build/sim/radiohead/codeplug.json
+shot build/t48-zones-main.png
+# left: Local again, which has no Two, so its first, Three
+key left
+waitlog radiohead: zone: Local
+wait 500
+run grep -q '"channel":"three"' build/sim/radiohead/codeplug.json
+# right twice: Far away (Three is not in it: Two), then every channel, staying on Two
+key right
+waitlog radiohead: zone: Far away
+key right
+waitlog radiohead: zone: all
+wait 500
+run grep -q '"channel":"two"' build/sim/radiohead/codeplug.json
+run sh -c "! grep -q '\"zone\":' build/sim/radiohead/codeplug.json"
+key x
+waitscreen launcher 3000

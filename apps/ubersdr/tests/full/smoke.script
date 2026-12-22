@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The list from the stub's directory, My receiver, the waterfall, a band,
+# a mode, a filter, zoom and mute, then back to the list and the launcher.
+waitframe 8000
+expect app
+wait 2500
+shot build/list.png
+touch 400 80
+wait 4000
+shot build/rx.png
+
+# 17m: the band sets the frequency, mode and a 100 kHz view
+touch 430 377
+wait 2500
+shot build/band.png
+run sh -c 'grep -q "\"type\":\"tune\",\"frequency\":18100000" tests/messages.log'
+run sh -c 'grep -q "\"type\":\"zoom\"" tests/messages.log'
+
+# LSB from the mode row, a different filter, a zoom step and mute
+touch 120 430
+wait 1000
+run sh -c 'grep -q "\"mode\":\"lsb\"" tests/messages.log'
+touch 390 430
+wait 1000
+run sh -c 'grep -q "\"type\":\"tune\"" tests/messages.log'
+touch 602 430
+wait 1000
+run sh -c 'grep -q "\"type\":\"zoom\"" tests/messages.log'
+touch 660 430
+wait 1000
+run sh -c 'grep -q "\"type\":\"set_mute\",\"muted\":true" tests/messages.log'
+shot build/muted.png
+
+# up zooms in; a held right key scrolls faster than a tap
+key up
+wait 1000
+run sh -c 'grep -q "\"type\":\"zoom\"" tests/messages.log'
+keydown right
+wait 1200
+keyup right
+wait 500
+run sh -c 'test $(grep -c "\"type\":\"tune\"" tests/messages.log) -ge 6'
+
+# MW sets the 9 kHz step and tunes to 1 MHz
+touch 688 377
+wait 2000
+run sh -c 'grep -q "\"frequency\":1000000" tests/messages.log'
+shot build/mw.png
+
+key x
+wait 1000
+key x
+waitscreen launcher 5000

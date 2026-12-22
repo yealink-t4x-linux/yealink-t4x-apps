@@ -2,3 +2,6 @@ build/
 site/
 __pycache__/
 .sdk/
+apps/ubersdr/tests/messages.log
+apps/ubersdr/tests/stub.pid
+.claude/

@@ -1,0 +1,32 @@
+{
+  "format": "radio-codeplug",
+  "version": 2,
+  "station": { "callsign": "N0CALL" },
+  "settings": { "tx_timeout": 180, "tx_audio": "tone", "channel": "parrot",
+    "codecs": { "dmr-ambe": "radiohead.fakecodec", "dstar-ambe": "radio.nothere" } },
+  "devices": [
+    { "id": "dmr-net", "name": "DMR network", "module": "mmdvm-net", "server": "test" },
+    { "id": "ysf-net", "name": "YSF network", "module": "ysf-net", "server": "ysfrefl" },
+    { "id": "codec", "name": "AMBEserver", "module": "ambe", "connection": { "type": "udp", "host": "127.0.0.1", "port": @AMBEPORT@ } }
+  ],
+  "servers": [
+    { "id": "test", "name": "Test master", "module": "mmdvm-net", "host": "127.0.0.1", "port": @PORT@, "password": "passw0rd" },
+    { "id": "ysfrefl", "name": "Test reflector", "module": "ysf-net", "host": "127.0.0.1", "port": @YSFPORT@ },
+    { "id": "ysf-none", "name": "Nobody there", "module": "ysf-net", "host": "127.0.0.1", "port": 9 }
+  ],
+  "modes": {
+    "dmr": {
+      "version": 1,
+      "radio_id": 1234567,
+      "contacts": [ { "id": "tg-parrot", "name": "Parrot", "call": "group", "number": 9990 } ],
+      "channels": [ { "id": "parrot", "number": 1, "name": "Parrot", "server": "test", "slot": 2, "contact": "tg-parrot" } ]
+    },
+    "ysf": {
+      "version": 1,
+      "channels": [
+        { "id": "ysf-test", "number": 21, "name": "Test reflector", "server": "ysfrefl" },
+        { "id": "ysf-dg20", "number": 22, "name": "Test, DG-ID 20", "server": "ysfrefl", "dg_id": 20 }
+      ]
+    }
+  }
+}

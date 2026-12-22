@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The T46S at 480x272, no touch: the list's soft keys, My receiver, the
+# receiver's two soft key pages, and back to the launcher.
+waitframe 8000
+expect app
+wait 2500
+shot build/small-list.png
+key ok
+wait 4000
+shot build/small-rx.png
+key soft1
+wait 1000
+run sh -c 'grep -q "\"mode\":\"lsb\"" tests/messages.log'
+key soft2
+wait 1000
+run sh -c 'grep -q "\"type\":\"tune\"" tests/messages.log'
+key soft3
+wait 1000
+run sh -c 'grep -q "\"type\":\"tune\"" tests/messages.log'
+key soft4
+wait 500
+key soft3
+wait 1000
+run sh -c 'grep -q "\"type\":\"zoom\"" tests/messages.log'
+shot build/small-band.png
+key soft2
+wait 1000
+run sh -c 'grep -q "\"type\":\"set_mute\",\"muted\":true" tests/messages.log'
+shot build/small-controls.png
+key soft2
+wait 1000
+key soft4
+wait 500
+key x
+wait 1000
+key x
+waitscreen launcher 5000
