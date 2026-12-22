@@ -64,6 +64,17 @@ vdec *vdec_new(int deblock)
     return v;
 }
 
+void vdec_free(vdec *v)
+{
+    if (!v) return;
+    avcodec_free_context(&v->ctx);
+    av_packet_free(&v->pkt);
+    av_frame_free(&v->frame);
+    free(v->xmap);
+    free(v->ymap);
+    free(v);
+}
+
 void vdec_reset(vdec *v)
 {
     avcodec_free_context(&v->ctx);

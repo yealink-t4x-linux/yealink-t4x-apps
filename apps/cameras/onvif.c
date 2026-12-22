@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <time.h>
@@ -144,7 +145,7 @@ static int attr_of(const char *t, const char *e, const char *name, char *out, si
     const char *gt = memchr(t, '>', (size_t)(e - t));
     size_t nl = strlen(name);
     if (!gt) return -1;
-    for (const char *p = t; p + nl + 2 < gt; p++) {
+    for (const char *p = t + 1; p + nl + 2 < gt; p++) {   /* from after the <: p[-1] is then in the tag */
         if ((p[-1] == ' ' || p[-1] == '\t' || p[-1] == '\n') && !memcmp(p, name, nl) && p[nl] == '=' && (p[nl + 1] == '"' || p[nl + 1] == '\'')) {
             const char *v = p + nl + 2, *q = memchr(v, p[nl + 1], (size_t)(gt - v));
             if (!q) return -1;
@@ -227,24 +228,6 @@ static void pct_decode(char *s)
     *o = 0;
 }
 
-int onvif_url(const char *setting, const char *rtsp, char *out, size_t n)
-{
-    while (setting && *setting == ' ') setting++;
-    if (setting && *setting) { snprintf(out, n, "%s", setting); return strncmp(out, "http://", 7) ? -1 : 0; }
-    while (rtsp && *rtsp == ' ') rtsp++;
-    if (!rtsp || strncmp(rtsp, "rtsp://", 7)) return -1;
-    const char *h = rtsp + 7, *end = h + strcspn(h, "/?");
-    const char *at = memrchr(h, '@', (size_t)(end - h));
-    const char *hostp = at ? at + 1 : h;
-    size_t hl = (size_t)(end - hostp);
-    const char *colon = hostp[0] == '[' ? memchr(hostp, ']', hl) : memchr(hostp, ':', hl);
-    if (colon && hostp[0] == '[') colon = colon + 1 < end && colon[1] == ':' ? colon + 1 : NULL;
-    size_t only = colon ? (size_t)(colon - hostp) : hl;
-    if (!only) return -1;
-    snprintf(out, n, "http://%.*s%s%.*s:8000/onvif/device_service", at ? (int)(at - h) : 0, h, at ? "@" : "", (int)only, hostp);
-    return 0;
-}
-
 onvif_cam *onvif_new(const char *url)
 {
     if (strncmp(url, "http://", 7)) return NULL;
@@ -268,6 +251,14 @@ onvif_cam *onvif_new(const char *url)
     snprintf(c->where, sizeof c->where, "%s:%s", c->host, c->port);
     snprintf(c->event_path, sizeof c->event_path, "/onvif/event_service");
     return c;
+}
+
+void onvif_free(onvif_cam *c)
+{
+    if (!c) return;
+    pthread_mutex_destroy(&c->mu);
+    free(c->reply);
+    free(c);
 }
 
 const char *onvif_where(const onvif_cam *c) { return c->where; }
@@ -505,4 +496,109 @@ void onvif_unsubscribe(onvif_cam *c)
     to_subscription(c, "http://docs.oasis-open.org/wsn/bw-2/SubscriptionManager/UnsubscribeRequest",
                     "<Unsubscribe xmlns=\"http://docs.oasis-open.org/wsn/b-2\"/>", 1, err, sizeof err);
     c->sub_path[0] = 0;
+}
+
+/* ---------- what a camera has, for discovery ---------- */
+
+/* &amp; and the like, undone in place */
+static void unentity(char *s)
+{
+    static const char *const ent[][2] = {{"&amp;", "&"}, {"&lt;", "<"}, {"&gt;", ">"}, {"&quot;", "\""}, {"&apos;", "'"}};
+    char *o = s;
+    while (*s) {
+        size_t k = 0;
+        for (; k < sizeof ent / sizeof ent[0]; k++)
+            if (!strncmp(s, ent[k][0], strlen(ent[k][0]))) break;
+        if (k < sizeof ent / sizeof ent[0]) { *o++ = ent[k][1][0]; s += strlen(ent[k][0]); }
+        else *o++ = *s++;
+    }
+    *o = 0;
+}
+
+int onvif_hello(onvif_cam *c, char *err, size_t errn)
+{
+    if (soap(c, "/onvif/device_service", "", "<GetSystemDateAndTime xmlns=\"http://www.onvif.org/ver10/device/wsdl\"/>",
+             CONNECT_S, err, errn) != 200)
+        return -1;
+    long long t = onvif_parse_time(c->reply);
+    if (t <= 0) { snprintf(err, errn, "%s: not an ONVIF answer", c->where); return -1; }
+    c->offset = t - (long long)time(NULL);
+    return 0;
+}
+
+/* The H.264 profile for the whole screen: the smallest at least 320 wide (a sub stream), else
+ * the biggest there is. 0 with its token and size, or -1 if there is none. */
+int onvif_parse_profiles(const char *xml, char *token, size_t tn, int *w, int *h)
+{
+    const char *e = xml + strlen(xml);
+    int best = -1, bw = 0, bh = 0;
+    char bt[64] = "";
+    for (const char *p = tag(xml, e, "Profiles"); p; ) {
+        const char *next = tag(p + 1, e, "Profiles"), *end = next ? next : e;
+        char tok[64], enc[16], ws[16], hs[16];
+        const char *v = tag(p, end, "VideoEncoderConfiguration");
+        if (attr_of(p, end, "token", tok, sizeof tok) == 0 && v && text_of(tag(v, end, "Encoding"), end, enc, sizeof enc) == 0 &&
+            !strcasecmp(enc, "H264") && text_of(tag(v, end, "Width"), end, ws, sizeof ws) == 0 &&
+            text_of(tag(v, end, "Height"), end, hs, sizeof hs) == 0) {
+            int pw = atoi(ws), ph = atoi(hs);
+            /* a better one: any at least 320 wide beats one under; among those, smaller wins; under, bigger */
+            int better = best < 0 || (pw >= 320 && (bw < 320 || pw < bw)) || (pw < 320 && bw < 320 && pw > bw);
+            if (better) { best = 1; bw = pw; bh = ph; snprintf(bt, sizeof bt, "%s", tok); }
+        }
+        p = next;
+    }
+    if (best < 0) return -1;
+    snprintf(token, tn, "%s", bt);
+    *w = bw, *h = bh;
+    return 0;
+}
+
+static int uri_of(onvif_cam *c, char *out, size_t n)
+{
+    const char *e = c->reply + strlen(c->reply);
+    if (text_of(tag(c->reply, e, "Uri"), e, out, n) < 0 || !out[0]) return -1;
+    unentity(out);
+    return 0;
+}
+
+int onvif_media(onvif_cam *c, struct onvif_media *m, char *err, size_t errn)
+{
+    char sec[1400], media[192] = "/onvif/media_service", body[512], token[64];
+    memset(m, 0, sizeof *m);
+    if (onvif_hello(c, err, errn) < 0) return -1;
+    security(c, sec, sizeof sec);
+    if (soap(c, "/onvif/device_service", sec, "<GetDeviceInformation xmlns=\"http://www.onvif.org/ver10/device/wsdl\"/>",
+             CONNECT_S, err, errn) != 200)
+        return -1;
+    const char *e = c->reply + strlen(c->reply);
+    text_of(tag(c->reply, e, "Manufacturer"), e, m->maker, sizeof m->maker);
+    text_of(tag(c->reply, e, "Model"), e, m->model, sizeof m->model);
+    if (soap(c, "/onvif/device_service", "", "<GetServices xmlns=\"http://www.onvif.org/ver10/device/wsdl\"><IncludeCapability>false"
+             "</IncludeCapability></GetServices>", CONNECT_S, err, errn) == 200) {
+        e = c->reply + strlen(c->reply);
+        for (const char *s = tag(c->reply, e, "Service"); s; s = tag(s + 1, e, "Service")) {
+            char ns[96], xaddr[256];
+            const char *next = tag(s + 1, e, "Service"), *se = next ? next : e;
+            if (text_of(tag(s, se, "Namespace"), se, ns, sizeof ns) < 0 || text_of(tag(s, se, "XAddr"), se, xaddr, sizeof xaddr) < 0) continue;
+            if (!strcmp(ns, "http://www.onvif.org/ver10/media/wsdl")) path_of(xaddr, media, sizeof media);
+            if (!strcmp(ns, "http://www.onvif.org/ver10/events/wsdl")) { path_of(xaddr, c->event_path, sizeof c->event_path); m->events = 1; }
+        }
+    }
+    security(c, sec, sizeof sec);
+    if (soap(c, media, sec, "<GetProfiles xmlns=\"http://www.onvif.org/ver10/media/wsdl\"/>", CONNECT_S, err, errn) != 200) return -1;
+    if (onvif_parse_profiles(c->reply, token, sizeof token, &m->width, &m->height) < 0) {
+        snprintf(err, errn, "%s: no H.264 stream", c->where);
+        return -1;
+    }
+    security(c, sec, sizeof sec);
+    snprintf(body, sizeof body, "<GetStreamUri xmlns=\"http://www.onvif.org/ver10/media/wsdl\"><StreamSetup>"
+             "<Stream xmlns=\"http://www.onvif.org/ver10/schema\">RTP-Unicast</Stream><Transport xmlns=\"http://www.onvif.org/ver10/schema\">"
+             "<Protocol>RTSP</Protocol></Transport></StreamSetup><ProfileToken>%s</ProfileToken></GetStreamUri>", token);
+    if (soap(c, media, sec, body, CONNECT_S, err, errn) == 200) uri_of(c, m->stream, sizeof m->stream);
+    security(c, sec, sizeof sec);
+    snprintf(body, sizeof body, "<GetSnapshotUri xmlns=\"http://www.onvif.org/ver10/media/wsdl\"><ProfileToken>%s</ProfileToken>"
+             "</GetSnapshotUri>", token);
+    if (soap(c, media, sec, body, CONNECT_S, err, errn) == 200) uri_of(c, m->snapshot, sizeof m->snapshot);
+    err[0] = 0;
+    return 0;
 }

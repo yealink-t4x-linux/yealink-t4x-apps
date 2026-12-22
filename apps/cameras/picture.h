@@ -12,6 +12,7 @@
 typedef struct picture picture;
 
 picture *picture_new(void);
+void picture_free(picture *p);
 /* Into out (bw x bh pixels, 0x00RRGGBB). 0, with the JPEG's own size in *w,
  * *h and the decoding scale in *scale (0 whole, 1 a half, 2 a quarter, 3 an
  * eighth); or -1 with a few words for the screen in err. */

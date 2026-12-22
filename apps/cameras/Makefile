@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 APP = cameras
-SRC = cameras.c fetch.c picture.c rtsp.c vdec.c tjpgd/tjpgd.c
+SRC = cameras.c camcfg.c discover.c wsd.c onvif.c fetch.c picture.c rtsp.c vdec.c tjpgd/tjpgd.c
+# CCTV's page on the phone's web setup page (firmware API level 14): the cameras, their addresses and logins
+WEB = web
 EXTRA = LICENSE.ffmpeg
 # speed over size: decoding pictures is the whole point
 CFLAGS = -O2
@@ -56,12 +58,14 @@ $(O)/host/$(APP)/$(APP): LDLIBS += $(addprefix $(O)/ff-host/,$(FF_LIBS))
 
 # with cameras: pictures from files and from a small web server, on the
 # T48S's screen (tests/pictures) and on a T46S's (tests/small). Each folder's
-# cameras.conf.in has @DIR@ for the folder itself.
+# cameras.json.in (the cameras, as the page writes them) and cameras.conf.in
+# (the settings) have @DIR@ for tests/pictures.
 check: check-pictures check-small check-single
 check-pictures check-small check-single: $(O)/host/$(APP)/$(APP)
 	@d=tests/$(patsubst check-%,%,$@); model='$(if $(filter check-small,$@),--model t46s)'; \
-	for t in $$d/*.script; do echo "== $$t"; rm -rf $(O)/sim; mkdir -p $(O)/sim/apps; \
+	for t in $$d/*.script; do echo "== $$t"; rm -rf $(O)/sim; mkdir -p $(O)/sim/apps $(O)/sim/$(APP); \
 		sed "s#@DIR@#$(CURDIR)/tests/pictures#g" $$d/cameras.conf.in > $(O)/sim/apps/cameras.conf; \
+		sed "s#@DIR@#$(CURDIR)/tests/pictures#g" $$d/cameras.json.in > $(O)/sim/$(APP)/cameras.json; \
 		$(SIM) $$model --app $(APP) --script $$t || exit 1; done
 
 .PHONY: check-pictures check-small check-single
@@ -70,33 +74,40 @@ check-pictures check-small check-single: $(O)/host/$(APP)/$(APP)
 # watches the cameras over ONVIF and sends notifications, with a still from a camera's
 # picture URL (fetch.c and picture.c, as the app's; https:// through the TLS helper).
 AGENT = cameras-agent
-AGENT_SRC = agent.c onvif.c fetch.c picture.c tjpgd/tjpgd.c
+AGENT_SRC = agent.c camcfg.c discover.c wsd.c onvif.c fetch.c picture.c tjpgd/tjpgd.c
+AGENT_H = camcfg.h discover.h wsd.h onvif.h fetch.h picture.h
 all: $(O)/arm/$(APP)/$(AGENT) $(O)/host/$(APP)/$(AGENT)
 package: $(O)/arm/$(APP)/$(AGENT)
-$(O)/arm/$(APP)/$(AGENT): $(AGENT_SRC) onvif.h fetch.h picture.h Makefile
+$(O)/arm/$(APP)/$(AGENT): $(AGENT_SRC) $(AGENT_H) Makefile
 	@mkdir -p $(@D)
 	$(ARM_CC) -Os $(T48_FLAGS) -static -s -Wl,--gc-sections -o $@ $(AGENT_SRC) -lt48 -pthread -lm
-$(O)/host/$(APP)/$(AGENT): $(AGENT_SRC) onvif.h fetch.h picture.h Makefile $(HOST_LIB)
+$(O)/host/$(APP)/$(AGENT): $(AGENT_SRC) $(AGENT_H) Makefile $(HOST_LIB)
 	@mkdir -p $(@D)
 	$(HOST_CC) -O2 -g $(T48_FLAGS) -I$(T48_SHARE)/libt48/include -o $@ $(AGENT_SRC) $(HOST_LIB) -pthread -lm
 
-# ONVIF's parts on their own: the login digest, the events in a camera's answer, the time
-$(O)/test_onvif: tests/test_onvif.c onvif.c onvif.h
+# ONVIF's parts on their own: the login digest, the events in a camera's answer, the time, the
+# profiles; WS-Discovery's answers; the files (camcfg.c, with libt48's JSON reader)
+$(O)/test_onvif: tests/test_onvif.c onvif.c onvif.h wsd.c wsd.h camcfg.c camcfg.h $(HOST_LIB)
 	@mkdir -p $(O)
-	$(HOST_CC) -O1 -g $(T48_FLAGS) -fsanitize=address,undefined -o $@ tests/test_onvif.c onvif.c -pthread
+	$(HOST_CC) -O1 -g $(T48_FLAGS) -I$(T48_SHARE)/libt48/include -fsanitize=address,undefined -o $@ tests/test_onvif.c onvif.c wsd.c camcfg.c \
+		$(HOST_LIB) -pthread -lm
 test-onvif: $(O)/test_onvif
 	$(O)/test_onvif tests/alerts
 
-# Alerts from a stand-in ONVIF camera (tests/alerts/fakeonvif.py), with the agent let run as
-# the owner would (the "agents" settings file): the doorbell opens CCTV on that camera by itself.
-check-alerts: $(O)/host/$(APP)/$(APP) $(O)/host/$(APP)/$(AGENT)
-	@for t in tests/alerts/*.script; do echo "== $$t"; rm -rf $(O)/sim; mkdir -p $(O)/sim/apps; \
-		sed "s#@DIR@#$(CURDIR)/tests/pictures#g" tests/alerts/cameras.conf.in > $(O)/sim/apps/cameras.conf; \
-		echo cameras=on > $(O)/sim/agents; \
-		python3 tests/alerts/fakeonvif.py 18080 $(O)/sim/onvif-events > $(O)/sim/fake.log 2>&1 & fake=$$!; sleep 0.5; \
-		$(SIM) --script $$t 2>$(O)/sim.log; r=$$?; kill $$fake; cat $(O)/sim.log $(O)/sim/fake.log; [ $$r = 0 ] || exit 1; done
-check: test-onvif check-alerts
-.PHONY: test-onvif check-alerts
+# Discovery and alerts from a stand-in ONVIF camera (tests/alerts/fakeonvif.py, which answers
+# WS-Discovery too, at CCTV_WSD_TO). In tests/alerts the agent is let run as the owner would (the
+# "agents" settings file): it finds the cameras from their addresses and logins, and the doorbell
+# opens CCTV on that camera by itself. In tests/discover it is not: the app finds them itself.
+check-alerts check-discover: $(O)/host/$(APP)/$(APP) $(O)/host/$(APP)/$(AGENT)
+	@d=tests/$(patsubst check-%,%,$@); for t in $$d/*.script; do echo "== $$t"; rm -rf $(O)/sim; mkdir -p $(O)/sim/apps $(O)/sim/$(APP); \
+		sed "s#@DIR@#$(CURDIR)/tests/pictures#g" $$d/cameras.conf.in > $(O)/sim/apps/cameras.conf; \
+		cp $$d/cameras.json $(O)/sim/$(APP)/cameras.json; \
+		echo cameras=$(if $(filter check-alerts,$@),on,off) > $(O)/sim/agents; \
+		python3 tests/alerts/fakeonvif.py 18080 $(O)/sim/onvif-events tests/pictures 18702 > $(O)/sim/fake.log 2>&1 & fake=$$!; sleep 0.5; \
+		CCTV_WSD_TO=127.0.0.1:18702 $(SIM) $(if $(filter check-discover,$@),--app $(APP)) --script $$t 2>$(O)/sim.log; r=$$?; kill $$fake; cat $(O)/sim.log $(O)/sim/fake.log; \
+		[ $$r = 0 ] || exit 1; done
+check: test-onvif check-alerts check-discover
+.PHONY: test-onvif check-alerts check-discover
 
 # how fast one camera can be, run by hand on the phone (see bench.c)
 bench: $(O)/arm/cameras-bench

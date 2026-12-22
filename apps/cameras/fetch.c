@@ -189,6 +189,15 @@ fetcher *fetch_new(const char *url)
     return f;
 }
 
+void fetch_free(fetcher *f)
+{
+    if (!f) return;
+    fetch_close(f);
+    pthread_mutex_destroy(&f->mu);
+    free(f->body);
+    free(f);
+}
+
 const char *fetch_where(const fetcher *f) { return f->where[0] ? f->where : "(no address)"; }
 
 /* ---------- the connection ---------- */
@@ -529,7 +538,7 @@ static int one_request(fetcher *f, size_t *len, int *status, int *again, char *e
     return 0;
 }
 
-int fetch_get(fetcher *f, unsigned char **body, size_t *len, char *err, size_t errn)
+static int get(fetcher *f, unsigned char **body, size_t *len, int jpeg, char *err, size_t errn)
 {
     *len = 0;
     if (!f->scheme) { snprintf(err, errn, "Not an address"); return -1; }
@@ -547,6 +556,12 @@ int fetch_get(fetcher *f, unsigned char **body, size_t *len, char *err, size_t e
         if (status == 404) { snprintf(err, errn, "Not found (HTTP 404)"); return -1; }
         if (status != 200) { snprintf(err, errn, status ? "HTTP %d" : "No answer", status); return -1; }
     }
+    if (!jpeg) {   /* any answer, NUL terminated */
+        if (grow(f, *len + 1) < 0) { snprintf(err, errn, "Out of memory"); return -1; }
+        f->body[*len] = 0;
+        *body = f->body;
+        return 0;
+    }
     if (*len < 4 || f->body[0] != 0xFF || f->body[1] != 0xD8) {
         if (*len) not_a_picture(f, *len, err, errn);
         else snprintf(err, errn, "Empty answer");
@@ -555,3 +570,6 @@ int fetch_get(fetcher *f, unsigned char **body, size_t *len, char *err, size_t e
     *body = f->body;
     return 0;
 }
+
+int fetch_get(fetcher *f, unsigned char **body, size_t *len, char *err, size_t errn) { return get(f, body, len, 1, err, errn); }
+int fetch_text(fetcher *f, unsigned char **body, size_t *len, char *err, size_t errn) { return get(f, body, len, 0, err, errn); }

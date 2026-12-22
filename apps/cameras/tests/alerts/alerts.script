@@ -1,10 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Alerts (level 12), with stills from the cameras' picture URLs: the agent, let run as the owner would, watches two cameras on a stand-in ONVIF camera
-# (fakeonvif.py, whose clock is an hour ahead and whose login is a WS-Security digest). The doorbell is urgent:
-# CCTV opens by itself on that camera, and closes again when left alone. Movement on the porch is an alert: a
-# banner, and OK opens that camera. A second alert of a kind within 30 s is not sent again. Switched off, the
-# agent takes its subscriptions back.
+# Alerts (level 12), with stills from the cameras' pictures: the agent, let run as the owner would, finds two cameras
+# on a stand-in ONVIF camera (fakeonvif.py, whose clock is an hour ahead and whose login is a WS-Security digest) from
+# their address and login in cameras.json, then watches them. The doorbell is urgent: CCTV opens by itself on that
+# camera, and closes again when left alone. Movement on the porch is an alert: a banner, and OK opens that camera.
+# A second alert of a kind within 30 s is not sent again. Switched off, the agent takes its subscriptions back.
 waitlog agent cameras started
+waitlog cameras-agent: 0 cameras to watch
+waitlog cameras-agent: 1 camera answered WS-Discovery
+waitlog cameras-agent: 127.0.0.1:18080: pictures from http://127.0.0.1:18080/cgi-bin/api.cgi
+waitlog cameras-agent: 127.0.0.1:18080: pictures from http://127.0.0.1:18080/snap/porch.jpg
+waitlog cameras-agent: the cameras have changed
 waitlog cameras-agent: 2 cameras to watch
 waitlog cameras-agent: Doorbell: watching for visitor, people
 waitlog cameras-agent: Porch: watching for motion

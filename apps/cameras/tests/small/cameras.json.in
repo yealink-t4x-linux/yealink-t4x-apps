@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "scan": 0,
+  "cameras": [
+    {
+      "name": "Driveway",
+      "address": "",
+      "username": "",
+      "password": "",
+      "tiles": true,
+      "alerts": [],
+      "urgent": [],
+      "picture": "file://@DIR@/drive.jpg",
+      "stream": "",
+      "onvif": ""
+    },
+    {
+      "name": "Front door",
+      "address": "",
+      "username": "",
+      "password": "",
+      "tiles": true,
+      "alerts": [],
+      "urgent": [],
+      "picture": "file://@DIR@/door.jpg",
+      "stream": "",
+      "onvif": ""
+    },
+    {
+      "name": "Garden",
+      "address": "",
+      "username": "",
+      "password": "",
+      "tiles": true,
+      "alerts": [],
+      "urgent": [],
+      "picture": "file://@DIR@/garden.jpg",
+      "stream": "",
+      "onvif": ""
+    },
+    {
+      "name": "Gate",
+      "address": "",
+      "username": "",
+      "password": "",
+      "tiles": true,
+      "alerts": [],
+      "urgent": [],
+      "picture": "file://@DIR@/gate.jpg",
+      "stream": "",
+      "onvif": ""
+    },
+    {
+      "name": "Back gate",
+      "address": "",
+      "username": "",
+      "password": "",
+      "tiles": false,
+      "alerts": [],
+      "urgent": [],
+      "picture": "file://@DIR@/drive.jpg",
+      "stream": "",
+      "onvif": ""
+    }
+  ]
+}

@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>CCTV cameras</title>
+<link rel="stylesheet" href="cctv.css">
+<script src="cctv.js" defer></script>
+</head>
+<body>
+<main>
+  <p id="alone" class="note" hidden>This is CCTV's page on the phone's web setup page. Open it there: Apps, CCTV, Cameras.</p>
+
+  <section id="found-part" hidden>
+    <div class="head">
+      <h2>On the network</h2>
+      <button id="again" type="button">Look again</button>
+    </div>
+    <p class="dim" id="scanned"></p>
+    <ul id="found" class="found"></ul>
+  </section>
+
+  <section id="cams-part" hidden>
+    <div class="head">
+      <h2>Cameras</h2>
+      <button id="add" type="button">Add a camera</button>
+    </div>
+    <p class="dim">Give each camera its address and login. CCTV finds the picture, the stream and the alerts, and shows them under Addresses, where you can change them. Up to 8 cameras, 4 of them in the tiles.</p>
+    <div id="cams"></div>
+  </section>
+
+  <div id="bar" class="bar" hidden>
+    <span id="state" class="dim"></span>
+    <button id="save" type="button" class="first">Save</button>
+  </div>
+</main>
+
+<template id="cam-t">
+  <section class="cam">
+    <div class="cam-head">
+      <h3 class="cam-title"></h3>
+      <span class="cam-tools">
+        <button type="button" class="up" title="Move up">&uarr;</button>
+        <button type="button" class="down" title="Move down">&darr;</button>
+        <button type="button" class="remove">Remove</button>
+      </span>
+    </div>
+    <p class="status"></p>
+    <div class="grid">
+      <label>Name <input class="name" type="text" maxlength="63" autocomplete="off"></label>
+      <label>Address <input class="address" type="text" maxlength="127" placeholder="192.168.1.20" autocomplete="off" spellcheck="false"></label>
+      <label>Username <input class="username" type="text" maxlength="63" autocomplete="off" spellcheck="false"></label>
+      <label>Password <span class="pw"><input class="password" type="password" maxlength="63" autocomplete="new-password"><button type="button" class="show">Show</button></span></label>
+    </div>
+    <label class="check"><input class="tiles" type="checkbox"> Show in the tiles</label>
+    <table class="alerts">
+      <thead><tr><th></th><th>Alert</th><th>Open CCTV</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <details class="addresses">
+      <summary>Addresses</summary>
+      <p class="dim">Found by CCTV unless you change them. Empty: CCTV's. A picture address of your own needs any login in it.</p>
+      <label>Picture <span class="row"><input class="picture" type="text" maxlength="319" spellcheck="false"><button type="button" class="reset" data-for="picture">CCTV's</button></span></label>
+      <label>Stream <span class="row"><input class="stream" type="text" maxlength="319" spellcheck="false"><button type="button" class="reset" data-for="stream">CCTV's</button></span></label>
+      <label>ONVIF <span class="row"><input class="onvif" type="text" maxlength="255" spellcheck="false"><button type="button" class="reset" data-for="onvif">CCTV's</button></span></label>
+    </details>
+  </section>
+</template>
+</body>
+</html>

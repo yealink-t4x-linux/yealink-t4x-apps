@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The settings; the cameras, four by their address and login: two on the stand-in ONVIF camera, one with a wrong password and one where nothing answers, are in cameras.json.
+alert_stay=3

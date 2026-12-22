@@ -12,7 +12,7 @@ Apps for the open firmware for the Yealink SIP-T48S desk phone: [yealink-t4x-lin
 | [nes](apps/nes) | Games | Plays NES games, with sound. Two free ones come with it; more load from the data folder or a USB stick. |
 | [doom](apps/doom) | Games | Doom and Freedoom, with sound effects. Freedoom Phase 1 comes with it; other WADs load from the data folder or a USB stick. |
 | [demo](apps/demo) | Media | Real-time 3D, a tunnel, plasma and a scroller, in the old demo style, with a chiptune made as it plays: what the phone can draw and play. |
-| [CCTV](apps/cameras) | Media | Up to four network cameras: their JPEG pictures in tiles, and one camera's H.264 stream (RTSP) on the whole screen. |
+| [CCTV](apps/cameras) | Media | Up to eight ONVIF cameras, found from their address and login: JPEG pictures in tiles, one camera's H.264 stream (RTSP) on the whole screen, and alerts from them; the doorbell opens CCTV by itself. |
 
 ![waterfall](apps/waterfall/screenshots/live.png)
 ![links](apps/links/screenshots/live.png)

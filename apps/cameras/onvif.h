@@ -18,12 +18,8 @@ struct onvif_event {
     int on;          /* its state became true (1) or false (0) */
 };
 
-/* The camera's ONVIF address, http://user:password@host:port/onvif/device_service, from the
- * owner's setting if there is one, else from the stream's rtsp://user:password@host/ with port
- * 8000. 0, or -1 if neither gives a host. */
-int onvif_url(const char *setting, const char *rtsp, char *out, size_t n);
-
 onvif_cam *onvif_new(const char *url);
+void onvif_free(onvif_cam *c);
 /* Its clock, its event service, and a subscription. 0, or -1 with a few words in err. */
 int onvif_subscribe(onvif_cam *c, char *err, size_t errn);
 /* Wait up to timeout_s for events; those that changed (not the first report of each state) in
@@ -36,7 +32,21 @@ void onvif_abort(onvif_cam *c);
 /* host:port, for the log: never the password */
 const char *onvif_where(const onvif_cam *c);
 
+/* What a camera is and has, for discovery (discover.c). */
+struct onvif_media {
+    char maker[48], model[64];
+    char stream[320];       /* rtsp://, the H.264 profile for the whole screen: the smallest at least 320 wide */
+    char snapshot[320];     /* GetSnapshotUri for that profile, as the camera gave it */
+    int width, height;      /* that profile's picture */
+    int events;             /* it has an event service */
+};
+/* Does ONVIF answer at this address? Its clock, asked without a login. 0, or -1 with err. */
+int onvif_hello(onvif_cam *c, char *err, size_t errn);
+/* Who made it, and its stream and snapshot, asked with its login. 0, or -1 with err. */
+int onvif_media(onvif_cam *c, struct onvif_media *m, char *err, size_t errn);
+
 /* for the tests (tests/test_onvif.c) */
+int onvif_parse_profiles(const char *xml, char *token, size_t tn, int *w, int *h);
 int onvif_parse_events(const char *xml, struct onvif_event *ev, int max);
 void onvif_kind(const char *topic, char *out, size_t n);
 long long onvif_parse_time(const char *xml);   /* GetSystemDateAndTime's UTC as seconds since 1970, or -1 */

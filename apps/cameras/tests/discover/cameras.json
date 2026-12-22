@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "scan": 0,
+  "cameras": [
+    { "name": "Doorbell", "address": "127.0.0.1:18080", "username": "door", "password": "secret", "tiles": true },
+    { "name": "", "address": "127.0.0.1:18080", "username": "porch", "password": "secret", "tiles": true },
+    { "name": "Shed", "address": "127.0.0.1:18080", "username": "intruder", "password": "wrong", "tiles": true },
+    { "name": "Gone", "address": "127.0.0.1:9", "username": "admin", "password": "secret", "tiles": false }
+  ]
+}

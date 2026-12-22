@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # A T46S: no touch, so the arrows pick a tile (it has a ring), OK shows it
 # on the whole screen, left and right step through, X goes back and leaves.
+# Back gate, kept out of the tiles, is reached on the whole screen.
 waitframe 5000
 expect app
+waitlog cameras: 5 cameras, 4 in the tiles
 expectstate appsize 480x272
 wait 2500
 shot build/t46s-tiles.png
@@ -15,6 +17,12 @@ shot build/t46s-full-info.png
 key right
 wait 1500
 shot build/t46s-full-next.png
+key right
+waitlog cameras: Back gate: 1920 x 1080 pictures
+wait 500
+shot build/t46s-hidden.png
+key left
+wait 1000
 key ok
 wait 500
 shot build/t46s-full.png
