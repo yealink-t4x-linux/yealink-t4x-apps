@@ -2,8 +2,9 @@
 /* fetch: one picture at a time from a camera's picture address, over HTTP/1.1
  * with the connection kept open between pictures (so 8 a second is not 8 TCP
  * and TLS handshakes a second), Basic or Digest login, and https:// through
- * the SDK's mbedTLS on the phone. The camera's certificate is not checked:
- * cameras on a home network have ones they made themselves. */
+ * the firmware's TLS helper (t48_tls_connect, app API 12), so the app carries
+ * no TLS of its own. The camera's certificate is not checked: cameras on a
+ * home network have ones they made themselves. */
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -22,17 +23,8 @@
 #include <time.h>
 #include <unistd.h>
 #include "fetch.h"
+#include "t48.h"
 
-#ifdef CAM_TLS
-#include <mbedtls/ctr_drbg.h>
-#include <mbedtls/entropy.h>
-#include <mbedtls/net_sockets.h>
-#include <mbedtls/ssl.h>
-#include <mbedtls/version.h>
-#if MBEDTLS_VERSION_MAJOR >= 3 && defined(MBEDTLS_PSA_CRYPTO_C)
-#include <psa/crypto.h>
-#endif
-#endif
 
 #define BODY_MAX (8 << 20)      /* a picture bigger than this is refused */
 #define CONNECT_MS 4000
@@ -53,14 +45,7 @@ struct fetcher {
     char realm[128], nonce[200], opaque[200], algorithm[24];
     int qop_auth;
     unsigned nc;
-#ifdef CAM_TLS
-    int tls_made, tls_on, have_session, save_session, tls12;
-    mbedtls_ssl_context ssl;
-    mbedtls_ssl_config conf;
-    mbedtls_entropy_context entropy;
-    mbedtls_ctr_drbg_context drbg;
-    mbedtls_ssl_session session;
-#endif
+    int via_tls;                /* fd is the TLS helper's plain socket (https://) */
 };
 
 /* ---------- MD5 (RFC 1321), for Digest login ---------- */
@@ -224,17 +209,12 @@ void fetch_abort(fetcher *f)
 
 void fetch_close(fetcher *f)
 {
-#ifdef CAM_TLS
-    if (f->tls_on) {
-        mbedtls_ssl_close_notify(&f->ssl);
-        mbedtls_ssl_session_reset(&f->ssl);
-        f->tls_on = 0;
-    }
-#endif
     if (f->fd >= 0) {
         int fd = f->fd;
         set_fd(f, -1);
-        close(fd);
+        if (f->via_tls) t48_tls_close(fd);   /* the helper says close_notify and goes */
+        else close(fd);
+        f->via_tls = 0;
     }
     f->in_pos = f->in_have = 0;
 }
@@ -289,101 +269,21 @@ static int tcp_connect(fetcher *f, char *err, size_t errn)
     return 0;
 }
 
-#ifdef CAM_TLS
-static int bio_send(void *ctx, const unsigned char *b, size_t n)
-{
-    fetcher *f = ctx;
-    ssize_t r = send(f->fd, b, n, MSG_NOSIGNAL);
-    return r < 0 ? MBEDTLS_ERR_NET_SEND_FAILED : (int)r;
-}
-
-static int bio_recv(void *ctx, unsigned char *b, size_t n)
-{
-    fetcher *f = ctx;
-    ssize_t r = recv(f->fd, b, n, 0);
-    return r < 0 ? MBEDTLS_ERR_NET_RECV_FAILED : (int)r;
-}
-
-static int tls_start(fetcher *f, char *err, size_t errn)
-{
-    if (!f->tls_made) {
-#if MBEDTLS_VERSION_MAJOR >= 3 && defined(MBEDTLS_PSA_CRYPTO_C)
-        psa_crypto_init();
-#endif
-        mbedtls_ssl_init(&f->ssl);
-        mbedtls_ssl_config_init(&f->conf);
-        mbedtls_entropy_init(&f->entropy);
-        mbedtls_ctr_drbg_init(&f->drbg);
-        mbedtls_ssl_session_init(&f->session);
-        if (mbedtls_ctr_drbg_seed(&f->drbg, mbedtls_entropy_func, &f->entropy, (const unsigned char *)"t48-cameras", 11) ||
-            mbedtls_ssl_config_defaults(&f->conf, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT)) {
-            snprintf(err, errn, "TLS would not start");
-            return -1;
-        }
-        mbedtls_ssl_conf_authmode(&f->conf, MBEDTLS_SSL_VERIFY_NONE);   /* a camera's own certificate */
-        mbedtls_ssl_conf_rng(&f->conf, mbedtls_ctr_drbg_random, &f->drbg);
-#if defined(MBEDTLS_SSL_SESSION_TICKETS) && defined(MBEDTLS_SSL_PROTO_TLS1_3) && MBEDTLS_VERSION_NUMBER >= 0x03060100
-        /* take TLS 1.3's tickets, so a connection the camera closed resumes */
-        mbedtls_ssl_conf_tls13_enable_signal_new_session_tickets(&f->conf, MBEDTLS_SSL_TLS1_3_SIGNAL_NEW_SESSION_TICKETS_ENABLED);
-#endif
-        if (mbedtls_ssl_setup(&f->ssl, &f->conf)) { snprintf(err, errn, "TLS would not start"); return -1; }
-        mbedtls_ssl_set_hostname(&f->ssl, f->host);
-        f->tls_made = 1;
-    }
-    mbedtls_ssl_set_bio(&f->ssl, f, bio_send, bio_recv, NULL);
-    if (f->have_session) mbedtls_ssl_set_session(&f->ssl, &f->session);   /* resume: no key exchange */
-    int r;
-    while ((r = mbedtls_ssl_handshake(&f->ssl)) != 0) {
-        if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) continue;
-        snprintf(err, errn, "TLS failed (-0x%04x)", (unsigned)-r);
-        mbedtls_ssl_session_reset(&f->ssl);
-        f->have_session = 0;
-        return -1;
-    }
-    f->tls_on = 1;
-    f->save_session = 1;   /* after the first answer: TLS 1.3 sends its ticket after the handshake */
-    return 0;
-}
-
-/* keep what the next connection needs to skip the key exchange */
-static void keep_session(fetcher *f)
-{
-    if (!f->tls_on || !f->save_session) return;
-    f->save_session = 0;
-    mbedtls_ssl_session_free(&f->session);
-    mbedtls_ssl_session_init(&f->session);
-    f->have_session = mbedtls_ssl_get_session(&f->ssl, &f->session) == 0;
-}
-#endif
-
 static int open_conn(fetcher *f, char *err, size_t errn)
 {
-    if (tcp_connect(f, err, errn) < 0) return -1;
-    if (f->scheme == 's') {
-#ifdef CAM_TLS
-        if (tls_start(f, err, errn) < 0) {
-            fetch_close(f);
-#if defined(MBEDTLS_SSL_PROTO_TLS1_3) && defined(MBEDTLS_SSL_PROTO_TLS1_2)
-            /* Cameras that speak only TLS 1.2 (Reolink's) answer a hello that
-             * also offers 1.3 by signing with RSA-PSS, which mbedTLS takes in
-             * 1.3 only (-0x6600). Offered 1.2 alone, they sign the older way. */
-            if (f->tls12 || !f->tls_made) return -1;
-            f->tls12 = 1;
-            mbedtls_ssl_conf_max_tls_version(&f->conf, MBEDTLS_SSL_VERSION_TLS1_2);
-            mbedtls_ssl_session_reset(&f->ssl);
-            if (tcp_connect(f, err, errn) < 0) return -1;
-            if (tls_start(f, err, errn) < 0) { fetch_close(f); return -1; }
-            return 0;
-#else
-            return -1;
-#endif
-        }
-#else
-        snprintf(err, errn, "No https in this build");
-        fetch_close(f);
-        return -1;
-#endif
-    }
+    if (f->scheme != 's') return tcp_connect(f, err, errn);
+    /* https://: the firmware's TLS helper connects and does the TLS (and the TLS 1.2 that
+     * Reolink cameras need), and this has a plain socket */
+    t48_tls_opts o = {0};
+    o.insecure = 1;
+    o.timeout_s = (CONNECT_MS + 999) / 1000 + IO_SECONDS;
+    int fd = t48_tls_connect(f->host, f->port, &o, NULL, err, errn);
+    if (fd < 0) return -1;
+    struct timeval tv = {IO_SECONDS, 0};
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+    f->via_tls = 1;
+    set_fd(f, fd);
     return 0;
 }
 
@@ -391,13 +291,7 @@ static int io_write(fetcher *f, const char *b, size_t n)
 {
     while (n) {
         ssize_t r;
-#ifdef CAM_TLS
-        if (f->tls_on) {
-            r = mbedtls_ssl_write(&f->ssl, (const unsigned char *)b, n);
-            if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) continue;
-        } else
-#endif
-            r = send(f->fd, b, n, MSG_NOSIGNAL);
+        r = send(f->fd, b, n, MSG_NOSIGNAL);
         if (r <= 0) return -1;
         b += r;
         n -= (size_t)r;
@@ -411,17 +305,7 @@ static int fill(fetcher *f)
     ssize_t r;
     f->in_pos = 0;
     for (;;) {
-#ifdef CAM_TLS
-        if (f->tls_on) {
-            r = mbedtls_ssl_read(&f->ssl, f->in, sizeof f->in);
-            if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) continue;
-            if (r == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) r = 0;
-#ifdef MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET
-            if (r == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) continue;
-#endif
-        } else
-#endif
-            r = recv(f->fd, f->in, sizeof f->in, 0);
+        r = recv(f->fd, f->in, sizeof f->in, 0);
         break;
     }
     f->in_have = r > 0 ? (size_t)r : 0;
@@ -640,9 +524,6 @@ static int one_request(fetcher *f, size_t *len, int *status, int *again, char *e
         }
     }
     if (bad) { fetch_close(f); snprintf(err, errn, *len >= BODY_MAX ? "Picture too big" : "Cut off"); return -1; }
-#ifdef CAM_TLS
-    keep_session(f);
-#endif
     if (closing) fetch_close(f);
     if (*status == 401 && challenged && f->user[0]) *again = 2;
     return 0;

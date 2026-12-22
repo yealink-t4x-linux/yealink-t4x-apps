@@ -9,10 +9,8 @@ LDLIBS = -pthread
 O = $(CURDIR)/build
 include $(T48_SDK)/share/t48/app.mk
 
-# https:// on the phone, with the SDK's mbedTLS; the simulator's build has
-# http:// and file:// only, so it needs nothing the PC may not have
-$(O)/arm/$(APP)/$(APP): CFLAGS += -DCAM_TLS
-$(O)/arm/$(APP)/$(APP): LDLIBS += -lmbedtls -lmbedx509 -lmbedcrypto
+# https:// through the firmware's TLS helper (app API 12, t48_tls_connect):
+# the app carries no TLS of its own, on the phone or in the simulator
 
 # FFmpeg's H.264 decoder and nothing else, for streams (rtsp:// addresses),
 # from its release: once for the phone, with its ARMv6 code (the ARM1176 has
@@ -70,14 +68,14 @@ check-pictures check-small check-single: $(O)/host/$(APP)/$(APP)
 
 # The agent (level 12): a second program, run by the shell in the background, that
 # watches the cameras over ONVIF and sends notifications, with a still from a camera's
-# picture URL (fetch.c and picture.c, as the app's; https:// on the phone).
+# picture URL (fetch.c and picture.c, as the app's; https:// through the TLS helper).
 AGENT = cameras-agent
 AGENT_SRC = agent.c onvif.c fetch.c picture.c tjpgd/tjpgd.c
 all: $(O)/arm/$(APP)/$(AGENT) $(O)/host/$(APP)/$(AGENT)
 package: $(O)/arm/$(APP)/$(AGENT)
 $(O)/arm/$(APP)/$(AGENT): $(AGENT_SRC) onvif.h fetch.h picture.h Makefile
 	@mkdir -p $(@D)
-	$(ARM_CC) -Os $(T48_FLAGS) -DCAM_TLS -static -s -Wl,--gc-sections -o $@ $(AGENT_SRC) -lt48 -lmbedtls -lmbedx509 -lmbedcrypto -pthread -lm
+	$(ARM_CC) -Os $(T48_FLAGS) -static -s -Wl,--gc-sections -o $@ $(AGENT_SRC) -lt48 -pthread -lm
 $(O)/host/$(APP)/$(AGENT): $(AGENT_SRC) onvif.h fetch.h picture.h Makefile $(HOST_LIB)
 	@mkdir -p $(@D)
 	$(HOST_CC) -O2 -g $(T48_FLAGS) -I$(T48_SHARE)/libt48/include -o $@ $(AGENT_SRC) $(HOST_LIB) -pthread -lm
@@ -104,6 +102,6 @@ check: test-onvif check-alerts
 bench: $(O)/arm/cameras-bench
 $(O)/arm/cameras-bench: bench.c fetch.c picture.c rtsp.c vdec.c tjpgd/tjpgd.c $(wildcard *.h) $(O)/ff-arm/lib/libavcodec.a
 	@mkdir -p $(@D)
-	$(ARM_CC) -O2 $(T48_FLAGS) -DCAM_TLS -I$(O)/ff-arm/include -static -s -o $@ bench.c fetch.c picture.c rtsp.c vdec.c tjpgd/tjpgd.c \
-		-lmbedtls -lmbedx509 -lmbedcrypto $(addprefix $(O)/ff-arm/,$(FF_LIBS)) -lm
+	$(ARM_CC) -O2 $(T48_FLAGS) -I$(O)/ff-arm/include -static -s -o $@ bench.c fetch.c picture.c rtsp.c vdec.c tjpgd/tjpgd.c \
+		-lt48 $(addprefix $(O)/ff-arm/,$(FF_LIBS)) -lm
 .PHONY: bench

@@ -37,7 +37,7 @@ A stream address takes its login the same way, as a Reolink's sub stream:
 rtsp://admin:secret@192.168.1.75:554/Preview_01_sub
 ```
 
-Use a camera's second (sub) stream, at about 640 x 480: the phone decodes H.264 in software, and a main stream of 1080p or more is too much for it. Passwords are kept as the rest of the setting is, in plain text. Over `https://` the camera's certificate is not checked: cameras on a home network make their own.
+Use a camera's second (sub) stream, at about 640 x 480: the phone decodes H.264 in software, and a main stream of 1080p or more is too much for it. Passwords are kept as the rest of the setting is, in plain text. Over `https://` the camera's certificate is not checked: cameras on a home network make their own. The TLS itself is the firmware's (its TLS helper, `t48-tls`), so CCTV carries none of its own.
 
 ## Use
 
