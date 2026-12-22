@@ -755,7 +755,8 @@ static void draw_main_rf(void)
         int w2 = t48_ui_tag_width(word2);
         t48_ui_tag(s, s->w - m - w2, y - (t48_ui_tag_h() - fs->height) / 2, word2, T48_UI_LIT);
         if (big) t48_text_right(s, s->w - m - w2 - 12, y, fs, t->dim, U.tx_text);
-    }
+    } else if (U.tx_allowed && U.selected && !strcmp(U.link, "up"))
+        t48_text_right(s, s->w - m, y, fs, t->dim, "Hold Mute to talk");
     if (big) {
         if (U.rf.vfo) snprintf(b, sizeof b, "VFO");
         else snprintf(b, sizeof b, "Channel %d of %d", U.rf.position, U.rf.size);
@@ -888,7 +889,8 @@ static void draw_main_idle(void)
         int w2 = t48_ui_tag_width(word2);
         t48_ui_tag(s, s->w - m - w2, ty, word2, T48_UI_LIT);
         if (big) t48_text_right(s, s->w - m, ty + t48_ui_tag_h() + 2, fs, t->dim, why);
-    }
+    } else if (U.selected)   /* where the tag goes when it can't: Mute is the PTT */
+        t48_text_right(s, s->w - m, ty + (t48_ui_tag_h() - fs->height) / 2, fs, t->dim, "Hold Mute to talk");
 
     /* last heard: a row more where the server is not shown */
     y = big ? 256 : 136;
