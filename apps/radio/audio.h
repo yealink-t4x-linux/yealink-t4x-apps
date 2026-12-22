@@ -26,6 +26,7 @@ void play_flush(void);              /* throw away what has not been played */
 int play_active(void);              /* something is queued or playing */
 unsigned play_holes(void);          /* times the sound ran out and more came after: a hole heard, since the start */
 void play_hole_reset(void);         /* what ran out before this is not a hole: a new call */
+void play_prime(int ms);            /* sound held back before playing starts (120 ms until set); each hole adds 60 */
 void play_volume(int v);            /* 0 to 15, the app's own volume; main thread only */
 
 /* the microphone (or a test tone), at 8 kHz, 160 samples at a time */

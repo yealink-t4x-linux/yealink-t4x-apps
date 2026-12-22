@@ -219,6 +219,7 @@ static struct {
         uint8_t c2q[M17_PAYLOAD];
         uint8_t gq[EL_FRAMES][EL_GSM_BYTES];   /* EchoLink: the frames of the packet being made */
         unsigned long bursts;
+        long long burst_at, burst_worst;   /* when the last went, and the longest wait between two: a late send */
         int peak;                 /* the loudest frame, 0 to 100 */
         int meter;                /* the loudest sample since the last status */
         long long meter_at;       /* when the level was last sent */
@@ -1642,10 +1643,20 @@ static void on_link(void *ctx, enum net_link link, const char *code, const char 
     S.status_dirty = S.form_dirty = 1;
 }
 
+/* a burst (or packet) sent: how long since the one before, to tell a late send from a late arrival */
+static void tx_sent(void)
+{
+    long long now = now_us();
+    if (S.tx.bursts && now - S.tx.burst_at > S.tx.burst_worst) S.tx.burst_worst = now - S.tx.burst_at;
+    S.tx.burst_at = now;
+    S.tx.bursts++;
+}
+
 static void rxs_start(void)
 {
     memset(&S.rxs, 0, sizeof S.rxs);
     play_hole_reset();
+    play_prime(is_rf() ? 120 : 240);   /* over the internet, packets come unevenly: more in hand before playing */
     S.rxs.holes0 = play_holes();
 }
 
@@ -2101,7 +2112,7 @@ static void el_send(void)
 {
     elnet_send_audio(&S.el, (const uint8_t (*)[EL_GSM_BYTES])S.tx.gq);
     S.tx.qn = 0;
-    S.tx.bursts++;
+    tx_sent();
     tx_confirmed();
 }
 
@@ -2121,7 +2132,7 @@ static void m17_send(int last)
     m17net_send(&S.m17, &S.tx.m17);
     S.tx.m17.fn = (uint16_t)(((S.tx.m17.fn & 0x7FFF) + 1) & 0x7FFF);
     S.tx.qn = 0;
-    S.tx.bursts++;
+    tx_sent();
     tx_confirmed();
 }
 
@@ -2178,7 +2189,7 @@ static void tx_burst(void)
     tx_send(S.tx.place == 0 ? HB_FT_VOICE_SYNC : HB_FT_VOICE, S.tx.place, b);
     S.tx.place = (S.tx.place + 1) % 6;
     S.tx.qn = 0;
-    S.tx.bursts++;
+    tx_sent();
     tx_confirmed();
 }
 
@@ -2317,10 +2328,10 @@ static void tx_finish(void)
         while (S.tx.qn < YSF_VOICE) memcpy(S.tx.q[S.tx.qn++], dmr_ambe_silence, DMR_AMBE);
         ysf_send(YSF_FI_COMM, 0);
         S.tx.qn = 0;
-        S.tx.bursts++;
+        tx_sent();
     }
     tx_terminate();
-    logf_("TX ended: %lu bursts, loudest %d%%", S.tx.bursts, S.tx.peak);
+    logf_("TX ended: %lu bursts, loudest %d%%, worst gap between bursts %lld ms", S.tx.bursts, S.tx.peak, S.tx.burst_worst / 1000);
     if (uses_vmod()) logf_("codec module %s: slowest answer %d ms", S.vm.name, vmod_slowest(&S.vm));
     S.ptt = S.selected ? P_RX : P_IDLE;
     S.tx.ending = 0;
@@ -2362,7 +2373,7 @@ static void tx_tick(long long now)
             if (cap_peak() > S.tx.meter) S.tx.meter = cap_peak();
             S.tx.taken++;
             if (rf_send(&S.rf, pcm) < 0) { tx_force_end("link_lost", "Radio not linked"); return; }
-            S.tx.bursts++;
+            tx_sent();
             tx_confirmed();
         }
         return;
@@ -2375,7 +2386,7 @@ static void tx_tick(long long now)
             if (cap_level() > S.tx.peak) S.tx.peak = cap_level();
             if (cap_peak() > S.tx.meter) S.tx.meter = cap_peak();
             S.tx.taken++;
-            if (asnet_send(&S.as, pcm, now) == 0) { S.tx.bursts++; tx_confirmed(); }
+            if (asnet_send(&S.as, pcm, now) == 0) { tx_sent(); tx_confirmed(); }
         }
         return;
     }
@@ -2425,7 +2436,7 @@ static void got_bits(const uint8_t *bits)
     }
     if (is_ds()) {   /* each frame as it comes, 20 ms apart */
         ds_send(bits, 0);
-        S.tx.bursts++;
+        tx_sent();
         tx_confirmed();
         return;
     }
@@ -2434,7 +2445,7 @@ static void got_bits(const uint8_t *bits)
         if (S.tx.qn == YSF_VOICE) {   /* five to a frame */
             ysf_send(YSF_FI_COMM, 0);
             S.tx.qn = 0;
-            S.tx.bursts++;
+            tx_sent();
             tx_confirmed();
         }
         return;

@@ -62,10 +62,12 @@ int down2(struct down2 *d, const int16_t *in, int n, int16_t *out)
 /* ---------- playout ---------- */
 
 #define FIFO 16000               /* one second at 16 kHz */
-#define PREBUFFER 1920           /* 120 ms before starting */
+#define PRIME_MAX 7680           /* 480 ms at 16 kHz: the most held back */
+#define PRIME_STEP 960           /* 60 ms more after each hole */
 
 static int16_t fifo[FIFO];
 static int fifo_n, playing, sound_ok = -1, gain = 512;
+static int prime = 1920;          /* held back before playing: 120 ms, or what play_prime() says */
 static unsigned holes;            /* ran out, then more came: counted for the receive stats */
 static int dried;                /* ran out since the last push */
 static struct up2 up;
@@ -108,7 +110,10 @@ void play_volume(int v)
 void play_push(const int16_t *pcm, int n)
 {
     int16_t o[512];
-    if (dried && n > 0) { holes++; dried = 0; }
+    if (dried && n > 0) {   /* a hole: hold back more from now on, in this call */
+        holes++; dried = 0;
+        if (prime + PRIME_STEP <= PRIME_MAX) prime += PRIME_STEP;
+    }
     while (n > 0) {
         int k = n > 256 ? 256 : n;
         up2(&up, pcm, k, o);
@@ -123,7 +128,7 @@ void play_push(const int16_t *pcm, int n)
 void play_tick(void)
 {
     if (!sound_ok) { fifo_n = 0; return; }
-    if (!playing && fifo_n >= PREBUFFER) playing = 1;
+    if (!playing && fifo_n >= prime) playing = 1;
     if (playing && fifo_n > 0) {
         int k = t48_sound_put(fifo, fifo_n);
         memmove(fifo, fifo + k, (size_t)(fifo_n - k) * sizeof fifo[0]);
@@ -133,6 +138,7 @@ void play_tick(void)
 }
 
 unsigned play_holes(void) { return holes; }
+void play_prime(int ms) { prime = ms * 16; if (prime > PRIME_MAX) prime = PRIME_MAX; }
 void play_hole_reset(void) { dried = 0; }
 
 void play_flush(void) { fifo_n = 0; playing = 0; dried = 0; up2_init(&up); }

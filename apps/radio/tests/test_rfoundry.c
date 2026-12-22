@@ -285,7 +285,9 @@ static void test_link(void)
     ctl("stats", out, sizeof out);
     CHECK(strstr(out, "tx DMR Local on dmr to TG 9: 10") || strstr(out, "tx DMR Local on dmr to TG 9: 9"), "the radio took it: %s", out);
     CHECK(strstr(out, "about 1000 Hz") || strstr(out, "about 99") || strstr(out, "about 100"), "and heard the tone: %s", out);
-    CHECK(strstr(out, "ignored while transmitting 0"), "nothing asked while transmitting: %s", out);
+    /* one look during it, to see whether the radio took the frames: one that did answers nothing */
+    CHECK(strstr(out, "ignored while transmitting 1;"), "one look while transmitting, unanswered: %s", out);
+    CHECK(!L.tx_refused && !L.dmr_refused, "no refusal seen on DMR");
     printf("ok talked: %s\n", out);
 
     /* FM: refused by a radio without FM transmit audio, which still answers: one look during the transmission says so */
@@ -296,7 +298,8 @@ static void test_link(void)
     run(500, NULL);
     ctl("stats", out, sizeof out);
     CHECK(strstr(out, "refused 1;") != NULL, "FM transmit refused, once: %s", out);
-    CHECK(L.tx_refused && L.fm_refused, "the refusal seen during it: %d %d", L.tx_refused, L.fm_refused);
+    CHECK(L.tx_refused && L.fm_refused && !L.dmr_refused, "the refusal seen during it, as FM's: %d %d %d", L.tx_refused, L.fm_refused,
+          L.dmr_refused);
     CHECK(L.view.usrp_have && L.view.usrp_refused == 1 && L.view.usrp_keyed && !L.view.usrp_tx,
           "usrp section: keyed %d tx %d refused %ld", L.view.usrp_keyed, L.view.usrp_tx, L.view.usrp_refused);
     printf("ok FM refused by the radio\n");
@@ -310,7 +313,7 @@ static void test_link(void)
           "FM taken: %s", out);
     CHECK(strstr(out, "refused 1;") != NULL, "no more refusals: %s", out);
     CHECK(!L.tx_refused, "no refusal seen");
-    CHECK(strstr(out, "ignored while transmitting 1;") != NULL, "one look, unanswered: %s", out);
+    CHECK(strstr(out, "ignored while transmitting 2;") != NULL, "one look, unanswered (the DMR one before it too): %s", out);
     ctl("fm refuse", out, sizeof out);
     printf("ok FM taken by the radio\n");
 
