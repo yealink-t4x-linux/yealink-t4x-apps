@@ -85,6 +85,9 @@ CCTV has an agent (firmware with app API 12): a small second program, `cameras-a
 - **Each is listed** on the Notifications screen (the Message key) for 6 hours, or until opened. The same camera and kind alert at most once every 30 seconds.
 - **The phone decides the rest**, as the owner set it for CCTV in Settings, App settings: Notifications (All, Alerts, Quiet, Off) and Interrupt other apps. Calls and Do not disturb always win.
 
+![movement on the porch: a banner with the camera's still](screenshots/alert.png)
+![the doorbell pressed: CCTV opens on it by itself](screenshots/doorbell.png)
+
 How it watches: ONVIF PullPoint, the events part of ONVIF. The phone subscribes to each camera's events and asks for them with a long-held request, which the camera answers the moment something happens; it renews the subscription every minute, and takes it back when it stops. The phone opens every connection, so it needs no open port. The login is ONVIF's WS-Security digest, with the camera's own clock. Reolink cameras send a doorbell press as `RuleEngine/MyRuleDetector/Visitor`, and their AI's people, vehicle and animal detection as `MyRuleDetector/PeopleDetect` and the like; other makes' own kinds can be named by the last part of their topic (`crossed` for `LineDetector/Crossed`). A camera has room for two subscriptions at most (Reolink): a recorder or Home Assistant may hold the other, and a third is refused until one goes; the agent tries again, waiting longer each time, up to a minute. The agent has 8 MB in all (the firmware's limit), so its threads have small stacks.
 
 ## What it fetches
