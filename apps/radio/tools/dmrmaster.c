@@ -19,6 +19,7 @@
  *   refuse on|off       refuse logins (MSTNAK)
  *   mute on|off         stop answering anything, as if the master had gone
  *   kick                MSTCL to every client
+ *   pace US            send a call's bursts US microseconds apart (60000, real time): a slow or fast sender
  *   stats               clients, packets, the last call checked
  * Every line it prints starts with "dmrmaster:" and goes to stdout. */
 #include <arpa/inet.h>
@@ -77,6 +78,7 @@ static struct outcall out;
 static int fd, ctl, refuse, muted;
 static const char *password = "passw0rd";
 static unsigned long rx_pkts, tx_pkts;
+static long pace_us = 60000;   /* between bursts played: 60 ms is real time; a network's sender may be off it */
 static char last_check[256] = "none";
 
 static long long now_us(void)
@@ -265,7 +267,7 @@ static void play_tick(long long now)
             to(c, out.pkts[out.at], HB_DMRD_LEN);
         }
         out.at++;
-        out.next += 60000;
+        out.next += pace_us;
         if (out.at >= out.n) { out.active = 0; say("played %d packets", out.n); }
     }
 }
@@ -349,6 +351,10 @@ static void command(char *cmd, char *reply, size_t rn)
     } else if (!strcmp(argv[0], "mute") && argc == 2) {
         muted = !strcmp(argv[1], "on");
         snprintf(reply, rn, "mute %s", muted ? "on" : "off");
+    } else if (!strcmp(argv[0], "pace") && argc == 2) {
+        pace_us = atol(argv[1]);
+        if (pace_us < 20000 || pace_us > 120000) pace_us = 60000;
+        snprintf(reply, rn, "pace %ld us", pace_us);
     } else if (!strcmp(argv[0], "kick")) {
         int k = 0;
         for (int i = 0; i < MAXC; i++)

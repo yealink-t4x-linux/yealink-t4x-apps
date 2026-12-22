@@ -78,6 +78,52 @@ static unsigned sound_dry0;      /* the phone's own count of its queue running d
  * time, up to the first hole (while it plays silence it takes nothing) */
 static long long rate_t0, rate_t1, rate_put, rate_taken1;
 static int rate_done;
+
+/* Drift: a sender's clock is never quite ours (FreeSTAR's parrot sent 1.1% slow), so a call's held-back sound would
+ * run out, or grow, at a steady pace. After the 16 kHz upsampler, the sound is stretched or squeezed by up to
+ * STRETCH_MAX, by linear interpolation (fine on speech that stops at 4 kHz), steered by how much is held back:
+ * below the target, played slower; above it, faster. */
+#define STRETCH_MAX 0.02
+static double st_ratio = 1.0;     /* out samples per in: above 1, slower */
+static double st_pos;             /* where the next out sample falls, from the sample before this push's first */
+static int16_t st_prev;
+static int st_have;
+static long long st_in, st_out;   /* this call's, for the stats */
+
+static void stretch_reset(void) { st_ratio = 1.0; st_pos = 0; st_have = 0; }
+
+/* in: m samples at 16 kHz; out: what to play, at most m * (1 + STRETCH_MAX) + 2 */
+static int stretch(const int16_t *in, int m, int16_t *out)
+{
+    if (m <= 0) return 0;
+    double step = 1.0 / st_ratio;
+    int n = 0;
+    if (!st_have) { st_prev = in[0]; st_have = 1; }
+    /* sample i of the stream here: i 0 is st_prev, i 1..m are in[0..m-1] */
+    while (st_pos < m) {
+        int i = (int)st_pos;
+        double f = st_pos - i;
+        int a = i ? in[i - 1] : st_prev, b = in[i];
+        out[n++] = (int16_t)(a + (b - a) * f);
+        st_pos += step;
+    }
+    st_pos -= m;
+    st_prev = in[m - 1];
+    st_in += m; st_out += n;
+    return n;
+}
+
+/* the ratio, from what is held back (here and in the phone's queue) against what a call starts with */
+static void stretch_steer(void)
+{
+    if (!playing || !sound_ok) return;
+    double level = fifo_n + t48_sound_queued();
+    double err = (prime - level) / (double)prime;          /* + short, - long */
+    double want = 1.0 + 0.04 * err;
+    if (want > 1.0 + STRETCH_MAX) want = 1.0 + STRETCH_MAX;
+    if (want < 1.0 - STRETCH_MAX) want = 1.0 - STRETCH_MAX;
+    st_ratio += (want - st_ratio) * 0.05;                  /* each push, 20 ms: about half a second to follow */
+}
 static struct up2 up;
 
 /* above about -6 dBFS, squeeze rather than clip: past 16384 each step counts a quarter */
@@ -117,7 +163,7 @@ void play_volume(int v)
 
 void play_push(const int16_t *pcm, int n)
 {
-    int16_t o[512];
+    int16_t o[512], s[600];
     if (dried && n > 0) {   /* a hole: hold back more from now on, in this call */
         holes++; dried = 0;
         if (nhole_at < 4) hole_at[nhole_at++] = t48_now_us();
@@ -126,9 +172,11 @@ void play_push(const int16_t *pcm, int n)
     while (n > 0) {
         int k = n > 256 ? 256 : n;
         up2(&up, pcm, k, o);
-        for (int i = 0; i < 2 * k; i++) o[i] = soft(((int32_t)o[i] * gain) >> 8);
-        int room = FIFO - fifo_n, put = 2 * k > room ? room : 2 * k;
-        memcpy(fifo + fifo_n, o, (size_t)put * sizeof o[0]);
+        stretch_steer();
+        int m = stretch(o, 2 * k, s);
+        for (int i = 0; i < m; i++) s[i] = soft(((int32_t)s[i] * gain) >> 8);
+        int room = FIFO - fifo_n, put = m > room ? room : m;
+        memcpy(fifo + fifo_n, s, (size_t)put * sizeof s[0]);
         fifo_n += put;
         pcm += k; n -= k;
     }
@@ -161,7 +209,11 @@ void play_hole_reset(void)
     sound_dry0 = sound_ok ? t48_sound_dry() : 0;
     rate_t0 = rate_t1 = rate_put = rate_taken1 = 0;
     rate_done = 0;
+    st_in = st_out = 0;
 }
+
+/* how much this call's sound was stretched, in tenths of a percent: + slower, - faster */
+int play_stretch(void) { return st_in ? (int)((st_out - st_in) * 1000 / st_in) : 0; }
 
 /* samples a second the phone took, over the call so far (to its first hole): 0 if too short to say */
 int play_rate(void)
@@ -183,7 +235,7 @@ void play_hole_report(char *out, int n, unsigned *sound_dry)
     *sound_dry = sound_ok ? t48_sound_dry() - sound_dry0 : 0;
 }
 
-void play_flush(void) { fifo_n = 0; playing = 0; dried = 0; up2_init(&up); }
+void play_flush(void) { fifo_n = 0; playing = 0; dried = 0; up2_init(&up); stretch_reset(); }
 int play_active(void) { return fifo_n > 0 || (sound_ok && t48_sound_queued() > 0); }
 
 /* ---------- capture ---------- */
