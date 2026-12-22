@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "scan": 0,
+  "cameras": [
+    {
+      "name": "Doorstep",
+      "address": "",
+      "username": "",
+      "password": "",
+      "tiles": true,
+      "alerts": [],
+      "urgent": [],
+      "picture": "file://@DIR@/door.jpg",
+      "stream": "rtsp://admin:secret@127.0.0.1:18555/live",
+      "onvif": ""
+    }
+  ]
+}

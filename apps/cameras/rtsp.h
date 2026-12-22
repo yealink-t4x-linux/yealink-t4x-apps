@@ -13,6 +13,7 @@
 typedef struct rtsp rtsp;
 
 rtsp *rtsp_new(const char *url);
+void rtsp_free(rtsp *r);
 /* Connect, DESCRIBE, SETUP the video, PLAY. 0, or -1 with a few words in err. */
 int rtsp_start(rtsp *r, char *err, size_t errn);
 /* The SPS and PPS the camera described (Annex B), or len 0 if it gave none. */

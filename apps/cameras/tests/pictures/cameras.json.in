@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "scan": 0,
+  "cameras": [
+    {
+      "name": "Driveway",
+      "address": "",
+      "username": "",
+      "password": "",
+      "tiles": true,
+      "alerts": [],
+      "urgent": [],
+      "picture": "file://@DIR@/drive.jpg",
+      "stream": "rtsp://admin:secret@127.0.0.1:18554/live",
+      "onvif": ""
+    },
+    {
+      "name": "Front door",
+      "address": "",
+      "username": "",
+      "password": "",
+      "tiles": true,
+      "alerts": [],
+      "urgent": [],
+      "picture": "file://@DIR@/door.jpg",
+      "stream": "",
+      "onvif": ""
+    },
+    {
+      "name": "Garden",
+      "address": "",
+      "username": "",
+      "password": "",
+      "tiles": true,
+      "alerts": [],
+      "urgent": [],
+      "picture": "http://127.0.0.1:18471/garden.jpg",
+      "stream": "",
+      "onvif": ""
+    },
+    {
+      "name": "Street",
+      "address": "",
+      "username": "",
+      "password": "",
+      "tiles": true,
+      "alerts": [],
+      "urgent": [],
+      "picture": "http://127.0.0.1:9/snap.jpg",
+      "stream": "rtsp://127.0.0.1:9/live",
+      "onvif": ""
+    }
+  ]
+}

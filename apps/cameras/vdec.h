@@ -12,6 +12,7 @@ typedef struct vdec vdec;
 
 /* deblock 0 skips H.264's deblocking filter: faster, blockier */
 vdec *vdec_new(int deblock);
+void vdec_free(vdec *v);
 /* One whole picture (Annex B, with zeroed room after it). 1 with the
  * picture in out (bw x bh) and its own size in *w, *h; 0 when it gave no
  * picture yet; -1 with a few words in err. */

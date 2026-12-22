@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# With its agent not let run, the app finds the cameras itself, from cameras.json's addresses and logins:
+# the Reolink doorbell's picture from its own Snap (the ONVIF snapshot address gets a web page), the other
+# camera's from its ONVIF snapshot with an HTTP login, its name from WS-Discovery (the NVR left out); one
+# login refused, and one address where nothing answers, each saying so in its tile. Kept out of the tiles,
+# Gone is still there on the whole screen. found.json has no password in it. A box the owner changes on
+# the page is used in place of the one found; Look again asks WS-Discovery again.
+waitframe 5000
+expect app
+waitlog cameras: 4 cameras, 3 in the tiles
+waitlog cameras: 1 camera answered WS-Discovery
+waitlog cameras: 127.0.0.1:18080: Reolink Reolink Video Doorbell PoE, stream 640 x 480, events
+waitlog cameras: 127.0.0.1:18080: pictures from http://127.0.0.1:18080/cgi-bin/api.cgi
+waitlog cameras: 127.0.0.1:18080: Acme PC-1, stream 640 x 360, events
+waitlog cameras: 127.0.0.1:18080: pictures from http://127.0.0.1:18080/snap/porch.jpg
+waitlog cameras: 127.0.0.1:18080: The camera refused the login
+waitlog cameras: 127.0.0.1:9: No ONVIF at 127.0.0.1
+waitlog cameras: the cameras have changed
+waitlog cameras: Doorbell: 640 x 360 pictures
+waitlog cameras: Front door: 1280 x 720 pictures
+run sh -c "grep -q '\"picture_login\": \"query\"' build/sim/cameras/found.json"
+run sh -c "grep -q 'cmd=Snap&channel=0&rs=cctv&width=640&height=480' build/sim/cameras/found.json"
+run sh -c "! grep -q -e secret -e wrong build/sim/cameras/found.json"
+run sh -c "! grep -q RLN8 build/sim/cameras/found.json"
+run sh -c "grep -q '\"name\": \"Doorstep\"' build/sim/cameras/found.json"
+wait 1000
+shot build/discover-tiles.png
+# Gone, kept out of the tiles: on the whole screen, after the others
+touch 200 120
+wait 800
+key left
+wait 800
+shot build/discover-gone.png
+key x
+wait 500
+# the owner's own picture address for the porch, in place of the one found
+run sh -c "python3 tests/discover/edit.py build/sim/cameras/cameras.json 2 picture file://@PICTURES@/gate.jpg"
+waitlog cameras: the cameras have changed
+waitlog cameras: Front door: 704 x 576 pictures
+# Look again: WS-Discovery again, and found.json says it answered
+run sh -c "python3 tests/discover/edit.py build/sim/cameras/cameras.json 0 scan 1"
+waitlog cameras: looked again (scan 1)
+run sh -c "python3 tests/discover/edit.py build/sim/cameras/cameras.json wait-scan 1"
+key x
+waitscreen launcher 3000

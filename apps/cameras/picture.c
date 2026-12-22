@@ -20,6 +20,12 @@ struct picture {
 
 picture *picture_new(void) { return calloc(1, sizeof(picture)); }
 
+void picture_free(picture *p)
+{
+    if (p) free(p->dec);
+    free(p);
+}
+
 static size_t take(JDEC *jd, uint8_t *buf, size_t n)
 {
     picture *p = jd->device;

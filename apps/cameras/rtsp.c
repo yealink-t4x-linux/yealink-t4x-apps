@@ -119,6 +119,16 @@ rtsp *rtsp_new(const char *url)
     return r;
 }
 
+void rtsp_free(rtsp *r)
+{
+    if (!r) return;
+    rtsp_stop(r);
+    pthread_mutex_destroy(&r->mu);
+    free(r->au);
+    free(r->out);
+    free(r);
+}
+
 const char *rtsp_where(const rtsp *r) { return r->where[0] ? r->where : "(no address)"; }
 
 const uint8_t *rtsp_params(const rtsp *r, size_t *len)
