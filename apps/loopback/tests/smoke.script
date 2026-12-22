@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# With no adapter plugged in: it asks for one, keys send nothing, and it leaves on X.
+waitframe 5000
+expect app
+key 1
+key ok
+waitframe 1000
+shot build/none.png
+key x
+waitscreen launcher 3000

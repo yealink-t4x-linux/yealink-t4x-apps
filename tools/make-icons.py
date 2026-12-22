@@ -215,6 +215,29 @@ def radiohead():
         y = (60 + i * 6) * k
         d.rounded_rectangle((34 * k, y, 62 * k, y + 3 * k), k, fill=(102, 101, 94))
     save(im.resize((S, S), Image.LANCZOS), "radiohead")
+def loopback():
+    # a 9-pin serial plug, TX joined to RX by a loop
+    big = 384
+    im = Image.new("RGB", (big, big), BG)
+    d = ImageDraw.Draw(im)
+    teal = (64, 196, 180)
+    shell = (200, 206, 214)
+    d.rounded_rectangle((28, 196, 356, 340), 30, fill=(120, 128, 140))
+    d.polygon([(52, 210), (332, 210), (300, 326), (84, 326)], fill=shell)
+    top = [84 + 54 * k for k in range(5)]
+    bottom = [111 + 54 * k for k in range(4)]
+    for x in top:
+        d.ellipse((x - 15, 232, x + 15, 262), fill=BG)
+    for x in bottom:
+        d.ellipse((x - 15, 280, x + 15, 310), fill=BG)
+    a, b = top[1], top[2]
+    for x in (a, b):
+        d.ellipse((x - 17, 230, x + 17, 264), fill=teal)
+    w = 22
+    d.line([(a, 247), (a, 120)], fill=teal, width=w)
+    d.line([(b, 247), (b, 120)], fill=teal, width=w)
+    d.arc((a - w // 2, 120 - (b - a) // 2 - w // 2, b + w // 2, 120 + (b - a) // 2 + w // 2), 180, 360, fill=teal, width=w)
+    save(im.resize((S, S), Image.LANCZOS), "loopback")
 
 
 hello()
@@ -227,3 +250,4 @@ cameras()
 doom()
 ubersdr()
 radiohead()
+loopback()

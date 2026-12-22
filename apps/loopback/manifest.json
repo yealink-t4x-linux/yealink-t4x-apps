@@ -1,0 +1,14 @@
+{
+  "id": "loopback",
+  "name": "Serial loopback",
+  "version": "0.1.0",
+  "description": "Checks a USB serial adapter with TX joined to RX: sends the keys pressed and shows what comes back",
+  "api": 8,
+  "exec": "loopback",
+  "icon": "icon.ppm",
+  "category": "Tools",
+  "permissions": ["serial"],
+  "settings": [
+    { "key": "speed", "label": "Speed (baud)", "type": "number", "default": "9600" }
+  ]
+}

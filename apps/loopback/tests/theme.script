@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Wears the owner's theme, and changes with it while open.
+waitframe 5000
+expect app
+expectstate theme switchboard
+expectpixel 5 400 000000
+run echo theme=directory > build/sim/screen
+waitstate theme directory 3000
+waitpixel 5 400 F7F7F4 3000
+run echo theme=twotone > build/sim/screen
+waitstate theme twotone 3000
+waitpixel 5 400 1C3557 3000
+key x
+waitscreen launcher 3000

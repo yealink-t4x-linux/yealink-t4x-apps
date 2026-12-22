@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# A stand-in FTDI adapter with TX joined to RX is in before the app starts.
+# The app opens it at 9600, what it sends comes back and is counted, a broken
+# loop counts lost bytes and noise wrong ones, and the adapter can come out and
+# go back in while the app runs.
+waitframe 5000
+expect app
+waitlog loopback: started, serial ports
+waitlog loopback: opened ttyUSB0 0403:6001 at 9600
+# the shell set the FTDI's latency timer for it
+run test "$(cat build/sim/sys/devices/usb1/1-1/1-1:1.0/ttyUSB0/latency_timer)" = 1
+key 1
+waitlog loopback: sent "1"
+waitlog loopback: sent 1, back 1, wrong 0, lost 0
+key 2
+key 3
+key star
+key hash
+waitlog loopback: sent 5, back 5, wrong 0, lost 0
+key ok
+waitlog loopback: sent "0123456789"
+waitlog loopback: sent 15, back 15, wrong 0, lost 0
+wait 300
+shot build/loop.png
+# a broken loop: nothing comes back, and after a second the byte is lost
+run touch build/sim/port/mute
+key 7
+waitlog loopback: sent 16, back 15, wrong 0, lost 1
+run rm build/sim/port/mute
+# noise: what comes back is not what was sent
+run touch build/sim/port/garble
+key 4
+waitlog loopback: sent 17, back 15, wrong 1, lost 1
+run rm build/sim/port/garble
+wait 300
+shot build/errors.png
+# taken out, and put back: it opens again, with the counts from nothing
+run sh tests/loop/plug.sh out
+waitlog loopback: closed ttyUSB0: taken out
+waitstate ports - 3000
+wait 300
+shot build/out.png
+run sh tests/loop/plug.sh in
+waitlog loopback: opened ttyUSB0 0403:6001 at 9600
+key 9
+waitlog loopback: sent 1, back 1, wrong 0, lost 0
+key x
+waitscreen launcher 3000

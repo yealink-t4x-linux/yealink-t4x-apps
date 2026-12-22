@@ -10,6 +10,7 @@ Apps for the open firmware for the Yealink SIP-T48S desk phone: [yealink-t4x-lin
 | [UberSDR](apps/ubersdr) | Radio | Listen to public UberSDR receivers or your own: a 0-30 MHz waterfall, USB, LSB, CW and AM, filters and bands. |
 | [RadioHead](apps/radiohead) | Radio | A radio control head: DMR, YSF and D-STAR over IP with a DVstick or an AMBEserver, M17, EchoLink, AllStarLink, an SDR receiver, and a RadioFoundry radio on its cable. Mute is PTT. |
 | [Codec2](apps/radiohead.codec2) | Radio | Codec2 in software, a module of RadioHead: M17's voice. |
+| [Serial loopback](apps/loopback) | Tools | Checks a USB serial adapter with TX joined to RX: sends the keys pressed and shows what comes back. |
 | [snake](apps/snake) | Games | The classic game: eat apples, grow, get faster. Keys or touch. |
 | [nes](apps/nes) | Games | Plays NES games, with sound. Two free ones come with it; more load from the data folder or a USB stick. |
 | [doom](apps/doom) | Games | Doom and Freedoom, with sound effects. Freedoom Phase 1 comes with it; other WADs load from the data folder or a USB stick. |
@@ -20,6 +21,7 @@ Apps for the open firmware for the Yealink SIP-T48S desk phone: [yealink-t4x-lin
 ![links](apps/links/screenshots/live.png)
 ![UberSDR](apps/ubersdr/screenshots/waterfall.png)
 ![RadioHead](apps/radiohead/screenshots/main.png)
+![Serial loopback](apps/loopback/screenshots/loop.png)
 ![snake](apps/snake/screenshots/playing.png)
 ![nes](apps/nes/screenshots/game.png)
 ![doom](apps/doom/screenshots/game.png)
