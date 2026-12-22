@@ -796,8 +796,9 @@ static void draw_main_rf(void)
         struct call *k = &U.calls[i];
         const t48_font *fn = F(T48_FACE_NORMAL, T48_FACE_SMALL);
         t48_text(s, m, y, fn, t->dim, k->active ? "Now" : k->hhmm);
-        t48_text_fit(s, m + (big ? 72 : 52), y, big ? 170 : 110, F(T48_FACE_BOLD, T48_FACE_BOLD), t->text, k->source);
-        t48_text_fit(s, m + (big ? 250 : 170), y, big ? 250 : 160, fn, t->text, k->destination);
+        int dx = m + (big ? 340 : 210);   /* the caller and its name get the room; a talkgroup is short */
+        t48_text_fit(s, m + (big ? 72 : 52), y, dx - m - (big ? 72 : 52) - 10, F(T48_FACE_BOLD, T48_FACE_BOLD), t->text, k->source);
+        t48_text_fit(s, dx, y, s->w - m - dx, fn, t->text, k->destination);
         y += lh;
         shown++;
     }
@@ -903,8 +904,9 @@ static void draw_main_idle(void)
         struct call *k = &U.calls[i];
         const t48_font *fn = F(T48_FACE_NORMAL, T48_FACE_SMALL);
         t48_text(s, m, y, fn, t->dim, k->active ? "Now" : k->hhmm);
-        t48_text_fit(s, m + (big ? 72 : 52), y, big ? 130 : 110, F(T48_FACE_BOLD, T48_FACE_BOLD), t->text, k->source);
-        t48_text_fit(s, m + (big ? 210 : 170), y, big ? 290 : 160, fn, t->text, k->destination);
+        int dx = m + (big ? 340 : 210);   /* the caller and its name get the room; a talkgroup is short */
+        t48_text_fit(s, m + (big ? 72 : 52), y, dx - m - (big ? 72 : 52) - 10, F(T48_FACE_BOLD, T48_FACE_BOLD), t->text, k->source);
+        t48_text_fit(s, dx, y, s->w - m - (big ? 70 : 44) - dx, fn, t->text, k->destination);
         long long len = (k->active ? t48_now_ms() : k->end_ms) - k->start_ms;
         mmss(b, sizeof b, len);
         t48_text_right(s, s->w - m, y, fn, t->text, b);
@@ -1421,7 +1423,7 @@ static void draw_lastheard(void)
     header("Last heard", since, t->head, t->on_head, t->on_head_dim, 0, 1);
     const t48_font *fn = F(T48_FACE_NORMAL, T48_FACE_SMALL), *fb = F(T48_FACE_BOLD, T48_FACE_BOLD), *fs = F(T48_FACE_SMALL, T48_FACE_TINY);
     int y = t48_ui_head_h() + (big ? 8 : 4);
-    int cx[5] = {m, big ? 120 : 52, big ? 252 : 150, big ? 456 : 0, big ? 656 : 0};
+    int cx[5] = {m, big ? 120 : 52, big ? 330 : 210, big ? 510 : 0, big ? 656 : 0};
     if (big) {
         t48_text(s, cx[0], y, fs, t->dim, "Time");
         t48_text(s, cx[1], y, fs, t->dim, "Caller");
