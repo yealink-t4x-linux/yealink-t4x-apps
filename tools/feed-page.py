@@ -5,7 +5,8 @@ Apps are grouped by category as on the phone (issue 30): the fixed order, Genera
 an app without one, and no headings when there is only one group. With a channel the
 page says which one it is and links to the other (tools/channels.sh): ROOT is the way
 from SITE to the top of the published site ("" or "../"), and yes when there is a
-Testing channel to link to. Without, it is the page of a feed on its own, as
+Testing channel to link to. An app's website, when its manifest has one, is a link
+under its description. Without, it is the page of a feed on its own, as
 `make feed` writes it."""
 import html
 import json
@@ -32,7 +33,10 @@ def entry(a, h):
     e = {k: html.escape(str(v)) for k, v in a.items()}
     pics = "".join(f'<img src="screenshots/{html.escape(s)}" width="400" alt="">'
                    for s in shots if s.startswith(a["id"] + "-"))
-    return (f'<{h}>{e["name"]} <small>{e["version"]}</small></{h}><p>{e["description"]}</p>'
+    site = a.get("website")
+    site = (f'<p>Website: <a href="{e["website"]}">{e["website"]}</a></p>'
+            if isinstance(site, str) and site.startswith(("https://", "http://")) else "")
+    return (f'<{h}>{e["name"]} <small>{e["version"]}</small></{h}><p>{e["description"]}</p>{site}'
             f'<p><a href="{e["url"]}">{e["url"]}</a>, {a["size"]} bytes, SHA-256 <code>{e["sha256"]}</code></p>{pics}')
 
 
