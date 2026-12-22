@@ -61,12 +61,13 @@ $(O)/host/$(APP)/$(APP): LDLIBS += $(addprefix $(O)/ff-host/,$(FF_LIBS))
 # cameras.json.in (the cameras, as the page writes them) and cameras.conf.in
 # (the settings) have @DIR@ for tests/pictures.
 check: check-pictures check-small check-single
+# the simulator's log to a file: waitlog reads it (stderr is a pipe in CI)
 check-pictures check-small check-single: $(O)/host/$(APP)/$(APP)
 	@d=tests/$(patsubst check-%,%,$@); model='$(if $(filter check-small,$@),--model t46s)'; \
 	for t in $$d/*.script; do echo "== $$t"; rm -rf $(O)/sim; mkdir -p $(O)/sim/apps $(O)/sim/$(APP); \
 		sed "s#@DIR@#$(CURDIR)/tests/pictures#g" $$d/cameras.conf.in > $(O)/sim/apps/cameras.conf; \
 		sed "s#@DIR@#$(CURDIR)/tests/pictures#g" $$d/cameras.json.in > $(O)/sim/$(APP)/cameras.json; \
-		$(SIM) $$model --app $(APP) --script $$t || exit 1; done
+		$(SIM) $$model --app $(APP) --script $$t 2>$(O)/sim.log; r=$$?; cat $(O)/sim.log; [ $$r = 0 ] || exit 1; done
 
 .PHONY: check-pictures check-small check-single
 
