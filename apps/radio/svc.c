@@ -1676,8 +1676,12 @@ static void rx_end(void)
 {
     if (!S.rx.active) return;
     send_call("end");
-    logf_("call %d stats: %u packets, %u missing, worst gap %lld ms, %u gaps over 150 ms, %u holes in the sound", S.rx.id,
-          S.rxs.packets, S.rxs.missing, S.rxs.worst_us / 1000, S.rxs.late, play_holes() - S.rxs.holes0);
+    char at[64];
+    unsigned sdry;
+    play_hole_report(at, sizeof at, &sdry);
+    logf_("call %d stats: %u packets, %u missing, worst gap %lld ms, %u gaps over 150 ms, %u holes in the sound%s%s%s; "
+          "the phone's sound ran dry %u times", S.rx.id, S.rxs.packets, S.rxs.missing, S.rxs.worst_us / 1000, S.rxs.late,
+          play_holes() - S.rxs.holes0, at[0] ? " (at " : "", at, at[0] ? ")" : "", sdry);
     if (!is_dmr()) logf_("call %d ended: %s to %s, %lld ms", S.rx.id, S.rx.src_call, S.rx.dst_call, (S.rx.last - S.rx.start) / 1000);
     else logf_("call %d ended: %u to %u, %lld ms", S.rx.id, S.rx.src, S.rx.dst, (S.rx.last - S.rx.start) / 1000);
     S.rx.active = 0;

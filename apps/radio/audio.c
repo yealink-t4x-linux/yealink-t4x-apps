@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /* audio: resampling, playout and capture. See audio.h. */
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 #include "audio.h"
 #include "t48.h"
@@ -70,6 +71,9 @@ static int fifo_n, playing, sound_ok = -1, gain = 512;
 static int prime = 1920;          /* held back before playing: 120 ms, or what play_prime() says */
 static unsigned holes;            /* ran out, then more came: counted for the receive stats */
 static int dried;                /* ran out since the last push */
+static long long hole_base, hole_at[4];   /* when the call began, and its first holes */
+static int nhole_at;
+static unsigned sound_dry0;      /* the phone's own count of its queue running dry, at the call's start */
 static struct up2 up;
 
 /* above about -6 dBFS, squeeze rather than clip: past 16384 each step counts a quarter */
@@ -112,6 +116,7 @@ void play_push(const int16_t *pcm, int n)
     int16_t o[512];
     if (dried && n > 0) {   /* a hole: hold back more from now on, in this call */
         holes++; dried = 0;
+        if (nhole_at < 4) hole_at[nhole_at++] = t48_now_us();
         if (prime + PRIME_STEP <= PRIME_MAX) prime += PRIME_STEP;
     }
     while (n > 0) {
@@ -139,7 +144,24 @@ void play_tick(void)
 
 unsigned play_holes(void) { return holes; }
 void play_prime(int ms) { prime = ms * 16; if (prime > PRIME_MAX) prime = PRIME_MAX; }
-void play_hole_reset(void) { dried = 0; }
+void play_hole_reset(void)
+{
+    dried = 0;
+    nhole_at = 0;
+    hole_base = t48_now_us();
+    sound_dry0 = sound_ok ? t48_sound_dry() : 0;
+}
+
+/* where the holes since play_hole_reset() were, as text ("4.1 s, 9.0 s"), and how often the phone's own sound ran
+ * dry meanwhile: its count, which a hole Radio made of its own would not add to */
+void play_hole_report(char *out, int n, unsigned *sound_dry)
+{
+    int k = 0;
+    out[0] = 0;
+    for (int i = 0; i < nhole_at && k < n - 12; i++)
+        k += snprintf(out + k, (size_t)(n - k), "%s%.1f s", i ? ", " : "", (hole_at[i] - hole_base) / 1e6);
+    *sound_dry = sound_ok ? t48_sound_dry() - sound_dry0 : 0;
+}
 
 void play_flush(void) { fifo_n = 0; playing = 0; dried = 0; up2_init(&up); }
 int play_active(void) { return fifo_n > 0 || (sound_ok && t48_sound_queued() > 0); }
